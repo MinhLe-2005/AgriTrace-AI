@@ -36,6 +36,10 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
 
     List<StockBalance> findByLotCodeIgnoreCaseOrderByReceivedAtAsc(String lotCode);
 
+    List<StockBalance> findByLotIdInOrderByExpiryDateAscReceivedAtAsc(Collection<String> lotIds);
+
+    List<StockBalance> findByQuantityKgGreaterThanOrderByExpiryDateAscReceivedAtAsc(BigDecimal minQty);
+
     Optional<StockBalance> findByWarehouseIdAndLocationIdAndLotId(
             UUID warehouseId, UUID locationId, String lotId);
 

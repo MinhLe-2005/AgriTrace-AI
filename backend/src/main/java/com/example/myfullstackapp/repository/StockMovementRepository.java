@@ -36,4 +36,8 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
             "select coalesce(sum(m.deltaKg),0) from StockMovement m where m.lotId=:id and"
                     + " m.type='INBOUND'")
     BigDecimal totalReceived(@Param("id") String lotId);
+
+    List<StockMovement> findByDocumentIdAndType(UUID documentId, String type);
+
+    List<StockMovement> findTop50ByLotIdInOrderByOccurredAtDesc(Collection<String> lotIds);
 }

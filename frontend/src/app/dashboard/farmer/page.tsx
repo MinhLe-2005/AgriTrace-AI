@@ -2,6 +2,8 @@
 
 import {
   AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
   Award,
   BookOpen,
   Check,
@@ -35,8 +37,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
-import { farmerService, parseFarmDocUrls, serializeFarmDocUrls, LotTimelineEvent, BatchChangeEvent, ApiHarvestLot, ApiForecastProductItem } from "@/services/farmer.service";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { farmerService, parseFarmDocUrls, serializeFarmDocUrls, LotTimelineEvent, BatchChangeEvent, ApiHarvestLot, ApiForecastProductItem, ApiFarmerWarehouseInventory } from "@/services/farmer.service";
 import { QrLabelModal, QrLabelLot } from "@/components/farmer/qr-label-modal";
 import { DemandForecastPanel } from "@/components/farmer/demand-forecast-panel";
 import { CropSeasonsPanel } from "@/components/farmer/crop-seasons-panel";
@@ -839,7 +841,10 @@ function FarmerPortalContent() {
   // 9 Tab nghiệp vụ: Nông trại, Lô hàng, Nhật ký, Sản phẩm, Chứng nhận, Đánh giá, Mùa vụ, AI Dự báo & Hộp thư
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "certs" | "reviews" | "seasons" | "forecast" | "messages">("farms");
+  const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "seasons" | "forecast" | "messages">("farms");
+  const [warehouseInventory, setWarehouseInventory] = useState<ApiFarmerWarehouseInventory | null>(null);
+  const [isLoadingWarehouseInventory, setIsLoadingWarehouseInventory] = useState(false);
+  const [warehouseSearchQuery, setWarehouseSearchQuery] = useState("");
   const [farmerReviews, setFarmerReviews] = useState<ApiReview[]>([]);
   const [farmerReplyText, setFarmerReplyText] = useState<{ [id: number]: string }>({});
   const [isSubmittingReply, setIsSubmittingReply] = useState<{ [id: number]: boolean }>({});
@@ -892,8 +897,8 @@ function FarmerPortalContent() {
 
   useEffect(() => {
     const tab = searchParams.get("tab");
-    if (tab && ["farms", "batches", "logs", "products", "certs", "reviews", "seasons", "forecast", "messages"].includes(tab)) {
-      setActiveTab(tab as "farms" | "batches" | "logs" | "products" | "certs" | "reviews" | "seasons" | "forecast" | "messages");
+    if (tab && ["farms", "batches", "logs", "products", "inventory", "certs", "reviews", "seasons", "forecast", "messages"].includes(tab)) {
+      setActiveTab(tab as "farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "seasons" | "forecast" | "messages");
     } else if (!tab) {
       setActiveTab((prev) =>
         prev === "forecast" || prev === "seasons" || prev === "reviews" || prev === "messages" ? "farms" : prev
@@ -901,7 +906,7 @@ function FarmerPortalContent() {
     }
   }, [searchParams]);
 
-  const selectCoreTab = (tab: "farms" | "batches" | "logs" | "products" | "certs") => {
+  const selectCoreTab = (tab: "farms" | "batches" | "logs" | "products" | "inventory" | "certs") => {
     setActiveTab(tab);
     const currentQueryTab = searchParams.get("tab");
     if (tab === "farms") {
@@ -910,6 +915,31 @@ function FarmerPortalContent() {
       router.push(`/dashboard/farmer?tab=${tab}`);
     }
   };
+
+  const loadWarehouseInventory = useCallback(async (silent = false) => {
+    if (!authHydrated) return;
+    if (!silent) setIsLoadingWarehouseInventory(true);
+    try {
+      const data = await farmerService.getWarehouseInventory({ ownerId: activeOwnerId });
+      setWarehouseInventory(data);
+    } catch (err) {
+      if (!silent) {
+        console.warn("Không thể tải tồn kho từ API:", err);
+      }
+    } finally {
+      if (!silent) setIsLoadingWarehouseInventory(false);
+    }
+  }, [authHydrated, activeOwnerId]);
+
+  useEffect(() => {
+    loadWarehouseInventory(true);
+  }, [loadWarehouseInventory]);
+
+  useEffect(() => {
+    if (activeTab === "inventory") {
+      loadWarehouseInventory(true);
+    }
+  }, [activeTab, loadWarehouseInventory]);
 
   // =========================================================================
   // 1. DỮ LIỆU QUẢN LÝ NÔNG TRẠI (Quản lý nhiều nông trại canh tác)
@@ -1321,6 +1351,16 @@ function FarmerPortalContent() {
               toast.success(`🚚 [Tài Xế Nhận Hàng] Đã quét QR tiếp nhận lô ${data.code} lên xe lạnh!`);
             } else if (data.actionType === "WAREHOUSE_INBOUND") {
               toast.success(`🏢 [Thủ Kho Nhập Kho] Đã quét QR hoàn tất nhập kho đích cho lô ${data.code}!`);
+              loadWarehouseInventory(true);
+            } else if (data.actionType === "WAREHOUSE_ORDER_DEDUCT") {
+              toast.info(`🛒 [Đơn Hàng Khách Mua] ${data.note || `Đã trừ tồn kho lô ${data.code}`}`);
+              loadWarehouseInventory(true);
+            } else if (data.actionType === "WAREHOUSE_ORDER_RESTORE") {
+              toast.info(`↩️ [Hoàn Tồn Kho] ${data.note || `Đã hoàn tồn kho lô ${data.code}`}`);
+              loadWarehouseInventory(true);
+            } else if (data.actionType === "WAREHOUSE_OUTBOUND" || data.actionType === "WAREHOUSE_TRANSFER" || data.actionType === "WAREHOUSE_ADJUST") {
+              loadWarehouseInventory(true);
+              toast.info(`🏢 [Kho Nông Sản] ${data.note || `Biến động tồn kho lô ${data.code}`}`);
             } else {
               toast.info(`🔔 Trạng thái lô ${data.code} vừa được cập nhật (${data.status})`);
             }
@@ -1343,6 +1383,7 @@ function FarmerPortalContent() {
 
     // Fallback polling an toàn mỗi 5s theo đúng ownerId hiện tại
     pollTimer = setInterval(() => {
+      loadWarehouseInventory(true);
       farmerService.getBatches({ ownerId: activeOwnerId }).then((data) => {
         if (data && data.length > 0) {
           setBatches((prev) => {
@@ -1367,7 +1408,7 @@ function FarmerPortalContent() {
       if (eventSource) eventSource.close();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [activeOwnerId]);
+  }, [activeOwnerId, loadWarehouseInventory]);
 
   useEffect(() => {
     if (!storageLoaded) return;
@@ -2766,6 +2807,25 @@ function FarmerPortalContent() {
         </button>
 
         <button
+          onClick={() => selectCoreTab("inventory")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === "inventory"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
+          }`}
+        >
+          <Warehouse size={15} className={activeTab === "inventory" ? "text-[#166534]" : ""} /> Tồn Kho
+          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
+            {warehouseInventory ? `${Math.round(warehouseInventory.summary.totalAvailableKg)}kg` : "0kg"}
+          </span>
+          {warehouseInventory && warehouseInventory.summary.lowStockProductsCount > 0 && (
+            <span className="bg-amber-100 text-amber-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+              {warehouseInventory.summary.lowStockProductsCount} sắp hết
+            </span>
+          )}
+        </button>
+
+        <button
           onClick={() => selectCoreTab("certs")}
           className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === "certs"
@@ -3815,6 +3875,344 @@ function FarmerPortalContent() {
                 );
               })
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 4.5: QUẢN LÝ TỒN KHO SẢN PHẨM TRONG KHO (TRỪ TỰ ĐỘNG KHI KHÁCH MUA) */}
+      {/* ========================================================================= */}
+      {activeTab === "inventory" && (
+        <div className="space-y-5">
+          {/* Header & Action Bar */}
+          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                  <Warehouse size={18} className="text-emerald-700" /> Sản Phẩm & Tồn Kho Đang Lưu Tại Kho (Chỉ Xem)
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-stone-100 text-stone-700 border border-stone-200">
+                  Đồng bộ từ Warehouse · Không chỉnh sửa
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Dữ liệu được đồng bộ trực tiếp từ hệ thống Kho (Warehouse). Farmer chỉ xem số lượng nông sản còn trong kho; khi khách mua trên kệ hoặc thủ kho xuất/nhập kho, số liệu tự động cập nhật.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                type="text"
+                value={warehouseSearchQuery}
+                onChange={(e) => setWarehouseSearchQuery(e.target.value)}
+                placeholder="Tìm tên sản phẩm, mã lô, tên kho..."
+                className="px-3 py-1.5 text-xs border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 w-56"
+              />
+              <button
+                onClick={() => loadWarehouseInventory(false)}
+                disabled={isLoadingWarehouseInventory}
+                className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw size={13} className={isLoadingWarehouseInventory ? "animate-spin" : ""} /> Làm mới
+              </button>
+            </div>
+          </div>
+
+          {/* Summary KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Khả Dụng Bán</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className="text-2xl font-black text-emerald-700">
+                  {(warehouseInventory?.summary.totalAvailableKg ?? 0).toLocaleString("vi-VN")} kg
+                </span>
+                <span className="text-xs font-semibold text-gray-500">
+                  {warehouseInventory?.summary.totalLotsInWarehouse ?? 0} lô đang lưu kho
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Nhập Kho / Đã Bán</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className="text-2xl font-black text-gray-900">
+                  {(warehouseInventory?.summary.totalQuantityKg ?? 0).toLocaleString("vi-VN")} kg
+                </span>
+                <span className="text-xs font-semibold text-blue-700">
+                  Đã bán: {(warehouseInventory?.summary.totalReservedKg ?? 0).toLocaleString("vi-VN")} kg
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-amber-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Sản Phẩm Sắp Hết / Hết Hàng</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className={`text-2xl font-black ${(warehouseInventory?.summary.lowStockProductsCount ?? 0) > 0 ? "text-amber-700" : "text-gray-800"}`}>
+                  {warehouseInventory?.summary.lowStockProductsCount ?? 0}
+                </span>
+                <span className="text-xs text-gray-500">
+                  / {warehouseInventory?.summary.totalProducts ?? 0} sản phẩm
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-rose-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Lô Sắp Hết Hạn (&le; 3 Ngày)</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className={`text-2xl font-black ${(warehouseInventory?.summary.expiringSoonCount ?? 0) > 0 ? "text-rose-600" : "text-gray-800"}`}>
+                  {warehouseInventory?.summary.expiringSoonCount ?? 0}
+                </span>
+                <span className="text-xs text-gray-500">Ưu tiên xuất trước (FEFO)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Bảng 1: Tồn kho tổng hợp theo sản phẩm */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Sprout size={16} className="text-emerald-700" /> Sản Phẩm Hiện Có Trong Kho Warehouse
+              </h4>
+              <span className="text-[11px] text-gray-500">Chế độ chỉ xem · Tự động trừ khi khách mua</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 text-[11px] font-bold uppercase text-stone-500 border-b border-gray-200">
+                    <th className="py-3 px-4">Sản Phẩm</th>
+                    <th className="py-3 px-4">Nông Trại</th>
+                    <th className="py-3 px-4 text-right">Còn Trong Kho</th>
+                    <th className="py-3 px-4 text-right">Đã Bán (Đơn)</th>
+                    <th className="py-3 px-4 text-right">Còn Trên Kệ</th>
+                    <th className="py-3 px-4 text-center">Số Lô</th>
+                    <th className="py-3 px-4">HSD Gần Nhất</th>
+                    <th className="py-3 px-4">Trạng Thái</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-xs">
+                  {(() => {
+                    const q = warehouseSearchQuery.trim().toLowerCase();
+                    const filteredProducts = (warehouseInventory?.products || []).filter((p) => {
+                      if (!q) return true;
+                      return (
+                        p.productName.toLowerCase().includes(q) ||
+                        (p.farmName || "").toLowerCase().includes(q) ||
+                        (p.farmCode || "").toLowerCase().includes(q)
+                      );
+                    });
+                    if (filteredProducts.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={8} className="py-8 text-center text-gray-500">
+                            {isLoadingWarehouseInventory
+                              ? "Đang tải dữ liệu tồn kho..."
+                              : "Chưa có sản phẩm nào trong kho khớp bộ lọc. Khi lô thu hoạch được Thủ kho xác nhận nhập kho, tồn kho sẽ tự động hiển thị tại đây."}
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return filteredProducts.map((item) => {
+                      const statusBadge =
+                        item.stockStatus === "OUT_OF_STOCK"
+                          ? "bg-rose-100 text-rose-800 border-rose-200"
+                          : item.stockStatus === "LOW_STOCK"
+                          ? "bg-amber-100 text-amber-800 border-amber-200"
+                          : "bg-emerald-100 text-emerald-800 border-emerald-200";
+                      const statusLabel =
+                        item.stockStatus === "OUT_OF_STOCK"
+                          ? "Hết hàng trong kho"
+                          : item.stockStatus === "LOW_STOCK"
+                          ? "Sắp hết hàng"
+                          : "Còn hàng ổn định";
+                      return (
+                        <tr key={`${item.productName}-${item.farmCode}`} className="hover:bg-stone-50/70">
+                          <td className="py-3 px-4 font-bold text-gray-900">{item.productName}</td>
+                          <td className="py-3 px-4 text-gray-600">{item.farmName || item.farmCode || "—"}</td>
+                          <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">
+                            {item.totalAvailableKg.toLocaleString("vi-VN")} {item.unit || "kg"}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-amber-700">
+                            {item.totalReservedKg.toLocaleString("vi-VN")} {item.unit || "kg"}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-gray-700">
+                            {item.storefrontStockLeft != null ? `${item.storefrontStockLeft.toLocaleString("vi-VN")} ${item.unit || "kg"}` : "—"}
+                          </td>
+                          <td className="py-3 px-4 text-center font-bold">{item.lotCount}</td>
+                          <td className="py-3 px-4 font-mono text-gray-600">
+                            {item.nearestExpiryDate ? new Date(item.nearestExpiryDate).toLocaleDateString("vi-VN") : "—"}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadge}`}>
+                              {statusLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Bảng 2: Chi tiết từng lô đang lưu trong kho (FEFO) */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Package size={16} className="text-emerald-700" /> Chi Tiết Từng Lô Đang Lưu Kho (Thứ Tự Xuất FEFO)
+              </h4>
+              <span className="text-[11px] text-gray-500">Hạn sử dụng gần nhất sẽ tự động trừ trước khi có đơn</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 text-[11px] font-bold uppercase text-stone-500 border-b border-gray-200">
+                    <th className="py-3 px-4">Mã Lô</th>
+                    <th className="py-3 px-4">Nông Sản</th>
+                    <th className="py-3 px-4">Kho Tiếp Nhận</th>
+                    <th className="py-3 px-4 text-right">Còn Lại / Nhập Kho</th>
+                    <th className="py-3 px-4">Hạn Sử Dụng</th>
+                    <th className="py-3 px-4">Tình Trạng</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-xs">
+                  {(() => {
+                    const q = warehouseSearchQuery.trim().toLowerCase();
+                    const filteredLots = (warehouseInventory?.lots || []).filter((lot) => {
+                      if (!q) return true;
+                      return (
+                        lot.lotCode.toLowerCase().includes(q) ||
+                        lot.productName.toLowerCase().includes(q) ||
+                        lot.warehouseName.toLowerCase().includes(q) ||
+                        (lot.locationCode || "").toLowerCase().includes(q)
+                      );
+                    });
+                    if (filteredLots.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-gray-500">
+                            Chưa có lô hàng nào đang tồn trong kho.
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return filteredLots.map((lot) => {
+                      const lotBadge =
+                        lot.status === "OUT_OF_STOCK" || lot.status === "EXPIRED"
+                          ? "bg-rose-100 text-rose-800"
+                          : lot.status === "EXPIRING_SOON" || lot.status === "LOW_STOCK"
+                          ? "bg-amber-100 text-amber-800"
+                          : lot.status === "HELD"
+                          ? "bg-purple-100 text-purple-800"
+                          : "bg-emerald-100 text-emerald-800";
+                      const lotStatusText =
+                        lot.status === "OUT_OF_STOCK"
+                          ? "Đã bán hết"
+                          : lot.status === "EXPIRED"
+                          ? "Hết hạn"
+                          : lot.status === "EXPIRING_SOON"
+                          ? `Sắp hết hạn (${lot.daysUntilExpiry} ngày)`
+                          : lot.status === "LOW_STOCK"
+                          ? "Sắp hết hàng"
+                          : lot.status === "HELD"
+                          ? "Đang giữ kiểm dịch"
+                          : "Sẵn sàng bán";
+                      return (
+                        <tr key={lot.balanceId} className="hover:bg-stone-50/70">
+                          <td className="py-3 px-4 font-mono font-bold text-gray-900">{lot.lotCode}</td>
+                          <td className="py-3 px-4 font-semibold text-gray-800">{lot.productName}</td>
+                          <td className="py-3 px-4 text-gray-600">
+                            {lot.warehouseName} · <span className="font-mono text-gray-800">{lot.locationCode}</span>
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono">
+                            <span className="font-bold text-emerald-700">{lot.availableKg.toLocaleString("vi-VN")} kg</span>
+                            <span className="text-gray-400"> / {lot.quantityKg.toLocaleString("vi-VN")} kg</span>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-gray-600">
+                            {lot.expiryDate ? new Date(lot.expiryDate).toLocaleDateString("vi-VN") : "—"}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${lotBadge}`}>
+                              {lotStatusText}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Bảng 3: Lịch sử biến động tồn kho & trừ đơn khách mua */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Clock size={16} className="text-emerald-700" /> Nhật Ký Biến Động Kho & Đơn Khách Mua (Gần Nhất)
+              </h4>
+              <span className="text-[11px] text-gray-500">Hiển thị nhập kho, trừ khi khách mua và hoàn đơn</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 text-[11px] font-bold uppercase text-stone-500 border-b border-gray-200">
+                    <th className="py-3 px-4">Nghiệp Vụ</th>
+                    <th className="py-3 px-4">Mã Lô & Nông Sản</th>
+                    <th className="py-3 px-4">Kho</th>
+                    <th className="py-3 px-4 text-right">Biến Động</th>
+                    <th className="py-3 px-4 text-right">Tồn Sau GD</th>
+                    <th className="py-3 px-4">Nguồn / Đơn Hàng</th>
+                    <th className="py-3 px-4">Thời Gian</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-xs">
+                  {(warehouseInventory?.recentMovements || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-gray-500">
+                        Chưa có giao dịch nhập/xuất hoặc đơn mua hàng nào ghi nhận vào kho.
+                      </td>
+                    </tr>
+                  ) : (
+                    (warehouseInventory?.recentMovements || []).map((m) => {
+                      const isPositive = m.deltaKg >= 0;
+                      const typeMeta: Record<string, { label: string; cls: string }> = {
+                        INBOUND: { label: "Nhập kho mới", cls: "bg-emerald-100 text-emerald-800" },
+                        ORDER_SALE: { label: "Khách mua hàng", cls: "bg-blue-100 text-blue-800" },
+                        ORDER_CANCEL: { label: "Hoàn hủy đơn", cls: "bg-amber-100 text-amber-800" },
+                        OUTBOUND: { label: "Xuất kho", cls: "bg-purple-100 text-purple-800" },
+                        ADJUST: { label: "Điều chỉnh kho", cls: "bg-stone-100 text-stone-800" },
+                      };
+                      const meta = typeMeta[m.type] || { label: m.type, cls: "bg-gray-100 text-gray-800" };
+                      return (
+                        <tr key={m.id} className="hover:bg-stone-50/70">
+                          <td className="py-3 px-4">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${meta.cls}`}>
+                              {isPositive ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="font-mono font-bold text-gray-900">{m.lotCode}</span>{" "}
+                            <span className="text-gray-600">· {m.productName}</span>
+                          </td>
+                          <td className="py-3 px-4 text-gray-600">{m.warehouseName}</td>
+                          <td className={`py-3 px-4 text-right font-mono font-bold ${isPositive ? "text-emerald-700" : "text-rose-600"}`}>
+                            {isPositive ? "+" : ""}{m.deltaKg.toLocaleString("vi-VN")} kg
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-semibold text-gray-900">
+                            {m.balanceAfterKg.toLocaleString("vi-VN")} kg
+                          </td>
+                          <td className="py-3 px-4 text-gray-600">{m.actor || "—"}</td>
+                          <td className="py-3 px-4 text-gray-500 whitespace-nowrap">
+                            {m.occurredAt ? new Date(m.occurredAt).toLocaleString("vi-VN") : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
