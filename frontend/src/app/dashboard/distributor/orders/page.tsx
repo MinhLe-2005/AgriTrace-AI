@@ -5,7 +5,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { DistributorPageHeader } from "@/components/distributor/distributor-ui";
 import { distributorSeedOrders } from "@/features/distributor/mock-data";
+import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
+import { shipmentStatusLabel, type DistributorShipment } from "@/features/distributor/types";
 import { catalogService, type ApiOrder } from "@/services/catalog.service";
+import { distributorService } from "@/services/distributor.service";
 
 type Filter = "ALL" | "PENDING" | "SHIPPING" | "COMPLETED";
 
@@ -29,6 +32,7 @@ function currency(value: number) {
 
 export default function DistributorOrdersPage() {
   const [orders, setOrders] = useState<ApiOrder[]>(distributorSeedOrders);
+  const [shipments, setShipments] = useState<DistributorShipment[]>([]);
   const [filter, setFilter] = useState<Filter>("ALL");
   const [query, setQuery] = useState("");
 
@@ -41,7 +45,22 @@ export default function DistributorOrdersPage() {
       .catch(() => {
         // Keep the existing demo data visible when the API is not running.
       });
+    const refreshShipments = () =>
+      distributorService.getShipments().then(setShipments).catch(() => undefined);
+    void refreshShipments();
+    return subscribeToDistributorChanges(refreshShipments);
   }, []);
+
+  const shipmentByOrderCode = useMemo(() => {
+    const map = new Map<string, DistributorShipment>();
+    for (const shipment of shipments) {
+      if (shipment.status === "CANCELLED") continue;
+      for (const code of shipment.orderCodes || []) {
+        if (!map.has(code)) map.set(code, shipment);
+      }
+    }
+    return map;
+  }, [shipments]);
 
   const visibleOrders = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -117,6 +136,7 @@ export default function DistributorOrdersPage() {
                 <th className="py-3 px-4">Hàng hóa</th>
                 <th className="py-3 px-4">Khung giao</th>
                 <th className="py-3 px-4">Tổng tiền</th>
+                <th className="py-3 px-4">Chuyến xe</th>
                 <th className="py-3 px-4">Trạng thái</th>
                 <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
@@ -124,6 +144,10 @@ export default function DistributorOrdersPage() {
             <tbody className="divide-y divide-gray-100">
               {visibleOrders.map((order) => {
                 const status = statusInfo(order.status);
+                const linkedShipment = shipmentByOrderCode.get(order.orderCode);
+                const canAssignShipment =
+                  !linkedShipment &&
+                  !["CANCELLED", "COMPLETED", "DELIVERED"].includes((order.status || "").toUpperCase());
                 return (
                   <tr key={order.orderCode} className="hover:bg-gray-50/70">
                     <td className="py-3.5 px-4">
@@ -140,6 +164,28 @@ export default function DistributorOrdersPage() {
                     </td>
                     <td className="py-3.5 px-4 text-gray-600">{order.deliverySlot || "Linh hoạt"}</td>
                     <td className="py-3.5 px-4 font-bold text-gray-900">{currency(order.total)}</td>
+                    <td className="py-3.5 px-4">
+                      {linkedShipment ? (
+                        <Link
+                          href={`/dashboard/distributor/shipments/${encodeURIComponent(linkedShipment.shipmentCode)}`}
+                          className="inline-flex flex-col gap-0.5 text-[11px] font-bold text-amber-800 hover:underline"
+                        >
+                          <span className="font-mono">{linkedShipment.shipmentCode}</span>
+                          <span className="text-[10px] font-medium text-gray-500">
+                            {shipmentStatusLabel[linkedShipment.status]}
+                          </span>
+                        </Link>
+                      ) : canAssignShipment ? (
+                        <Link
+                          href={`/dashboard/distributor/shipments?order=${encodeURIComponent(order.orderCode)}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                        >
+                          <Truck size={12} /> Tạo chuyến
+                        </Link>
+                      ) : (
+                        <span className="text-[11px] text-gray-400">—</span>
+                      )}
+                    </td>
                     <td className="py-3.5 px-4"><span className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${status.className}`}>{status.label}</span></td>
                     <td className="py-3.5 px-4 text-right">
                       <Link href={`/dashboard/distributor/orders/${encodeURIComponent(order.orderCode)}`} className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:underline">

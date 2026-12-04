@@ -23,7 +23,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler({ConflictException.class, DataIntegrityViolationException.class})
     ResponseEntity<ApiError> conflict(RuntimeException ex) {
-        String msg = ex instanceof ConflictException ? ex.getMessage() : "Dữ liệu bị trùng lặp trong hệ thống";
+        if (!(ex instanceof ConflictException)) {
+            log.warn("DataIntegrityViolationException: {}", ex.getMessage(), ex);
+        }
+        String msg = ex instanceof ConflictException ? ex.getMessage() : "Dữ liệu bị trùng lặp hoặc vi phạm ràng buộc hệ thống";
         return error(HttpStatus.CONFLICT, msg, "CONFLICT", List.of());
     }
 

@@ -28,6 +28,7 @@ import { shipmentStatusLabel } from "@/features/distributor/types";
 import { getApiErrorMessage } from "@/lib/api";
 import { catalogService, type ApiOrder } from "@/services/catalog.service";
 import { distributorService } from "@/services/distributor.service";
+import { farmerService, type ApiHarvestLot } from "@/services/farmer.service";
 import { toast } from "@/stores/toast-store";
 
 const initialShipmentForm: CreateShipmentInput = {
@@ -78,15 +79,25 @@ export default function DistributorShipmentsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [form, setForm] = useState<CreateShipmentInput>(initialShipmentForm);
   const [prefilledOrder, setPrefilledOrder] = useState<ApiOrder | null>(null);
+  const [approvedLots, setApprovedLots] = useState<ApiHarvestLot[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const createInFlightRef = useRef(false);
 
   useEffect(() => {
-    const refresh = () =>
+    const refresh = () => {
       distributorService
         .getShipments()
         .then(setShipments)
         .catch(() => undefined);
+      farmerService
+        .getBatches()
+        .then((lots) => {
+          if (lots) {
+            setApprovedLots(lots.filter((l) => l.status === "Đã duyệt xuất kho"));
+          }
+        })
+        .catch(() => undefined);
+    };
     void refresh();
     return subscribeToDistributorChanges(refresh);
   }, []);
@@ -333,6 +344,41 @@ export default function DistributorShipmentsPage() {
                     .map((item) => `${item.qty} ${item.name}`)
                     .join("; ")}
                 </p>
+              </section>
+            )}
+            {!prefilledOrder && approvedLots.length > 0 && (
+              <section className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
+                <label className="block space-y-1.5">
+                  <span className="font-bold text-emerald-950">
+                    Chọn nhanh từ Lô thu hoạch đã duyệt (chở về Kho)
+                  </span>
+                  <select
+                    value={form.lotCode}
+                    onChange={(event) => {
+                      const code = event.target.value;
+                      const lot = approvedLots.find((item) => item.code === code);
+                      if (!lot) {
+                        updateForm("lotCode", code);
+                        return;
+                      }
+                      setForm((current) => ({
+                        ...current,
+                        lotCode: lot.code,
+                        origin: lot.farmName || lot.farmCode || current.origin || "Nông trại nguồn gốc",
+                        destination: lot.transportDestination || current.destination || "Kho phân phối",
+                        productSummary: `${lot.qty} ${lot.unit || "kg"} ${lot.product}`,
+                      }));
+                    }}
+                    className="field bg-white"
+                  >
+                    <option value="">-- Chọn lô thu hoạch để điền sẵn (tùy chọn) --</option>
+                    {approvedLots.map((lot) => (
+                      <option key={lot.code} value={lot.code}>
+                        #{lot.code} — {lot.product} ({lot.qty} {lot.unit || "kg"}) • {lot.transportStatus || "Chưa vận chuyển"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </section>
             )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
