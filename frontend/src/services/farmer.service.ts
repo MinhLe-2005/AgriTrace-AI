@@ -239,6 +239,8 @@ export type ApiCropSeason = {
   startMonth: number;
   endMonth: number;
   peakMultiplier?: number;
+  allocatedHectares?: number;
+  estimatedYieldKg?: number;
   notes?: string;
   active?: boolean;
   seasonCode?: "UPCOMING" | "IN_SEASON" | "LATE_SEASON" | "OFF_SEASON" | string;
@@ -246,6 +248,70 @@ export type ApiCropSeason = {
   crossYear?: boolean;
   durationMonths?: number;
   effectiveDemandMultiplier?: number;
+};
+
+export type ApiPlannedCropItem = {
+  productName: string;
+  categoryCode: string;
+  cropGroup: "PERENNIAL" | "SHORT_CYCLE" | string;
+  cropGroupLabel: string;
+  allocatedHectares: number;
+  startMonth: number;
+  endMonth: number;
+  durationMonths: number;
+  crossYear: boolean;
+  estimatedYieldKg: number;
+  demandMultiplier: number;
+  recent30dSalesKg: number;
+  historicalHarvestKg: number;
+  reason: string;
+  newlyDetected: boolean;
+  monthlyPhases: ("PREPARE" | "PEAK" | "LATE" | "REST" | string)[];
+};
+
+export type ApiRotationSuggestion = {
+  windowLabel: string;
+  startMonth: number;
+  endMonth: number;
+  suggestedCrop: string;
+  suggestedHectares: number;
+  benefit: string;
+};
+
+export type ApiCropSeasonPlanResponse = {
+  ownerId: string;
+  farmCode: string;
+  farmName: string;
+  totalAreaHectares: number;
+  totalAllocatedHectares: number;
+  perennialHectares: number;
+  shortCycleHectares: number;
+  climateZone: string;
+  climateSummary: string;
+  existingSeasonsCount: number;
+  analyzedOrdersCount: number;
+  needsReplan: boolean;
+  replanReasons: string[];
+  executiveSummary: string;
+  generatedAt: string;
+  items: ApiPlannedCropItem[];
+  overlapWarnings: string[];
+  rotationSuggestions: ApiRotationSuggestion[];
+};
+
+export type ApiApplyCropSeasonPlanRequest = {
+  ownerId?: string;
+  farmCode: string;
+  items: {
+    productName: string;
+    categoryCode?: string;
+    startMonth: number;
+    endMonth: number;
+    allocatedHectares?: number;
+    estimatedYieldKg?: number;
+    peakMultiplier?: number;
+    notes?: string;
+  }[];
 };
 
 export type ApiProductItem = {
@@ -698,5 +764,32 @@ export const farmerService = {
 
   async deleteCropSeason(id: number): Promise<void> {
     await api.delete(`/farmer/seasons/${id}`);
+  },
+
+  async generateAiSeasonPlan(params?: {
+    ownerId?: string;
+    farmCode?: string;
+  }): Promise<ApiCropSeasonPlanResponse> {
+    const res = await api.get<{
+      success: boolean;
+      message?: string;
+      data?: ApiCropSeasonPlanResponse;
+    }>("/farmer/seasons/ai-plan", { params, timeout: 20000 });
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể tạo đề xuất lịch mùa vụ AI");
+    }
+    return res.data.data;
+  },
+
+  async applyAiSeasonPlan(payload: ApiApplyCropSeasonPlanRequest): Promise<ApiCropSeason[]> {
+    const res = await api.post<{
+      success: boolean;
+      message?: string;
+      data?: ApiCropSeason[];
+    }>("/farmer/seasons/ai-apply", payload);
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể áp dụng lịch mùa vụ AI");
+    }
+    return res.data.data;
   },
 };

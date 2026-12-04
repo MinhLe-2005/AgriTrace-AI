@@ -57,6 +57,8 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("ALTER TABLE IF EXISTS agri_harvest_lots ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_harvest_lots ADD COLUMN IF NOT EXISTS farm_code VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_harvest_lots ADD COLUMN IF NOT EXISTS remaining_qty DOUBLE PRECISION");
+                    st.execute("ALTER TABLE IF EXISTS agri_crop_seasons ADD COLUMN IF NOT EXISTS allocated_hectares DOUBLE PRECISION");
+                    st.execute("ALTER TABLE IF EXISTS agri_crop_seasons ADD COLUMN IF NOT EXISTS estimated_yield_kg DOUBLE PRECISION");
                     st.execute("ALTER TABLE IF EXISTS agri_farming_logs ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS farm_code VARCHAR(64)");

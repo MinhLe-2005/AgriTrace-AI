@@ -80,6 +80,9 @@ public class FarmerController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.FarmerWarehouseInventoryService warehouseInventoryService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.FarmerCropSeasonAiService cropSeasonAiService;
+
     @PostMapping(value = "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<FarmerMediaStorageService.StoredMediaResult>> uploadProofImage(
             @RequestParam("file") MultipartFile file,
@@ -1950,6 +1953,40 @@ public class FarmerController {
         }
         cropSeasonRepository.delete(existing);
         return ResponseEntity.ok(ApiResponse.ok("Đã xóa cấu hình mùa vụ!", null));
+    }
+
+    @GetMapping("/seasons/ai-plan")
+    public ResponseEntity<ApiResponse<com.example.myfullstackapp.dto.farmer.CropSeasonPlanResponse>> generateAiSeasonPlan(
+            @RequestParam(required = false) String ownerId,
+            @RequestParam(required = false) String farmCode
+    ) {
+        if (cropSeasonAiService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ AI lập lịch mùa vụ chưa sẵn sàng."));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Đã phân tích & lập đề xuất lịch trình mùa vụ bằng AI",
+                cropSeasonAiService.generatePlan(ownerId, farmCode)
+        ));
+    }
+
+    @PostMapping("/seasons/ai-apply")
+    public ResponseEntity<ApiResponse<List<com.example.myfullstackapp.entity.CropSeason>>> applyAiSeasonPlan(
+            @RequestBody com.example.myfullstackapp.dto.farmer.ApplyCropSeasonPlanRequest request
+    ) {
+        if (cropSeasonAiService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ AI lập lịch mùa vụ chưa sẵn sàng."));
+        }
+        try {
+            var saved = cropSeasonAiService.applyPlan(request);
+            return ResponseEntity.ok(ApiResponse.ok(
+                    "Đã áp dụng lịch trình mùa vụ AI cho nông trại (" + saved.size() + " nông sản)!",
+                    saved
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(ex.getMessage()));
+        }
     }
 
     private void initSampleCropSeasons() {
