@@ -14,6 +14,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,9 @@ public class OrderController {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.FarmerWarehouseInventoryService warehouseInventoryService;
 
     private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
 
@@ -74,6 +78,7 @@ public class OrderController {
             Authentication authentication
     ) {
         return orderRepository.findByOrderCode(orderCode.trim().toUpperCase())
+                .filter(order -> canViewOrder(order, phone, authentication))
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -166,7 +171,7 @@ public class OrderController {
         long total = (req.getTotal() != null && req.getTotal() > 0L)
                 ? req.getTotal()
                 : Math.max(0L, subtotal + shippingFee - discount);
-        int points = (int) (total / 10000L); // 1 point for every 10k VND
+        int points = Math.max(1, (int) (total / 10000L)); // 1 điểm cho mỗi 10.000đ
 
         Order order = Order.builder()
                 .orderCode(orderCode)
@@ -185,7 +190,7 @@ public class OrderController {
                 .shippingFee(shippingFee)
                 .discount(discount)
                 .total(total)
-                .pointsAwarded(points > 0 ? points : 20)
+                .pointsAwarded(points)
                 .lotCode(req.getLotCode())
                 .createdAt(LocalDateTime.now())
                 .items(new ArrayList<>())
@@ -206,6 +211,24 @@ public class OrderController {
 
                 // Deduct stock if matching product exists
                 deductProductStock(itemDto.getName(), itemDto.getQty());
+
+                // Deduct warehouse stock (FEFO) so farmer sees real-time remaining inventory
+                if (warehouseInventoryService != null) {
+                    try {
+                        warehouseInventoryService.deductFromWarehouseOnOrder(
+                                orderCode,
+                                itemDto.getName(),
+                                itemDto.getQty(),
+                                email
+                        ).ifPresent(deductedLotCode -> {
+                            if (req.getLotCode() == null || req.getLotCode().isBlank() || "XL-2026-08".equals(order.getLotCode())) {
+                                order.setLotCode(deductedLotCode);
+                            }
+                        });
+                    } catch (Exception e) {
+                        log.warn("Non-fatal error deducting warehouse inventory for order #{}: {}", orderCode, e.getMessage());
+                    }
+                }
             }
         }
 
@@ -265,6 +288,13 @@ public class OrderController {
                 restoreProductStock(item.getName(), item.getQty());
             }
         }
+        if (warehouseInventoryService != null) {
+            try {
+                warehouseInventoryService.restoreToWarehouseOnOrderCancel(order.getOrderCode());
+            } catch (Exception e) {
+                log.warn("Non-fatal error restoring warehouse inventory for cancelled order #{}: {}", order.getOrderCode(), e.getMessage());
+            }
+        }
         try {
             loyaltyService.revokeOrderPoints(order.getUserEmail(), order.getOrderCode(),
                     order.getTotal() != null ? order.getTotal() : 0L);
@@ -274,16 +304,32 @@ public class OrderController {
     }
 
     @PatchMapping("/{orderCode}/status")
+    @PreAuthorize("hasAnyRole('ADMIN', 'DISTRIBUTOR', 'WAREHOUSE', 'WAREHOUSE_STAFF', 'FARMER', 'CUSTOMER')")
     @Transactional
     public ApiResponse<Order> updateStatus(
             @PathVariable String orderCode,
-            @Valid @RequestBody UpdateOrderStatusRequest request
+            @Valid @RequestBody UpdateOrderStatusRequest request,
+            Authentication authentication
     ) {
         Order order = orderRepository.findByOrderCode(orderCode.trim().toUpperCase())
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderCode));
 
         String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "CONFIRMED";
         String newStatus = request.getStatus().trim().toUpperCase();
+
+        boolean isStaff = authentication != null && authentication.getAuthorities().stream()
+                .map(a -> a.getAuthority())
+                .anyMatch(role -> Set.of(
+                        "ROLE_ADMIN", "ROLE_DISTRIBUTOR", "ROLE_WAREHOUSE", "ROLE_WAREHOUSE_STAFF", "ROLE_FARMER"
+                ).contains(role));
+        if (!isStaff) {
+            String callerEmail = authentication != null ? authentication.getName() : null;
+            boolean isOwner = callerEmail != null && order.getUserEmail() != null
+                    && callerEmail.equalsIgnoreCase(order.getUserEmail().trim());
+            if (!isOwner || !"SHIPPING".equals(currentStatus) || !"DELIVERED".equals(newStatus)) {
+                throw new AccessDeniedException("Chỉ cho phép khách hàng xác nhận đã nhận đơn hàng đang giao của chính mình");
+            }
+        }
         if (!OrderStatusRules.KNOWN_STATUSES.contains(newStatus)) {
             throw new IllegalArgumentException("Trạng thái không hợp lệ: " + newStatus);
         }
@@ -349,6 +395,7 @@ public class OrderController {
     }
 
     @PostMapping("/{orderCode}/reject-transfer")
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public ApiResponse<Order> rejectTransfer(
             @PathVariable String orderCode,

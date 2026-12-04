@@ -33,18 +33,20 @@ export function Modal({
       <button
         type="button"
         aria-label="Đóng hộp thoại"
-        className="absolute inset-0 cursor-default bg-foreground/30"
+        className="absolute inset-0 cursor-default bg-[#16261E]/50 backdrop-blur-xs"
         onClick={onClose}
       />
       <section
-        className={`relative z-10 w-full ${size === "wide" ? "max-w-5xl" : "max-w-lg"} rounded-2xl border border-border bg-card p-5 shadow-card sm:p-6`}
+        className={`relative z-10 w-full ${size === "wide" ? "max-w-5xl" : "max-w-lg"} rounded-2xl border border-[#E4DFD5] bg-[#FBF9F5] p-5 shadow-2xl sm:p-6`}
       >
-        <div className="mb-5 flex items-center justify-between gap-4">
-          <h2 id={titleId} className="text-lg font-semibold text-balance">{title}</h2>
+        <div className="mb-5 flex items-center justify-between gap-4 border-b border-[#E4DFD5] pb-3.5">
+          <h2 id={titleId} className="font-serif text-lg font-bold text-[#16261E] text-balance">
+            {title}
+          </h2>
           <button
             type="button"
             aria-label="Đóng hộp thoại"
-            className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="rounded-xl p-2 text-stone-500 hover:bg-[#F3EFE6] hover:text-[#16261E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534]"
             onClick={onClose}
           >
             <X aria-hidden="true" size={18} />

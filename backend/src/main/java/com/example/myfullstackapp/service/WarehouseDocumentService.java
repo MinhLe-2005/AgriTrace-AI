@@ -300,7 +300,7 @@ public class WarehouseDocumentService {
         document.setConfirmedAt(Instant.now());
         document.setConfirmedBy(actor);
         var saved = documents.saveAndFlush(document);
-        if (type == Type.INBOUND && eventPublisher != null && !lotData.isEmpty()) {
+        if (eventPublisher != null && !lotData.isEmpty()) {
             String warehouseName = inventory.requireWarehouse(warehouseId).getName();
             List<String> lotCodes = lotData.values().stream()
                     .map(LotSummary::lotCode)
@@ -308,7 +308,15 @@ public class WarehouseDocumentService {
                     .distinct()
                     .toList();
             if (!lotCodes.isEmpty()) {
-                eventPublisher.publishEvent(new WarehouseLotInboundEvent(warehouseName, actor, lotCodes));
+                if (type == Type.INBOUND) {
+                    eventPublisher.publishEvent(new WarehouseLotInboundEvent(warehouseName, actor, lotCodes));
+                } else if (type == Type.OUTBOUND || type == Type.TRANSFER) {
+                    String targetName = type == Type.TRANSFER && document.getTargetWarehouseId() != null
+                            ? inventory.requireWarehouse(document.getTargetWarehouseId()).getName()
+                            : null;
+                    eventPublisher.publishEvent(new WarehouseLotLifecycleEvent(
+                            type.name(), warehouseName, targetName, actor, null, lotCodes));
+                }
             }
         }
         return view(saved);
@@ -639,7 +647,20 @@ public class WarehouseDocumentService {
         if (document.getStatus() == Status.CONFIRMED) {
             document.setStatus(Status.HANDED_OVER);
         }
-        return view(documents.saveAndFlush(document));
+        var saved = documents.saveAndFlush(document);
+        if (eventPublisher != null && !saved.getLines().isEmpty()) {
+            String warehouseName = inventory.requireWarehouse(warehouseId).getName();
+            List<String> lotCodes = saved.getLines().stream()
+                    .map(line -> lots.get(line.getLotId()).lotCode())
+                    .filter(code -> code != null && !code.isBlank())
+                    .distinct()
+                    .toList();
+            if (!lotCodes.isEmpty()) {
+                eventPublisher.publishEvent(new WarehouseLotLifecycleEvent(
+                        "HANDOVER", warehouseName, null, actor, saved.getHandoverReference(), lotCodes));
+            }
+        }
+        return view(saved);
     }
 
     private Shipment shipmentForHandover(WarehouseDocument document, String requestedCode) {

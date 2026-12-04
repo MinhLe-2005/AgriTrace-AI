@@ -2,9 +2,10 @@
 
 import {
   AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
   Award,
   BookOpen,
-  CalendarRange,
   Check,
   CheckCircle2,
   Clock,
@@ -28,8 +29,6 @@ import {
   Trash2,
   Star,
   MessageCircle,
-  MessageSquare,
-  TrendingUp,
   Truck,
   Upload,
   User,
@@ -38,8 +37,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
-import { farmerService, parseFarmDocUrls, serializeFarmDocUrls, LotTimelineEvent, BatchChangeEvent, ApiHarvestLot, ApiForecastProductItem } from "@/services/farmer.service";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { farmerService, parseFarmDocUrls, serializeFarmDocUrls, LotTimelineEvent, BatchChangeEvent, ApiHarvestLot, ApiForecastProductItem, ApiFarmerWarehouseInventory } from "@/services/farmer.service";
 import { QrLabelModal, QrLabelLot } from "@/components/farmer/qr-label-modal";
 import { DemandForecastPanel } from "@/components/farmer/demand-forecast-panel";
 import { CropSeasonsPanel } from "@/components/farmer/crop-seasons-panel";
@@ -545,6 +544,74 @@ const DEFAULT_CERTS: CertificationItem[] = [
   },
 ];
 
+function normalizeTransportStatus(
+  raw?: string | null
+): "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" {
+  const lower = (raw || "").trim().toLowerCase();
+  if (lower.includes("đang vận chuyển") || lower.includes("đang giao")) {
+    return "Đang vận chuyển";
+  }
+  if (lower.includes("đã nhập kho") || lower.includes("đã giao kho")) {
+    return "Đã nhập kho đích";
+  }
+  return "Chưa vận chuyển";
+}
+
+function normalizeLogStageMeta(stage?: string): {
+  label: string;
+  badgeClass: string;
+  iconBg: string;
+} {
+  const lower = (stage || "").trim().toLowerCase();
+  if (lower.includes("gieo")) {
+    return {
+      label: "Gieo hạt",
+      badgeClass: "bg-lime-50 text-lime-800 border-lime-200",
+      iconBg: "bg-lime-100 text-lime-800",
+    };
+  }
+  if (lower.includes("bón") || lower.includes("bon")) {
+    return {
+      label: "Bón phân",
+      badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+      iconBg: "bg-amber-100 text-amber-800",
+    };
+  }
+  if (lower.includes("tưới") || lower.includes("tuoi")) {
+    return {
+      label: "Tưới nước",
+      badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
+      iconBg: "bg-sky-100 text-sky-800",
+    };
+  }
+  if (lower.includes("phun")) {
+    return {
+      label: "Phun sinh học",
+      badgeClass: "bg-purple-50 text-purple-800 border-purple-200",
+      iconBg: "bg-purple-100 text-purple-800",
+    };
+  }
+  if (lower.includes("kiểm") || lower.includes("kiem")) {
+    return {
+      label: "Kiểm tra chất lượng",
+      badgeClass: "bg-teal-50 text-teal-800 border-teal-200",
+      iconBg: "bg-teal-100 text-teal-800",
+    };
+  }
+  if (lower.includes("thu hoạch") || lower.includes("thu hoach")) {
+    return {
+      label: "Thu hoạch",
+      badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
+      iconBg: "bg-emerald-100 text-emerald-800",
+    };
+  }
+  return {
+    label: stage?.trim() || "Chăm sóc",
+    badgeClass: "bg-gray-50 text-gray-800 border-gray-200",
+    iconBg: "bg-gray-100 text-gray-700",
+  };
+}
+
 function getLocalIsoDate(offsetDays = 0): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
@@ -774,7 +841,10 @@ function FarmerPortalContent() {
   // 9 Tab nghiệp vụ: Nông trại, Lô hàng, Nhật ký, Sản phẩm, Chứng nhận, Đánh giá, Mùa vụ, AI Dự báo & Hộp thư
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "certs" | "reviews" | "seasons" | "forecast" | "messages">("farms");
+  const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "seasons" | "forecast" | "messages">("farms");
+  const [warehouseInventory, setWarehouseInventory] = useState<ApiFarmerWarehouseInventory | null>(null);
+  const [isLoadingWarehouseInventory, setIsLoadingWarehouseInventory] = useState(false);
+  const [warehouseSearchQuery, setWarehouseSearchQuery] = useState("");
   const [farmerReviews, setFarmerReviews] = useState<ApiReview[]>([]);
   const [farmerReplyText, setFarmerReplyText] = useState<{ [id: number]: string }>({});
   const [isSubmittingReply, setIsSubmittingReply] = useState<{ [id: number]: boolean }>({});
@@ -827,12 +897,49 @@ function FarmerPortalContent() {
 
   useEffect(() => {
     const tab = searchParams.get("tab");
-    if (tab && ["farms", "batches", "logs", "products", "certs", "reviews", "seasons", "forecast", "messages"].includes(tab)) {
-      setActiveTab(tab as "farms" | "batches" | "logs" | "products" | "certs" | "reviews" | "seasons" | "forecast" | "messages");
+    if (tab && ["farms", "batches", "logs", "products", "inventory", "certs", "reviews", "seasons", "forecast", "messages"].includes(tab)) {
+      setActiveTab(tab as "farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "seasons" | "forecast" | "messages");
     } else if (!tab) {
-      setActiveTab((prev) => (prev === "forecast" || prev === "seasons" ? "farms" : prev));
+      setActiveTab((prev) =>
+        prev === "forecast" || prev === "seasons" || prev === "reviews" || prev === "messages" ? "farms" : prev
+      );
     }
   }, [searchParams]);
+
+  const selectCoreTab = (tab: "farms" | "batches" | "logs" | "products" | "inventory" | "certs") => {
+    setActiveTab(tab);
+    const currentQueryTab = searchParams.get("tab");
+    if (tab === "farms") {
+      if (currentQueryTab) router.push("/dashboard/farmer");
+    } else if (["messages", "reviews", "seasons", "forecast"].includes(currentQueryTab || "")) {
+      router.push(`/dashboard/farmer?tab=${tab}`);
+    }
+  };
+
+  const loadWarehouseInventory = useCallback(async (silent = false) => {
+    if (!authHydrated) return;
+    if (!silent) setIsLoadingWarehouseInventory(true);
+    try {
+      const data = await farmerService.getWarehouseInventory({ ownerId: activeOwnerId });
+      setWarehouseInventory(data);
+    } catch (err) {
+      if (!silent) {
+        console.warn("Không thể tải tồn kho từ API:", err);
+      }
+    } finally {
+      if (!silent) setIsLoadingWarehouseInventory(false);
+    }
+  }, [authHydrated, activeOwnerId]);
+
+  useEffect(() => {
+    loadWarehouseInventory(true);
+  }, [loadWarehouseInventory]);
+
+  useEffect(() => {
+    if (activeTab === "inventory") {
+      loadWarehouseInventory(true);
+    }
+  }, [activeTab, loadWarehouseInventory]);
 
   // =========================================================================
   // 1. DỮ LIỆU QUẢN LÝ NÔNG TRẠI (Quản lý nhiều nông trại canh tác)
@@ -858,8 +965,17 @@ function FarmerPortalContent() {
   const [newFarmDocNote, setNewFarmDocNote] = useState("");
   const [isUploadingFarmDoc, setIsUploadingFarmDoc] = useState(false);
 
-  // Modal Sửa Nông Trại
+  // Modal Sửa Nông Trại (yêu cầu ảnh minh chứng & gửi Admin duyệt lại)
   const [editingFarm, setEditingFarm] = useState<FarmItem | null>(null);
+  const [editFarmOriginal, setEditFarmOriginal] = useState<FarmItem | null>(null);
+  const [editFarmExistingDocUrls, setEditFarmExistingDocUrls] = useState<string[]>([]);
+  const [editFarmNewDocUrls, setEditFarmNewDocUrls] = useState<string[]>([]);
+  const [editFarmDocUrlInput, setEditFarmDocUrlInput] = useState("");
+  const [editFarmDocType, setEditFarmDocType] = useState("Hồ sơ cập nhật thông tin nông trại & chứng nhận");
+  const [editFarmDocNote, setEditFarmDocNote] = useState("");
+  const [isUploadingEditFarmDoc, setIsUploadingEditFarmDoc] = useState(false);
+  const [isSubmittingEditFarm, setIsSubmittingEditFarm] = useState(false);
+  const [farmSeasonSyncAlert, setFarmSeasonSyncAlert] = useState<{ farmCode?: string; reason: string } | null>(null);
 
   // Modal Gửi Lại Hồ Sơ Xác Minh Nông Trại
   const [resubmitFarm, setResubmitFarm] = useState<FarmItem | null>(null);
@@ -954,6 +1070,7 @@ function FarmerPortalContent() {
   const [logProofImage, setLogProofImage] = useState("");
   const [logProofFileName, setLogProofFileName] = useState("");
   const [selectedLogFarm, setSelectedLogFarm] = useState<string>("ALL");
+  const [selectedLogBatch, setSelectedLogBatch] = useState<string>("ALL");
 
   // =========================================================================
   // 4. DỮ LIỆU SẢN PHẨM NÔNG NGHIỆP
@@ -1082,7 +1199,7 @@ function FarmerPortalContent() {
             cert: b.cert || "VietGAP",
             cultivation: b.cultivation || "Theo tiêu chuẩn",
             transportDestination: b.transportDestination || "Lưu tại kho bảo quản nông trại",
-            transportStatus: (b.transportStatus as BatchItem["transportStatus"]) || "Chưa vận chuyển",
+            transportStatus: normalizeTransportStatus(b.transportStatus),
           }));
           setBatches(mapped);
         }
@@ -1207,7 +1324,7 @@ function FarmerPortalContent() {
                     ...item,
                     status: (data.status as BatchItem["status"]) || item.status,
                     statusColor: resolveBatchStatusColor(data.status, data.statusColor),
-                    transportStatus: (data.transportStatus as BatchItem["transportStatus"]) || item.transportStatus,
+                    transportStatus: data.transportStatus ? normalizeTransportStatus(data.transportStatus) : item.transportStatus,
                     transportDestination: data.transportDestination || item.transportDestination,
                   };
                 }
@@ -1223,7 +1340,7 @@ function FarmerPortalContent() {
                   ...prev,
                   status: (data.status as BatchItem["status"]) || prev.status,
                   statusColor: resolveBatchStatusColor(data.status, data.statusColor),
-                  transportStatus: (data.transportStatus as BatchItem["transportStatus"]) || prev.transportStatus,
+                  transportStatus: data.transportStatus ? normalizeTransportStatus(data.transportStatus) : prev.transportStatus,
                   transportDestination: data.transportDestination || prev.transportDestination,
                 };
               });
@@ -1243,6 +1360,16 @@ function FarmerPortalContent() {
               toast.success(`🚚 [Tài Xế Nhận Hàng] Đã quét QR tiếp nhận lô ${data.code} lên xe lạnh!`);
             } else if (data.actionType === "WAREHOUSE_INBOUND") {
               toast.success(`🏢 [Thủ Kho Nhập Kho] Đã quét QR hoàn tất nhập kho đích cho lô ${data.code}!`);
+              loadWarehouseInventory(true);
+            } else if (data.actionType === "WAREHOUSE_ORDER_DEDUCT") {
+              toast.info(`🛒 [Đơn Hàng Khách Mua] ${data.note || `Đã trừ tồn kho lô ${data.code}`}`);
+              loadWarehouseInventory(true);
+            } else if (data.actionType === "WAREHOUSE_ORDER_RESTORE") {
+              toast.info(`↩️ [Hoàn Tồn Kho] ${data.note || `Đã hoàn tồn kho lô ${data.code}`}`);
+              loadWarehouseInventory(true);
+            } else if (data.actionType === "WAREHOUSE_OUTBOUND" || data.actionType === "WAREHOUSE_TRANSFER" || data.actionType === "WAREHOUSE_ADJUST") {
+              loadWarehouseInventory(true);
+              toast.info(`🏢 [Kho Nông Sản] ${data.note || `Biến động tồn kho lô ${data.code}`}`);
             } else {
               toast.info(`🔔 Trạng thái lô ${data.code} vừa được cập nhật (${data.status})`);
             }
@@ -1265,6 +1392,7 @@ function FarmerPortalContent() {
 
     // Fallback polling an toàn mỗi 5s theo đúng ownerId hiện tại
     pollTimer = setInterval(() => {
+      loadWarehouseInventory(true);
       farmerService.getBatches({ ownerId: activeOwnerId }).then((data) => {
         if (data && data.length > 0) {
           setBatches((prev) => {
@@ -1276,7 +1404,7 @@ function FarmerPortalContent() {
                 ...oldItem,
                 status: (fresh.status as BatchItem["status"]) || oldItem.status,
                 statusColor: resolveBatchStatusColor(fresh.status, fresh.statusColor),
-                transportStatus: (fresh.transportStatus as BatchItem["transportStatus"]) || oldItem.transportStatus,
+                transportStatus: fresh.transportStatus ? normalizeTransportStatus(fresh.transportStatus) : oldItem.transportStatus,
                 transportDestination: fresh.transportDestination || oldItem.transportDestination,
               };
             });
@@ -1289,7 +1417,7 @@ function FarmerPortalContent() {
       if (eventSource) eventSource.close();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [activeOwnerId]);
+  }, [activeOwnerId, loadWarehouseInventory]);
 
   useEffect(() => {
     if (!storageLoaded) return;
@@ -1347,9 +1475,10 @@ function FarmerPortalContent() {
     setIsAddFarmModalOpen(true);
   };
 
-  const handleUploadFarmDocs = async (files: FileList | null, target: "create" | "resubmit" = "create") => {
+  const handleUploadFarmDocs = async (files: FileList | null, target: "create" | "resubmit" | "edit" = "create") => {
     if (!files || files.length === 0) return;
     if (target === "create") setIsUploadingFarmDoc(true);
+    else if (target === "edit") setIsUploadingEditFarmDoc(true);
     else setIsUploadingResubmitDoc(true);
     try {
       const selectedFiles = Array.from(files);
@@ -1363,6 +1492,8 @@ function FarmerPortalContent() {
       }
       if (target === "create") {
         setNewFarmDocUrls((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
+      } else if (target === "edit") {
+        setEditFarmNewDocUrls((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
       } else {
         setResubmitDocUrls((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
       }
@@ -1371,20 +1502,42 @@ function FarmerPortalContent() {
       toast.error(getApiErrorMessage(err, "Không thể tải ảnh hồ sơ nông trại"));
     } finally {
       if (target === "create") setIsUploadingFarmDoc(false);
+      else if (target === "edit") setIsUploadingEditFarmDoc(false);
       else setIsUploadingResubmitDoc(false);
     }
   };
 
-  const handleAddManualDocUrl = (target: "create" | "resubmit") => {
-    const raw = (target === "create" ? newFarmDocUrlInput : resubmitDocUrlInput).trim();
+  const handleAddManualDocUrl = (target: "create" | "resubmit" | "edit") => {
+    const raw = (
+      target === "create"
+        ? newFarmDocUrlInput
+        : target === "edit"
+        ? editFarmDocUrlInput
+        : resubmitDocUrlInput
+    ).trim();
     if (!raw) return;
     if (target === "create") {
       setNewFarmDocUrls((prev) => Array.from(new Set([...prev, raw])));
       setNewFarmDocUrlInput("");
+    } else if (target === "edit") {
+      setEditFarmNewDocUrls((prev) => Array.from(new Set([...prev, raw])));
+      setEditFarmDocUrlInput("");
     } else {
       setResubmitDocUrls((prev) => Array.from(new Set([...prev, raw])));
       setResubmitDocUrlInput("");
     }
+  };
+
+  const openEditFarmModal = (farm: FarmItem) => {
+    setEditFarmOriginal({ ...farm });
+    setEditingFarm({ ...farm });
+    setEditFarmExistingDocUrls(parseFarmDocUrls(farm.verificationDocUrl));
+    setEditFarmNewDocUrls([]);
+    setEditFarmDocUrlInput("");
+    setEditFarmDocType(farm.verificationDocType || "Hồ sơ cập nhật thông tin nông trại & chứng nhận");
+    setEditFarmDocNote("");
+    setIsUploadingEditFarmDoc(false);
+    setIsSubmittingEditFarm(false);
   };
 
   const openResubmitVerificationModal = (farm: FarmItem) => {
@@ -1531,7 +1684,7 @@ function FarmerPortalContent() {
     }
   };
 
-  // Cập nhật Nông Trại (Lưu DB PostgreSQL)
+  // Cập nhật Nông Trại (Lưu DB PostgreSQL, bắt buộc ảnh minh chứng mới & gửi Admin duyệt lại)
   const handleUpdateFarm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingFarm) return;
@@ -1544,35 +1697,81 @@ function FarmerPortalContent() {
       return;
     }
 
-    const updated: FarmItem = {
+    const orig = editFarmOriginal;
+    const hasFieldChanges =
+      !orig ||
+      editingFarm.name.trim() !== orig.name.trim() ||
+      editingFarm.owner.trim() !== orig.owner.trim() ||
+      editingFarm.phone.trim() !== orig.phone.trim() ||
+      editingFarm.address.trim() !== orig.address.trim() ||
+      (editingFarm.province || "").trim() !== (orig.province || "").trim() ||
+      Math.abs(Number(editingFarm.areaHectares) - Number(orig.areaHectares)) > 0.0001 ||
+      editingFarm.certStandard.trim() !== orig.certStandard.trim();
+
+    const newUrls = Array.from(
+      new Set([...editFarmNewDocUrls, ...(editFarmDocUrlInput.trim() ? [editFarmDocUrlInput.trim()] : [])])
+    );
+
+    if (hasFieldChanges && newUrls.length === 0) {
+      toast.error("Khi thay đổi thông tin nông trại, vui lòng tải thêm ít nhất 1 ảnh chứng minh mới để gửi Admin duyệt lại!");
+      return;
+    }
+
+    const allDocUrls = Array.from(new Set([...editFarmExistingDocUrls, ...newUrls]));
+    const updatedPayload: FarmItem = {
       ...editingFarm,
       name: editingFarm.name.trim(),
       owner: editingFarm.owner.trim(),
       phone: editingFarm.phone.trim(),
       address: editingFarm.address.trim(),
       province: (editingFarm.province || "").trim(),
+      verificationDocType: editFarmDocType.trim() || "Hồ sơ cập nhật thông tin nông trại & chứng nhận",
+      verificationDocUrl: allDocUrls.length > 0 ? serializeFarmDocUrls(allDocUrls) : editingFarm.verificationDocUrl,
+      verificationNote: editFarmDocNote.trim() || undefined,
     };
+
+    setIsSubmittingEditFarm(true);
     try {
-      await farmerService.updateFarm(updated.code || updated.id, {
-        name: updated.name,
-        owner: updated.owner,
-        phone: updated.phone,
-        address: updated.address,
-        province: updated.province,
-        areaHectares: updated.areaHectares,
-        certStandard: updated.certStandard,
+      const saved = await farmerService.updateFarm(updatedPayload.code || updatedPayload.id, {
+        name: updatedPayload.name,
+        owner: updatedPayload.owner,
+        phone: updatedPayload.phone,
+        address: updatedPayload.address,
+        province: updatedPayload.province,
+        areaHectares: updatedPayload.areaHectares,
+        certStandard: updatedPayload.certStandard,
+        verificationDocType: updatedPayload.verificationDocType,
+        verificationDocUrl: updatedPayload.verificationDocUrl,
+        verificationNote: updatedPayload.verificationNote,
       });
-      toast.success(`Đã cập nhật trang trại "${updated.name}" vào Database!`);
-    } catch (err) {
-      const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 403) {
-        toast.error(getApiErrorMessage(err, "Bạn không có quyền chỉnh sửa nông trại này!"));
-        return;
+
+      const mergedFarm: FarmItem = {
+        ...updatedPayload,
+        ...saved,
+        id: saved.id ? String(saved.id) : updatedPayload.id,
+        verificationStatus: (saved.verificationStatus || (hasFieldChanges ? "PENDING" : updatedPayload.verificationStatus)) as FarmItem["verificationStatus"],
+      };
+      setFarms(farms.map((f) => (f.id === updatedPayload.id ? mergedFarm : f)));
+
+      if (orig && Math.abs(Number(updatedPayload.areaHectares) - Number(orig.areaHectares)) > 0.0001) {
+        setFarmSeasonSyncAlert({
+          farmCode: updatedPayload.code,
+          reason: `Diện tích ${updatedPayload.name} vừa đổi từ ${orig.areaHectares} ha → ${updatedPayload.areaHectares} ha`,
+        });
       }
-      toast.success(`Đã cập nhật thông tin trang trại "${updated.name}"!`);
+
+      if (hasFieldChanges || newUrls.length > 0) {
+        toast.success(`Đã cập nhật "${updatedPayload.name}" kèm ảnh chứng minh và gửi Admin duyệt lại hồ sơ!`);
+      } else {
+        toast.success(`Đã cập nhật trang trại "${updatedPayload.name}"!`);
+      }
+      setEditingFarm(null);
+      setEditFarmOriginal(null);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Không thể cập nhật thông tin nông trại!"));
+    } finally {
+      setIsSubmittingEditFarm(false);
     }
-    setFarms(farms.map((f) => (f.id === updated.id ? updated : f)));
-    setEditingFarm(null);
   };
 
   // Xóa Nông Trại (Lưu DB PostgreSQL)
@@ -1733,7 +1932,9 @@ function FarmerPortalContent() {
         ...newBatch,
         code: saved.code || newBatch.code,
         transportDestination: saved.transportDestination || newBatch.transportDestination,
-        transportStatus: (saved.transportStatus as BatchItem["transportStatus"]) || newBatch.transportStatus,
+        transportStatus: saved.transportStatus
+          ? normalizeTransportStatus(saved.transportStatus)
+          : newBatch.transportStatus,
       };
       setBatches([persistedBatch, ...batches]);
       setIsBatchModalOpen(false);
@@ -1765,8 +1966,9 @@ function FarmerPortalContent() {
   // XỬ LÝ NHẬT KÝ VÒNG ĐỜI LÔ THU HOẠCH & TIẾN TRÌNH DUYỆT XUẤT KHO
   // =========================================================================
   const handleOpenLotTimeline = async (lot: BatchItem) => {
-    setSelectedLotForTimeline(lot);
-    setEditTransportStatus(lot.transportStatus || "Chưa vận chuyển");
+    const normalizedTransport = normalizeTransportStatus(lot.transportStatus);
+    setSelectedLotForTimeline({ ...lot, transportStatus: normalizedTransport });
+    setEditTransportStatus(normalizedTransport);
     setEditTransportDest(lot.transportDestination || "Kho phân phối");
     setIsAddingCustomEvent(false);
     setIsLotTimelineModalOpen(true);
@@ -1802,8 +2004,8 @@ function FarmerPortalContent() {
           {
             stage: "Lưu kho & Vận chuyển chuỗi lạnh",
             time: lot.harvestDate,
-            badge: lot.transportStatus || "Chưa vận chuyển",
-            note: `Trạng thái: ${lot.transportStatus || "Chưa vận chuyển"} - Điểm đến: ${lot.transportDestination || "Kho bảo quản"}`,
+            badge: normalizedTransport,
+            note: `Trạng thái: ${normalizedTransport} - Điểm đến: ${lot.transportDestination || "Kho bảo quản"}`,
           },
         ]);
       }
@@ -1834,8 +2036,8 @@ function FarmerPortalContent() {
         {
           stage: "Lưu kho & Vận chuyển chuỗi lạnh",
           time: lot.harvestDate,
-          badge: lot.transportStatus || "Chưa vận chuyển",
-          note: `Trạng thái: ${lot.transportStatus || "Chưa vận chuyển"} - Điểm đến: ${lot.transportDestination || "Kho bảo quản"}`,
+          badge: normalizedTransport,
+          note: `Trạng thái: ${normalizedTransport} - Điểm đến: ${lot.transportDestination || "Kho bảo quản"}`,
         },
       ]);
     } finally {
@@ -1858,7 +2060,7 @@ function FarmerPortalContent() {
           b.code === updated.code
             ? {
                 ...b,
-                transportStatus: updated.transportStatus as BatchItem["transportStatus"],
+                transportStatus: normalizeTransportStatus(updated.transportStatus),
                 transportDestination: updated.transportDestination,
               }
             : b
@@ -1869,7 +2071,7 @@ function FarmerPortalContent() {
         prev
           ? {
               ...prev,
-              transportStatus: updated.transportStatus as BatchItem["transportStatus"],
+              transportStatus: normalizeTransportStatus(updated.transportStatus),
               transportDestination: updated.transportDestination,
             }
           : null
@@ -1895,7 +2097,7 @@ function FarmerPortalContent() {
           b.code === updated.code
             ? {
                 ...b,
-                transportStatus: updated.transportStatus as BatchItem["transportStatus"],
+                transportStatus: normalizeTransportStatus(updated.transportStatus),
                 transportDestination: updated.transportDestination,
               }
             : b
@@ -1906,7 +2108,7 @@ function FarmerPortalContent() {
           prev
             ? {
                 ...prev,
-                transportStatus: updated.transportStatus as BatchItem["transportStatus"],
+                transportStatus: normalizeTransportStatus(updated.transportStatus),
                 transportDestination: updated.transportDestination,
               }
             : null
@@ -1931,7 +2133,7 @@ function FarmerPortalContent() {
           b.code === updated.code
             ? {
                 ...b,
-                transportStatus: updated.transportStatus as BatchItem["transportStatus"],
+                transportStatus: normalizeTransportStatus(updated.transportStatus),
                 transportDestination: updated.transportDestination,
               }
             : b
@@ -1942,7 +2144,7 @@ function FarmerPortalContent() {
           prev
             ? {
                 ...prev,
-                transportStatus: updated.transportStatus as BatchItem["transportStatus"],
+                transportStatus: normalizeTransportStatus(updated.transportStatus),
                 transportDestination: updated.transportDestination,
               }
             : null
@@ -2225,6 +2427,10 @@ function FarmerPortalContent() {
         image: saved.image || newProd.image,
       };
       setProducts([...products, persistedProd]);
+      setFarmSeasonSyncAlert({
+        farmCode: targetFarm.code,
+        reason: `Vừa thêm sản phẩm mới "${persistedProd.name}" vào ${targetFarm.name}`,
+      });
       setIsProductModalOpen(false);
       setNewProdName("");
       setNewProdDesc("");
@@ -2509,7 +2715,7 @@ function FarmerPortalContent() {
   const filteredBatches = visibleBatches.filter((b) => {
     const matchStatus = activeFilter === "Tất cả" || b.status === activeFilter;
     const matchFarm = selectedBatchFarm === "ALL" || b.farmCode === selectedBatchFarm;
-    const effectiveTransport = b.transportStatus || "Chưa vận chuyển";
+    const effectiveTransport = normalizeTransportStatus(b.transportStatus);
     const matchTransport =
       selectedTransportFilter === "Tất cả" || effectiveTransport === selectedTransportFilter;
     return matchStatus && matchFarm && matchTransport;
@@ -2592,212 +2798,159 @@ function FarmerPortalContent() {
   return (
     <div className="space-y-6">
       {/* 1. Header Banner */}
-      <div className="bg-emerald-950 text-white p-5 rounded-2xl flex flex-wrap items-center justify-between gap-4 shadow-sm border border-emerald-900">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-emerald-800 flex items-center justify-center text-white shadow-inner">
+      <div className="bg-gradient-to-r from-[#16261E] via-[#1B3326] to-[#16261E] text-white p-6 rounded-3xl flex flex-wrap items-center justify-between gap-4 shadow-xl border border-[#243B2E]">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-amber-400/20 border border-amber-300/30 flex items-center justify-center text-amber-300 shadow-inner">
             <Leaf size={26} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold">Cổng Nông Dân & Quản Lý Sản Xuất (Farmer Portal)</h1>
-              <span className="text-xs bg-emerald-500/30 text-emerald-300 font-semibold px-2.5 py-0.5 rounded-full border border-emerald-400/30 flex items-center gap-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="font-serif text-xl sm:text-2xl font-bold">Cổng Nông Dân & Quản Lý Sản Xuất (Farmer Portal)</h1>
+              <span className="text-[11px] font-mono bg-amber-400/15 text-amber-300 font-bold px-2.5 py-0.5 rounded-full border border-amber-300/30 flex items-center gap-1">
                 <Sparkles size={11} /> Nguồn dữ liệu gốc AgriTrace AI
               </span>
             </div>
-            <p className="text-xs text-emerald-200/80 mt-0.5">
+            <p className="text-xs text-emerald-100/80 mt-0.5">
               Quản lý nông trại canh tác, sản phẩm, nhật ký chăm sóc cây, lô thu hoạch và chứng nhận chất lượng
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              setActiveTab("messages");
-              router.push("/dashboard/farmer?tab=messages");
-            }}
-            className={`px-3.5 py-2.5 text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition-all transform active:scale-95 cursor-pointer ${
-              activeTab === "messages"
-                ? "bg-amber-400 text-stone-950 ring-2 ring-amber-300 font-extrabold"
-                : "bg-amber-500 hover:bg-amber-400 text-stone-950"
-            }`}
-          >
-            <MessageSquare size={15} />
-            <span>Hộp Thư & Khiếu Nại</span>
-          </button>
+        <div className="flex items-center gap-2.5">
           <button
             onClick={openAddFarmModal}
-            className="px-3.5 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-emerald-200 text-xs font-bold rounded-xl flex items-center gap-1.5 border border-emerald-700/60 transition-all cursor-pointer"
+            className="px-3.5 py-2.5 bg-white/10 hover:bg-white/15 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 border border-white/20 transition-all cursor-pointer"
           >
             <Plus size={15} /> Thêm Nông Trại
           </button>
           <button
             onClick={() => openCreateBatchModal()}
-            className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-xs font-bold rounded-xl flex items-center gap-2 shadow-sm transition-all transform active:scale-95 cursor-pointer"
+            className="px-4 py-2.5 bg-amber-300 hover:bg-amber-200 text-[#16261E] text-xs font-bold rounded-xl flex items-center gap-2 shadow-sm transition-all transform active:scale-95 cursor-pointer"
           >
             <Plus size={16} /> Tạo Lô Thu Hoạch
           </button>
         </div>
       </div>
 
-      {/* 2. Navigation Tabs (5 Khối nghiệp vụ chuẩn bài nói, QUẢN LÝ NÔNG TRẠI đứng đầu tiên) */}
-      <div className="flex border-b border-gray-200 overflow-x-auto gap-2 text-xs font-bold">
+      {/* 2. Navigation Tabs */}
+      <div className="flex flex-wrap border-b border-[#E4DFD5] gap-x-2 gap-y-1 text-xs font-bold">
         <button
-          onClick={() => {
-            setActiveTab("farms");
-            router.push("/dashboard/farmer");
-          }}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          onClick={() => selectCoreTab("farms")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === "farms"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
           }`}
         >
-          <Home size={16} /> Quản Lý Nông Trại
-          <span className="bg-emerald-100 text-emerald-800 text-[10px] px-2 py-0.5 rounded-full">
-            {visibleFarms.length} Trang trại
+          <Home size={15} className={activeTab === "farms" ? "text-[#166534]" : ""} /> Nông Trại
+          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
+            {visibleFarms.length}
           </span>
         </button>
 
         <button
-          onClick={() => {
-            setActiveTab("messages");
-            router.push("/dashboard/farmer?tab=messages");
-          }}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === "messages"
-              ? "border-amber-600 text-amber-950 font-extrabold bg-amber-50/60"
-              : "border-transparent text-amber-800 hover:text-amber-950 hover:bg-amber-50/40"
-          }`}
-        >
-          <MessageSquare size={16} className="text-amber-600" />
-          <span>Hộp Thư & Khiếu Nại</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("batches")}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          onClick={() => selectCoreTab("batches")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === "batches"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
           }`}
         >
-          <Package size={16} /> Quản Lý Lô Thu Hoạch
-          <span className="bg-gray-100 text-gray-700 text-[10px] px-2 py-0.5 rounded-full">
-            {visibleBatches.length} Lô
+          <Package size={15} className={activeTab === "batches" ? "text-[#166534]" : ""} /> Lô Thu Hoạch
+          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
+            {visibleBatches.length}
           </span>
         </button>
 
         <button
-          onClick={() => setActiveTab("logs")}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          onClick={() => selectCoreTab("logs")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === "logs"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
           }`}
         >
-          <FileText size={16} /> Sổ Nhật Ký Canh Tác
-          <span className="bg-gray-100 text-gray-700 text-[10px] px-2 py-0.5 rounded-full">
-            {visibleLogs.length} Ghi chép
+          <FileText size={15} className={activeTab === "logs" ? "text-[#166534]" : ""} /> Nhật Ký Canh Tác
+          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
+            {visibleLogs.length}
           </span>
         </button>
 
         <button
-          onClick={() => setActiveTab("products")}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+          onClick={() => selectCoreTab("products")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
             activeTab === "products"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
           }`}
         >
-          <Sprout size={16} /> Quản Lý Sản Phẩm (Xoài, Sầu riêng...)
-          <span className="bg-gray-100 text-gray-700 text-[10px] px-2 py-0.5 rounded-full">
-            {visibleProducts.length} Loại
+          <Sprout size={15} className={activeTab === "products" ? "text-[#166534]" : ""} /> Sản Phẩm
+          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
+            {visibleProducts.length}
           </span>
         </button>
 
         <button
-          onClick={() => setActiveTab("certs")}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === "certs"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
+          onClick={() => selectCoreTab("inventory")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === "inventory"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
           }`}
         >
-          <Award size={16} /> Chứng Nhận & Cảnh Báo
-          <span className="bg-gray-100 text-gray-700 text-[10px] px-2 py-0.5 rounded-full mr-1">
+          <Warehouse size={15} className={activeTab === "inventory" ? "text-[#166534]" : ""} /> Tồn Kho
+          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
+            {warehouseInventory ? `${Math.round(warehouseInventory.summary.totalAvailableKg)}kg` : "0kg"}
+          </span>
+          {warehouseInventory && warehouseInventory.summary.lowStockProductsCount > 0 && (
+            <span className="bg-amber-100 text-amber-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+              {warehouseInventory.summary.lowStockProductsCount} sắp hết
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => selectCoreTab("certs")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === "certs"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
+          }`}
+        >
+          <Award size={15} className={activeTab === "certs" ? "text-[#166534]" : ""} /> Chứng Nhận
+          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
             {visibleCerts.length}
           </span>
           {visibleCerts.some((c) => c.status === "EXPIRED") ? (
-            <span className="bg-rose-100 text-rose-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold animate-pulse">
-              ⛔ Có chứng chỉ hết hạn
+            <span className="bg-rose-100 text-rose-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+              Hết hạn
             </span>
           ) : visibleCerts.some((c) => c.status === "EXPIRING_SOON") ? (
-            <span className="bg-amber-100 text-amber-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold animate-pulse">
-              ⚠️ Sắp hết hạn
+            <span className="bg-amber-100 text-amber-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+              Sắp hết hạn
             </span>
           ) : null}
-        </button>
-
-        <button
-          onClick={() => setActiveTab("reviews")}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === "reviews"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <Star size={16} className={activeTab === "reviews" ? "fill-amber-400 text-amber-500" : "text-gray-400"} />
-          <span>Đánh Giá Khách Hàng ({farmerReviews.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("seasons")}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === "seasons"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <CalendarRange size={16} /> Mùa Vụ Canh Tác
-          <span className="bg-sky-100 text-sky-800 text-[10px] px-2 py-0.5 rounded-full font-bold">
-            4 Trạng thái
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("forecast")}
-          className={`pb-3 px-3 flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === "forecast"
-              ? "border-emerald-600 text-emerald-800 font-extrabold"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <TrendingUp size={16} /> AI Dự Báo Nhu Cầu
-          <span className="bg-emerald-100 text-emerald-800 text-[10px] px-2 py-0.5 rounded-full font-bold">
-            7-30 Ngày
-          </span>
         </button>
       </div>
 
       {/* ========================================================================= */}
-      {/* TAB 1: QUẢN LÝ NÔNG TRẠI (Theo đúng bài nói: tên, địa chỉ, diện tích, liên hệ) */}
+      {/* TAB 1: QUẢN LÝ NÔNG TRẠI */}
       {/* ========================================================================= */}
       {activeTab === "farms" && (
         <div className="space-y-5">
           {/* Header Action Bar */}
-          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+          <div className="bento-card p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h3 className="font-bold text-sm text-gray-900 flex items-center gap-2">
-                <Home size={18} className="text-emerald-700" /> Danh Sách Các Nông Trại Canh Tác Thuộc Quyền Sở Hữu
+              <h3 className="font-serif font-bold text-sm sm:text-base text-[#16261E] flex items-center gap-2">
+                <Home size={18} className="text-[#166534]" /> Danh Sách Các Nông Trại Canh Tác Thuộc Quyền Sở Hữu
               </h3>
-              <p className="text-xs text-gray-500 mt-0.5">
+              <p className="text-xs text-stone-500 mt-0.5">
                 Quản lý quy mô diện tích, địa chỉ vườn, thông tin liên lạc và tiêu chuẩn an toàn của từng trang trại
               </p>
             </div>
             <button
               onClick={openAddFarmModal}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm cursor-pointer"
+              className="px-4 py-2 bg-[#166534] hover:bg-[#14532D] text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <Plus size={15} /> Thêm Nông Trại Mới
             </button>
@@ -2951,7 +3104,7 @@ function FarmerPortalContent() {
                     <div className="pt-4 border-t border-gray-100 mt-4 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
-                          onClick={() => setEditingFarm({ ...farm })}
+                          onClick={() => openEditFarmModal(farm)}
                           className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
                         >
                           <Edit3 size={13} /> Sửa thông tin
@@ -3010,14 +3163,14 @@ function FarmerPortalContent() {
             <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
               <div className="text-[11px] text-blue-700 font-semibold uppercase">Đang vận chuyển</div>
               <div className="text-xl font-extrabold text-blue-600 mt-1">
-                {visibleBatches.filter((b) => b.transportStatus === "Đang vận chuyển").length} Lô
+                {visibleBatches.filter((b) => normalizeTransportStatus(b.transportStatus) === "Đang vận chuyển").length} Lô
               </div>
               <div className="text-[11px] text-gray-400 mt-0.5">Đang trên đường đến kho đích</div>
             </div>
             <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-xs">
               <div className="text-[11px] text-amber-700 font-semibold uppercase">Lưu tại kho vườn</div>
               <div className="text-xl font-extrabold text-amber-600 mt-1">
-                {visibleBatches.filter((b) => !b.transportStatus || b.transportStatus === "Chưa vận chuyển").length} Lô
+                {visibleBatches.filter((b) => normalizeTransportStatus(b.transportStatus) === "Chưa vận chuyển").length} Lô
               </div>
               <div className="text-[11px] text-gray-400 mt-0.5">Chưa vận chuyển đi</div>
             </div>
@@ -3212,21 +3365,28 @@ function FarmerPortalContent() {
 
                           {/* Tình Trạng Vận Chuyển */}
                           <td className="py-3 px-3">
-                            {b.transportStatus === "Đang vận chuyển" && (
-                              <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1">
-                                <Truck size={11} className="text-blue-600 animate-pulse" /> Đang vận chuyển
-                              </span>
-                            )}
-                            {b.transportStatus === "Đã nhập kho đích" && (
-                              <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1">
-                                <CheckCircle2 size={11} className="text-emerald-600" /> Đã nhập kho đích
-                              </span>
-                            )}
-                            {(!b.transportStatus || b.transportStatus === "Chưa vận chuyển") && (
-                              <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1">
-                                🏡 Lưu tại vườn (Chưa chuyển)
-                              </span>
-                            )}
+                            {(() => {
+                              const normalizedTransport = normalizeTransportStatus(b.transportStatus);
+                              if (normalizedTransport === "Đang vận chuyển") {
+                                return (
+                                  <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
+                                    <Truck size={11} className="text-blue-600 animate-pulse" /> Đang vận chuyển
+                                  </span>
+                                );
+                              }
+                              if (normalizedTransport === "Đã nhập kho đích") {
+                                return (
+                                  <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
+                                    <CheckCircle2 size={11} className="text-emerald-600" /> Đã nhập kho đích
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
+                                  <Clock size={11} className="text-amber-600" /> Chưa vận chuyển
+                                </span>
+                              );
+                            })()}
                             <div className="text-[10px] text-gray-500 font-medium mt-1 truncate max-w-[150px]" title={b.transportDestination}>
                               Đến: {b.transportDestination || "Kho phân phối"}
                             </div>
@@ -3321,7 +3481,10 @@ function FarmerPortalContent() {
             </span>
             <button
               type="button"
-              onClick={() => setSelectedLogFarm("ALL")}
+              onClick={() => {
+                setSelectedLogFarm("ALL");
+                setSelectedLogBatch("ALL");
+              }}
               className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
                 selectedLogFarm === "ALL"
                   ? "bg-emerald-700 text-white shadow-xs"
@@ -3349,7 +3512,10 @@ function FarmerPortalContent() {
                 <button
                   key={farm.id}
                   type="button"
-                  onClick={() => setSelectedLogFarm(farm.code)}
+                  onClick={() => {
+                    setSelectedLogFarm(farm.code);
+                    setSelectedLogBatch("ALL");
+                  }}
                   className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
                     active
                       ? "bg-emerald-700 text-white shadow-xs"
@@ -3370,122 +3536,280 @@ function FarmerPortalContent() {
             })}
           </div>
 
-          {/* Danh sách Thẻ Ghi Chép Nhật Ký */}
-          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-3">
-            {displayedLogs.length === 0 ? (
-              <div className="text-center py-10 text-gray-400 text-xs">
-                Chưa có ghi chép nhật ký nào cho nông trại này. Hãy bấm <strong>&quot;Thêm Ghi Chép Mới&quot;</strong> để ghi nhận!
-              </div>
-            ) : (
-              displayedLogs.map((log) => {
-                const logFarmCode = log.farmCode || batches.find((b) => b.code === log.batchCode)?.farmCode;
-                const logFarm = farms.find((f) => f.code === logFarmCode);
-                const logBatch = batches.find((b) => b.code === log.batchCode);
+          {/* Tổng hợp & Chốt Nhật Ký Theo Từng Cây / Lô */}
+          {(() => {
+            const groupedMap = new Map<
+              string,
+              {
+                batchCode: string;
+                cropName: string;
+                farmCode: string;
+                farmName: string;
+                logs: FarmingLogItem[];
+              }
+            >();
 
-                return (
-                  <div
-                    key={log.id}
-                    className="flex flex-col sm:flex-row items-start gap-4 p-4 rounded-xl border border-gray-100 hover:border-emerald-200 hover:bg-emerald-50/20 transition-all bg-white"
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-base shrink-0 shadow-xs">
-                      {log.stage === "Gieo hạt" && "🌱"}
-                      {log.stage === "Bón phân" && "🍂"}
-                      {log.stage === "Tưới tiêu" && "💧"}
-                      {log.stage === "Phun sinh học" && "🛡️"}
-                      {log.stage === "Thu hoạch" && "🧺"}
-                    </div>
+            for (const log of displayedLogs) {
+              const matchedBatch = visibleBatches.find((b) => b.code === log.batchCode);
+              const fCode = log.farmCode || matchedBatch?.farmCode || "Chung";
+              const matchedFarm = visibleFarms.find((f) => f.code === fCode);
+              const groupKey = log.batchCode || `MISC-${fCode}`;
+              const existing = groupedMap.get(groupKey);
+              if (existing) {
+                existing.logs.push(log);
+              } else {
+                groupedMap.set(groupKey, {
+                  batchCode: groupKey,
+                  cropName: matchedBatch?.product || `Lô ${groupKey}`,
+                  farmCode: fCode,
+                  farmName: matchedFarm ? matchedFarm.name : `Nông trại ${fCode}`,
+                  logs: [log],
+                });
+              }
+            }
 
-                    <div className="flex-1 text-xs w-full">
-                      {/* Tiêu đề & Badges xác định rõ Nông trại + Lô + Giai đoạn + Ngày */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-gray-100">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {/* Nông Trại sở hữu */}
-                          <span className="font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                            <Home size={11} className="text-emerald-700" />
-                            {logFarm ? logFarm.name : `Nông trại: ${logFarmCode || "Chung"}`}
+            const allGroups = Array.from(groupedMap.values()).map((group) => {
+              const sortedLogs = [...group.logs].sort((a, b) => {
+                const da = parseVnOrIsoDate(a.date)?.getTime() ?? 0;
+                const db = parseVnOrIsoDate(b.date)?.getTime() ?? 0;
+                if (da !== db) return da - db;
+                return a.id.localeCompare(b.id);
+              });
+              const hasHarvested = sortedLogs.some(
+                (l) => normalizeLogStageMeta(l.stage).label === "Thu hoạch"
+              );
+              return { ...group, logs: sortedLogs, hasHarvested };
+            });
+
+            const filteredGroups =
+              selectedLogBatch === "ALL"
+                ? allGroups
+                : allGroups.filter((g) => g.batchCode === selectedLogBatch);
+
+            return (
+              <div className="space-y-4">
+                {allGroups.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-gray-500 font-semibold shrink-0 mr-1 flex items-center gap-1">
+                      <Sprout size={13} className="text-emerald-700" /> Chốt theo Cây / Lô:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLogBatch("ALL")}
+                      className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                        selectedLogBatch === "ALL"
+                          ? "bg-emerald-900 text-white shadow-xs"
+                          : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"
+                      }`}
+                    >
+                      <span>Tất cả cây ({allGroups.length} lô)</span>
+                    </button>
+                    {allGroups.map((g) => {
+                      const active = selectedLogBatch === g.batchCode;
+                      return (
+                        <button
+                          key={g.batchCode}
+                          type="button"
+                          onClick={() => setSelectedLogBatch(g.batchCode)}
+                          className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                            active
+                              ? "bg-emerald-900 text-white shadow-xs"
+                              : "bg-white text-gray-700 border border-gray-200 hover:bg-gray-50"
+                          }`}
+                        >
+                          <Sprout size={12} className={active ? "text-emerald-300" : "text-emerald-600"} />
+                          <span>{g.cropName}</span>
+                          <span
+                            className={`font-mono text-[10px] px-1.5 py-0.2 rounded ${
+                              active ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
+                            }`}
+                          >
+                            {g.batchCode} ({g.logs.length})
                           </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                          {/* Lô Thu Hoạch & Tên Nông Sản */}
-                          <span className="font-mono font-bold text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                            <Package size={11} className="text-gray-500" />
-                            Lô {log.batchCode} {logBatch ? `(${logBatch.product})` : ""}
-                          </span>
+                {filteredGroups.length === 0 ? (
+                  <div className="bg-white p-10 rounded-2xl border border-gray-200 shadow-xs text-center text-gray-400 text-xs">
+                    Chưa có ghi chép nhật ký nào cho lựa chọn này. Hãy bấm{" "}
+                    <strong>&quot;Thêm Ghi Chép Mới&quot;</strong> để ghi nhận!
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredGroups.map((group) => (
+                      <div
+                        key={group.batchCode}
+                        className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden"
+                      >
+                        {/* Header Chốt Sổ Cho Từng Cây / Lô */}
+                        <div className="bg-emerald-50/70 border-b border-emerald-100 px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="font-extrabold text-sm text-gray-900 flex items-center gap-1.5">
+                                <Sprout size={16} className="text-emerald-700 shrink-0" />
+                                {group.cropName}
+                              </h4>
+                              <span className="font-mono text-[11px] font-bold bg-white text-gray-700 border border-gray-200 px-2 py-0.5 rounded-md">
+                                Lô: {group.batchCode}
+                              </span>
+                              <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-100/80 border border-emerald-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                                <Home size={11} /> {group.farmName}
+                              </span>
+                              {group.hasHarvested ? (
+                                <span className="text-[11px] font-bold bg-emerald-700 text-white px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                                  <CheckCircle2 size={11} /> Đã chốt thu hoạch ({group.logs.length} ghi chép)
+                                </span>
+                              ) : (
+                                <span className="text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                                  <Clock size={11} /> Đang chăm sóc ({group.logs.length} ghi chép)
+                                </span>
+                              )}
+                            </div>
 
-                          {/* Giai đoạn */}
-                          <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-semibold text-[10px]">
-                            {log.stage}
-                          </span>
-                        </div>
+                            {/* Chuỗi Tóm Tắt: Cây Này Đã Làm Những Gì */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="font-bold text-gray-600 mr-1">Đã thực hiện:</span>
+                              {group.logs.map((stepLog, idx) => {
+                                const stepMeta = normalizeLogStageMeta(stepLog.stage);
+                                return (
+                                  <span key={stepLog.id} className="inline-flex items-center gap-1">
+                                    <span
+                                      className={`border px-2 py-0.5 rounded-md font-bold inline-flex items-center gap-1 ${stepMeta.badgeClass}`}
+                                    >
+                                      <span>{stepMeta.label}</span>
+                                      <span className="opacity-75 font-medium">({stepLog.date})</span>
+                                    </span>
+                                    {idx < group.logs.length - 1 && (
+                                      <span className="text-gray-400 font-bold">→</span>
+                                    )}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </div>
 
-                        <div className="flex items-center gap-2">
-                          <span className="text-gray-400 flex items-center gap-1 text-[11px] font-medium">
-                            <Clock size={12} /> {log.date}
-                          </span>
                           <button
                             type="button"
-                            onClick={() => handleDeleteLog(log.id, log.action)}
-                            className="p-1 text-gray-400 hover:text-rose-600 rounded hover:bg-rose-50 cursor-pointer"
-                            title="Xóa ghi chép"
+                            onClick={() => openCreateLogModal(group.farmCode, group.batchCode)}
+                            className="px-3 py-1.5 bg-white hover:bg-emerald-700 text-emerald-800 hover:text-white border border-emerald-300 font-bold text-xs rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 self-start lg:self-center shadow-2xs"
                           >
-                            <Trash2 size={13} />
+                            <Plus size={14} /> Thêm ghi chép cho cây này
                           </button>
                         </div>
-                      </div>
 
-                      {/* Tên hành động canh tác */}
-                      <div className="mt-2.5">
-                        <h4 className="font-bold text-gray-900 text-sm">{log.action}</h4>
-                      </div>
+                        {/* Danh sách Ghi Chép Của Cây / Lô */}
+                        <div className="p-4 space-y-3">
+                          {group.logs.map((log) => {
+                            const stageMeta = normalizeLogStageMeta(log.stage);
+                            const StageIcon =
+                              stageMeta.label === "Gieo hạt"
+                                ? Sprout
+                                : stageMeta.label === "Bón phân"
+                                ? Leaf
+                                : stageMeta.label === "Tưới nước"
+                                ? Sparkles
+                                : stageMeta.label === "Phun sinh học"
+                                ? ShieldCheck
+                                : stageMeta.label === "Kiểm tra chất lượng"
+                                ? FileCheck
+                                : stageMeta.label === "Thu hoạch"
+                                ? Package
+                                : FileText;
+                            return (
+                              <div
+                                key={log.id}
+                                className="flex flex-col sm:flex-row items-start gap-3.5 p-3.5 rounded-xl border border-gray-100 hover:border-emerald-200 hover:bg-emerald-50/20 transition-all bg-white"
+                              >
+                                <div
+                                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-2xs ${stageMeta.iconBg}`}
+                                  title={stageMeta.label}
+                                >
+                                  <StageIcon size={16} />
+                                </div>
 
-                      {/* Chi tiết Vật tư & Ghi chú */}
-                      <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        {log.materialsUsed && (
-                          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-                            <span className="text-gray-400 block font-semibold text-[10px] uppercase">
-                              Vật tư / Chế phẩm sử dụng:
-                            </span>
-                            <span className="text-gray-700 font-medium">{log.materialsUsed}</span>
-                          </div>
-                        )}
-                        {log.notes && (
-                          <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-                            <span className="text-gray-400 block font-semibold text-[10px] uppercase">
-                              Ghi chú canh tác:
-                            </span>
-                            <span className="text-gray-600 italic">{log.notes}</span>
-                          </div>
-                        )}
-                      </div>
+                                <div className="flex-1 text-xs w-full">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span
+                                        className={`border px-2 py-0.5 rounded-md font-bold text-[10px] ${stageMeta.badgeClass}`}
+                                      >
+                                        {stageMeta.label}
+                                      </span>
+                                      <span className="text-gray-500 flex items-center gap-1 text-[11px] font-semibold">
+                                        <Clock size={12} className="text-gray-400" /> {log.date}
+                                      </span>
+                                    </div>
 
-                      {/* Ảnh minh chứng thực tế */}
-                      {log.proofImage && (
-                        <div className="mt-2.5 flex items-center gap-3 bg-emerald-50/60 border border-emerald-200/80 p-2 rounded-xl">
-                          <div className="relative w-14 h-14 rounded-lg overflow-hidden border border-emerald-200 shrink-0 bg-white">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={log.proofImage}
-                              alt="Ảnh minh chứng canh tác"
-                              className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform"
-                              onClick={() => window.open(log.proofImage, "_blank")}
-                              title="Bấm để xem ảnh kích thước lớn"
-                            />
-                          </div>
-                          <div className="text-xs">
-                            <span className="font-bold text-emerald-900 flex items-center gap-1 text-[11px]">
-                              📸 Ảnh minh chứng thực tế tại vườn
-                            </span>
-                            <p className="text-[10px] text-gray-500 mt-0.5">
-                              Đã lưu ảnh bằng chứng canh tác chuẩn VietGAP. Bấm vào ảnh để mở ảnh gốc.
-                            </p>
-                          </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteLog(log.id, log.action)}
+                                      className="p-1 text-gray-400 hover:text-rose-600 rounded hover:bg-rose-50 cursor-pointer"
+                                      title="Xóa ghi chép"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+
+                                  <div className="mt-2">
+                                    <h5 className="font-bold text-gray-900 text-[13px]">{log.action}</h5>
+                                  </div>
+
+                                  <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                    {log.materialsUsed && (
+                                      <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                                        <span className="text-gray-400 block font-semibold text-[10px] uppercase">
+                                          Vật tư / Chế phẩm sử dụng:
+                                        </span>
+                                        <span className="text-gray-700 font-medium">{log.materialsUsed}</span>
+                                      </div>
+                                    )}
+                                    {log.notes && (
+                                      <div className="bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                                        <span className="text-gray-400 block font-semibold text-[10px] uppercase">
+                                          Ghi chú canh tác:
+                                        </span>
+                                        <span className="text-gray-600 italic">{log.notes}</span>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {log.proofImage && (
+                                    <div className="mt-2.5 flex items-center gap-3 bg-emerald-50/60 border border-emerald-200/80 p-2 rounded-xl">
+                                      <div className="relative w-14 h-14 rounded-lg overflow-hidden border border-emerald-200 shrink-0 bg-white">
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img
+                                          src={log.proofImage}
+                                          alt="Ảnh minh chứng canh tác"
+                                          className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform"
+                                          onClick={() => window.open(log.proofImage, "_blank")}
+                                          title="Bấm để xem ảnh kích thước lớn"
+                                        />
+                                      </div>
+                                      <div className="text-xs">
+                                        <span className="font-bold text-emerald-900 flex items-center gap-1 text-[11px]">
+                                          Ảnh minh chứng thực tế tại vườn
+                                        </span>
+                                        <p className="text-[10px] text-gray-500 mt-0.5">
+                                          Đã lưu ảnh bằng chứng canh tác chuẩn VietGAP. Bấm vào ảnh để mở ảnh gốc.
+                                        </p>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                      )}
-                    </div>
+                      </div>
+                    ))}
                   </div>
-                );
-              })
-            )}
-          </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -3635,6 +3959,344 @@ function FarmerPortalContent() {
                 );
               })
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB 4.5: QUẢN LÝ TỒN KHO SẢN PHẨM TRONG KHO (TRỪ TỰ ĐỘNG KHI KHÁCH MUA) */}
+      {/* ========================================================================= */}
+      {activeTab === "inventory" && (
+        <div className="space-y-5">
+          {/* Header & Action Bar */}
+          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                  <Warehouse size={18} className="text-emerald-700" /> Sản Phẩm & Tồn Kho Đang Lưu Tại Kho (Chỉ Xem)
+                </h3>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-stone-100 text-stone-700 border border-stone-200">
+                  Đồng bộ từ Warehouse · Không chỉnh sửa
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Dữ liệu được đồng bộ trực tiếp từ hệ thống Kho (Warehouse). Farmer chỉ xem số lượng nông sản còn trong kho; khi khách mua trên kệ hoặc thủ kho xuất/nhập kho, số liệu tự động cập nhật.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                type="text"
+                value={warehouseSearchQuery}
+                onChange={(e) => setWarehouseSearchQuery(e.target.value)}
+                placeholder="Tìm tên sản phẩm, mã lô, tên kho..."
+                className="px-3 py-1.5 text-xs border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 w-56"
+              />
+              <button
+                onClick={() => loadWarehouseInventory(false)}
+                disabled={isLoadingWarehouseInventory}
+                className="px-3 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw size={13} className={isLoadingWarehouseInventory ? "animate-spin" : ""} /> Làm mới
+              </button>
+            </div>
+          </div>
+
+          {/* Summary KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Khả Dụng Bán</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className="text-2xl font-black text-emerald-700">
+                  {(warehouseInventory?.summary.totalAvailableKg ?? 0).toLocaleString("vi-VN")} kg
+                </span>
+                <span className="text-xs font-semibold text-gray-500">
+                  {warehouseInventory?.summary.totalLotsInWarehouse ?? 0} lô đang lưu kho
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Nhập Kho / Đã Bán</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className="text-2xl font-black text-gray-900">
+                  {(warehouseInventory?.summary.totalQuantityKg ?? 0).toLocaleString("vi-VN")} kg
+                </span>
+                <span className="text-xs font-semibold text-blue-700">
+                  Đã bán: {(warehouseInventory?.summary.totalReservedKg ?? 0).toLocaleString("vi-VN")} kg
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-amber-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Sản Phẩm Sắp Hết / Hết Hàng</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className={`text-2xl font-black ${(warehouseInventory?.summary.lowStockProductsCount ?? 0) > 0 ? "text-amber-700" : "text-gray-800"}`}>
+                  {warehouseInventory?.summary.lowStockProductsCount ?? 0}
+                </span>
+                <span className="text-xs text-gray-500">
+                  / {warehouseInventory?.summary.totalProducts ?? 0} sản phẩm
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-rose-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Lô Sắp Hết Hạn (&le; 3 Ngày)</div>
+              <div className="mt-1 flex items-baseline justify-between">
+                <span className={`text-2xl font-black ${(warehouseInventory?.summary.expiringSoonCount ?? 0) > 0 ? "text-rose-600" : "text-gray-800"}`}>
+                  {warehouseInventory?.summary.expiringSoonCount ?? 0}
+                </span>
+                <span className="text-xs text-gray-500">Ưu tiên xuất trước (FEFO)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Bảng 1: Tồn kho tổng hợp theo sản phẩm */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Sprout size={16} className="text-emerald-700" /> Sản Phẩm Hiện Có Trong Kho Warehouse
+              </h4>
+              <span className="text-[11px] text-gray-500">Chế độ chỉ xem · Tự động trừ khi khách mua</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 text-[11px] font-bold uppercase text-stone-500 border-b border-gray-200">
+                    <th className="py-3 px-4">Sản Phẩm</th>
+                    <th className="py-3 px-4">Nông Trại</th>
+                    <th className="py-3 px-4 text-right">Còn Trong Kho</th>
+                    <th className="py-3 px-4 text-right">Đã Bán (Đơn)</th>
+                    <th className="py-3 px-4 text-right">Còn Trên Kệ</th>
+                    <th className="py-3 px-4 text-center">Số Lô</th>
+                    <th className="py-3 px-4">HSD Gần Nhất</th>
+                    <th className="py-3 px-4">Trạng Thái</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-xs">
+                  {(() => {
+                    const q = warehouseSearchQuery.trim().toLowerCase();
+                    const filteredProducts = (warehouseInventory?.products || []).filter((p) => {
+                      if (!q) return true;
+                      return (
+                        p.productName.toLowerCase().includes(q) ||
+                        (p.farmName || "").toLowerCase().includes(q) ||
+                        (p.farmCode || "").toLowerCase().includes(q)
+                      );
+                    });
+                    if (filteredProducts.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={8} className="py-8 text-center text-gray-500">
+                            {isLoadingWarehouseInventory
+                              ? "Đang tải dữ liệu tồn kho..."
+                              : "Chưa có sản phẩm nào trong kho khớp bộ lọc. Khi lô thu hoạch được Thủ kho xác nhận nhập kho, tồn kho sẽ tự động hiển thị tại đây."}
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return filteredProducts.map((item) => {
+                      const statusBadge =
+                        item.stockStatus === "OUT_OF_STOCK"
+                          ? "bg-rose-100 text-rose-800 border-rose-200"
+                          : item.stockStatus === "LOW_STOCK"
+                          ? "bg-amber-100 text-amber-800 border-amber-200"
+                          : "bg-emerald-100 text-emerald-800 border-emerald-200";
+                      const statusLabel =
+                        item.stockStatus === "OUT_OF_STOCK"
+                          ? "Hết hàng trong kho"
+                          : item.stockStatus === "LOW_STOCK"
+                          ? "Sắp hết hàng"
+                          : "Còn hàng ổn định";
+                      return (
+                        <tr key={`${item.productName}-${item.farmCode}`} className="hover:bg-stone-50/70">
+                          <td className="py-3 px-4 font-bold text-gray-900">{item.productName}</td>
+                          <td className="py-3 px-4 text-gray-600">{item.farmName || item.farmCode || "—"}</td>
+                          <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">
+                            {item.totalAvailableKg.toLocaleString("vi-VN")} {item.unit || "kg"}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-amber-700">
+                            {item.totalReservedKg.toLocaleString("vi-VN")} {item.unit || "kg"}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-gray-700">
+                            {item.storefrontStockLeft != null ? `${item.storefrontStockLeft.toLocaleString("vi-VN")} ${item.unit || "kg"}` : "—"}
+                          </td>
+                          <td className="py-3 px-4 text-center font-bold">{item.lotCount}</td>
+                          <td className="py-3 px-4 font-mono text-gray-600">
+                            {item.nearestExpiryDate ? new Date(item.nearestExpiryDate).toLocaleDateString("vi-VN") : "—"}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadge}`}>
+                              {statusLabel}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Bảng 2: Chi tiết từng lô đang lưu trong kho (FEFO) */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Package size={16} className="text-emerald-700" /> Chi Tiết Từng Lô Đang Lưu Kho (Thứ Tự Xuất FEFO)
+              </h4>
+              <span className="text-[11px] text-gray-500">Hạn sử dụng gần nhất sẽ tự động trừ trước khi có đơn</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 text-[11px] font-bold uppercase text-stone-500 border-b border-gray-200">
+                    <th className="py-3 px-4">Mã Lô</th>
+                    <th className="py-3 px-4">Nông Sản</th>
+                    <th className="py-3 px-4">Kho Tiếp Nhận</th>
+                    <th className="py-3 px-4 text-right">Còn Lại / Nhập Kho</th>
+                    <th className="py-3 px-4">Hạn Sử Dụng</th>
+                    <th className="py-3 px-4">Tình Trạng</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-xs">
+                  {(() => {
+                    const q = warehouseSearchQuery.trim().toLowerCase();
+                    const filteredLots = (warehouseInventory?.lots || []).filter((lot) => {
+                      if (!q) return true;
+                      return (
+                        lot.lotCode.toLowerCase().includes(q) ||
+                        lot.productName.toLowerCase().includes(q) ||
+                        lot.warehouseName.toLowerCase().includes(q) ||
+                        (lot.locationCode || "").toLowerCase().includes(q)
+                      );
+                    });
+                    if (filteredLots.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-gray-500">
+                            Chưa có lô hàng nào đang tồn trong kho.
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return filteredLots.map((lot) => {
+                      const lotBadge =
+                        lot.status === "OUT_OF_STOCK" || lot.status === "EXPIRED"
+                          ? "bg-rose-100 text-rose-800"
+                          : lot.status === "EXPIRING_SOON" || lot.status === "LOW_STOCK"
+                          ? "bg-amber-100 text-amber-800"
+                          : lot.status === "HELD"
+                          ? "bg-purple-100 text-purple-800"
+                          : "bg-emerald-100 text-emerald-800";
+                      const lotStatusText =
+                        lot.status === "OUT_OF_STOCK"
+                          ? "Đã bán hết"
+                          : lot.status === "EXPIRED"
+                          ? "Hết hạn"
+                          : lot.status === "EXPIRING_SOON"
+                          ? `Sắp hết hạn (${lot.daysUntilExpiry} ngày)`
+                          : lot.status === "LOW_STOCK"
+                          ? "Sắp hết hàng"
+                          : lot.status === "HELD"
+                          ? "Đang giữ kiểm dịch"
+                          : "Sẵn sàng bán";
+                      return (
+                        <tr key={lot.balanceId} className="hover:bg-stone-50/70">
+                          <td className="py-3 px-4 font-mono font-bold text-gray-900">{lot.lotCode}</td>
+                          <td className="py-3 px-4 font-semibold text-gray-800">{lot.productName}</td>
+                          <td className="py-3 px-4 text-gray-600">
+                            {lot.warehouseName} · <span className="font-mono text-gray-800">{lot.locationCode}</span>
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono">
+                            <span className="font-bold text-emerald-700">{lot.availableKg.toLocaleString("vi-VN")} kg</span>
+                            <span className="text-gray-400"> / {lot.quantityKg.toLocaleString("vi-VN")} kg</span>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-gray-600">
+                            {lot.expiryDate ? new Date(lot.expiryDate).toLocaleDateString("vi-VN") : "—"}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${lotBadge}`}>
+                              {lotStatusText}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Bảng 3: Lịch sử biến động tồn kho & trừ đơn khách mua */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+              <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
+                <Clock size={16} className="text-emerald-700" /> Nhật Ký Biến Động Kho & Đơn Khách Mua (Gần Nhất)
+              </h4>
+              <span className="text-[11px] text-gray-500">Hiển thị nhập kho, trừ khi khách mua và hoàn đơn</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 text-[11px] font-bold uppercase text-stone-500 border-b border-gray-200">
+                    <th className="py-3 px-4">Nghiệp Vụ</th>
+                    <th className="py-3 px-4">Mã Lô & Nông Sản</th>
+                    <th className="py-3 px-4">Kho</th>
+                    <th className="py-3 px-4 text-right">Biến Động</th>
+                    <th className="py-3 px-4 text-right">Tồn Sau GD</th>
+                    <th className="py-3 px-4">Nguồn / Đơn Hàng</th>
+                    <th className="py-3 px-4">Thời Gian</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-xs">
+                  {(warehouseInventory?.recentMovements || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-gray-500">
+                        Chưa có giao dịch nhập/xuất hoặc đơn mua hàng nào ghi nhận vào kho.
+                      </td>
+                    </tr>
+                  ) : (
+                    (warehouseInventory?.recentMovements || []).map((m) => {
+                      const isPositive = m.deltaKg >= 0;
+                      const typeMeta: Record<string, { label: string; cls: string }> = {
+                        INBOUND: { label: "Nhập kho mới", cls: "bg-emerald-100 text-emerald-800" },
+                        ORDER_SALE: { label: "Khách mua hàng", cls: "bg-blue-100 text-blue-800" },
+                        ORDER_CANCEL: { label: "Hoàn hủy đơn", cls: "bg-amber-100 text-amber-800" },
+                        OUTBOUND: { label: "Xuất kho", cls: "bg-purple-100 text-purple-800" },
+                        ADJUST: { label: "Điều chỉnh kho", cls: "bg-stone-100 text-stone-800" },
+                      };
+                      const meta = typeMeta[m.type] || { label: m.type, cls: "bg-gray-100 text-gray-800" };
+                      return (
+                        <tr key={m.id} className="hover:bg-stone-50/70">
+                          <td className="py-3 px-4">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${meta.cls}`}>
+                              {isPositive ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="font-mono font-bold text-gray-900">{m.lotCode}</span>{" "}
+                            <span className="text-gray-600">· {m.productName}</span>
+                          </td>
+                          <td className="py-3 px-4 text-gray-600">{m.warehouseName}</td>
+                          <td className={`py-3 px-4 text-right font-mono font-bold ${isPositive ? "text-emerald-700" : "text-rose-600"}`}>
+                            {isPositive ? "+" : ""}{m.deltaKg.toLocaleString("vi-VN")} kg
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-semibold text-gray-900">
+                            {m.balanceAfterKg.toLocaleString("vi-VN")} kg
+                          </td>
+                          <td className="py-3 px-4 text-gray-600">{m.actor || "—"}</td>
+                          <td className="py-3 px-4 text-gray-500 whitespace-nowrap">
+                            {m.occurredAt ? new Date(m.occurredAt).toLocaleString("vi-VN") : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -4032,6 +4694,8 @@ function FarmerPortalContent() {
           ownerId={activeOwnerId}
           farms={visibleFarms.map((f) => ({ code: f.code, name: f.name }))}
           productNames={Array.from(new Set(visibleProducts.map((p) => p.name)))}
+          farmChangeAlert={farmSeasonSyncAlert}
+          onClearFarmChangeAlert={() => setFarmSeasonSyncAlert(null)}
         />
       )}
 
@@ -4051,7 +4715,11 @@ function FarmerPortalContent() {
       {/* ========================================================================= */}
       {activeTab === "messages" && (
         <div className="w-full min-w-0 overflow-hidden">
-          <FarmerMessagesPanel />
+          <FarmerMessagesPanel
+            ownerId={activeOwnerId}
+            farmNames={visibleFarms.map((f) => f.name).filter(Boolean)}
+            farmerName={authUser?.name || undefined}
+          />
         </div>
       )}
 
@@ -4406,12 +5074,12 @@ function FarmerPortalContent() {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: CHỈNH SỬA THÔNG TIN NÔNG TRẠI */}
+      {/* MODAL: CHỈNH SỬA THÔNG TIN NÔNG TRẠI (ĐÍNH KÈM ẢNH CHỨNG MINH & DUYỆT LẠI) */}
       {/* ========================================================================= */}
       {editingFarm && (
         <div onClick={() => setEditingFarm(null)} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs cursor-pointer">
-          <div onClick={(e) => e.stopPropagation()} className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col cursor-default">
-            <div className="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white w-full max-w-lg max-h-[92vh] rounded-2xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col cursor-default">
+            <div className="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Edit3 size={18} className="text-emerald-400" />
                 <h3 className="text-sm font-bold">Chỉnh Sửa Thông Tin Nông Trại</h3>
@@ -4421,7 +5089,11 @@ function FarmerPortalContent() {
               </button>
             </div>
 
-            <form onSubmit={handleUpdateFarm} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleUpdateFarm} className="p-6 space-y-4 text-xs overflow-y-auto">
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] text-amber-900">
+                <strong>Lưu ý xét duyệt lại:</strong> Khi thay đổi thông tin (tiêu chuẩn canh tác, diện tích, chủ trang trại, SĐT, địa chỉ), vui lòng <strong>tải thêm ảnh chứng minh mới</strong>. Sau khi lưu, hồ sơ sẽ tự động gửi sang Admin để xem xét và duyệt lại.
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-gray-700 font-bold mb-1">Mã Nông Trại *</label>
@@ -4529,6 +5201,113 @@ function FarmerPortalContent() {
                 </select>
               </div>
 
+              {/* Phần tải thêm ảnh minh chứng bắt buộc khi sửa thông tin */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-emerald-950 flex items-center gap-1.5">
+                    <ShieldCheck size={14} className="text-emerald-700" /> Ảnh chứng minh thay đổi hồ sơ *
+                  </label>
+                  {editFarmNewDocUrls.length > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-700">
+                      Đã thêm {editFarmNewDocUrls.length} ảnh mới
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3 py-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-900 font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <Upload size={13} />
+                    {isUploadingEditFarmDoc ? "Đang tải ảnh..." : "Tải thêm ảnh chứng minh"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      disabled={isUploadingEditFarmDoc}
+                      onChange={(e) => {
+                        void handleUploadFarmDocs(e.target.files, "edit");
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={editFarmDocType}
+                    onChange={(e) => setEditFarmDocType(e.target.value)}
+                    placeholder="Loại giấy tờ (VD: Giấy chứng nhận mới / Sổ đỏ bổ sung)"
+                    className="flex-1 min-w-[180px] px-3 py-2 border border-gray-300 rounded-xl bg-white"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Hoặc dán link ảnh chứng minh (giấy chứng nhận, sổ đỏ, CCCD chủ vườn)..."
+                    value={editFarmDocUrlInput}
+                    onChange={(e) => setEditFarmDocUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddManualDocUrl("edit");
+                      }
+                    }}
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-xl bg-white"
+                  />
+                  {editFarmDocUrlInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddManualDocUrl("edit")}
+                      className="px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold shrink-0 cursor-pointer"
+                    >
+                      + Thêm link
+                    </button>
+                  )}
+                </div>
+
+                {(editFarmExistingDocUrls.length > 0 || editFarmNewDocUrls.length > 0) && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                    {editFarmExistingDocUrls.map((url, idx) => (
+                      <div key={`existing-${url}-${idx}`} className="relative rounded-xl border border-gray-200 bg-white p-1.5">
+                        <span className="block text-[10px] font-semibold text-gray-500 mb-1">Hồ sơ cũ #{idx + 1}</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={farmerService.resolveMediaUrl(url)}
+                          alt={`Hồ sơ hiện có ${idx + 1}`}
+                          className="h-20 w-full rounded-lg object-contain bg-gray-50"
+                        />
+                      </div>
+                    ))}
+                    {editFarmNewDocUrls.map((url, idx) => (
+                      <div key={`new-${url}-${idx}`} className="relative rounded-xl border-2 border-emerald-400 bg-white p-1.5">
+                        <span className="block text-[10px] font-bold text-emerald-700 mb-1">Mới thêm #{idx + 1}</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={farmerService.resolveMediaUrl(url)}
+                          alt={`Ảnh chứng minh mới ${idx + 1}`}
+                          className="h-20 w-full rounded-lg object-contain bg-gray-50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setEditFarmNewDocUrls((prev) => prev.filter((_, i) => i !== idx))}
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                          title="Xóa ảnh mới này"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <textarea
+                  rows={2}
+                  placeholder="Ghi chú lý do thay đổi thông tin nông trại gửi Admin (không bắt buộc)..."
+                  value={editFarmDocNote}
+                  onChange={(e) => setEditFarmDocNote(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white resize-none"
+                />
+              </div>
+
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-3">
                 <button
                   type="button"
@@ -4539,9 +5318,10 @@ function FarmerPortalContent() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  disabled={isUploadingEditFarmDoc || isSubmittingEditFarm}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm"
                 >
-                  <Save size={15} /> Lưu Thay Đổi
+                  <Save size={15} /> {isSubmittingEditFarm ? "Đang gửi Admin..." : "Lưu & Gửi Admin Duyệt Lại"}
                 </button>
               </div>
             </form>
@@ -4625,17 +5405,17 @@ function FarmerPortalContent() {
                 <div>
                   <div className="text-[10px] text-gray-500 font-medium">Vận chuyển & Lưu kho</div>
                   <div className="mt-0.5">
-                    {selectedLotForTimeline.transportStatus === "Đang vận chuyển" ? (
-                      <span className="bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1">
+                    {normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đang vận chuyển" ? (
+                      <span className="bg-blue-100 text-blue-800 border border-blue-200 font-bold px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1">
                         <Truck size={10} className="animate-pulse" /> Đang vận chuyển
                       </span>
-                    ) : selectedLotForTimeline.transportStatus === "Đã nhập kho đích" ? (
-                      <span className="bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1">
+                    ) : normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đã nhập kho đích" ? (
+                      <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1">
                         <CheckCircle2 size={10} /> Đã nhập kho đích
                       </span>
                     ) : (
-                      <span className="bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1">
-                        🏡 Lưu kho nông trại
+                      <span className="bg-amber-100 text-amber-800 border border-amber-200 font-bold px-2 py-0.5 rounded text-[10px] inline-flex items-center gap-1">
+                        <Clock size={10} /> Chưa vận chuyển
                       </span>
                     )}
                   </div>
@@ -4712,39 +5492,39 @@ function FarmerPortalContent() {
 
                     <div
                       className={`p-2 rounded-lg border transition-all ${
-                        selectedLotForTimeline.transportStatus === "Đang vận chuyển"
+                        normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đang vận chuyển"
                           ? "bg-blue-100 border-blue-400 text-blue-900 font-bold shadow-2xs animate-pulse ring-2 ring-blue-300/40"
-                          : selectedLotForTimeline.transportStatus === "Đã nhập kho đích"
+                          : normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đã nhập kho đích"
                           ? "bg-blue-50 border-blue-200 text-blue-800 font-semibold"
                           : "bg-white/90 border-gray-200 text-gray-500"
                       }`}
                     >
                       <div className="text-sm mb-0.5">
-                        {selectedLotForTimeline.transportStatus === "Đang vận chuyển"
+                        {normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đang vận chuyển"
                           ? "🚚"
-                          : selectedLotForTimeline.transportStatus === "Đã nhập kho đích"
+                          : normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đã nhập kho đích"
                           ? "📦"
                           : "🏡"}
                       </div>
                       <div className="font-bold">2. Tài Xế Nhận Hàng</div>
                       <div className="text-[9px] mt-0.5">
-                        {selectedLotForTimeline.transportStatus || "Chưa vận chuyển"}
+                        {normalizeTransportStatus(selectedLotForTimeline.transportStatus)}
                       </div>
                     </div>
 
                     <div
                       className={`p-2 rounded-lg border transition-all ${
-                        selectedLotForTimeline.transportStatus === "Đã nhập kho đích"
+                        normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đã nhập kho đích"
                           ? "bg-purple-100 border-purple-300 text-purple-900 font-bold shadow-2xs"
                           : "bg-white/90 border-gray-200 text-gray-500"
                       }`}
                     >
                       <div className="text-sm mb-0.5">
-                        {selectedLotForTimeline.transportStatus === "Đã nhập kho đích" ? "🏢" : "⏳"}
+                        {normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đã nhập kho đích" ? "🏢" : "⏳"}
                       </div>
                       <div className="font-bold">3. Thủ Kho Nhập Kho</div>
                       <div className="text-[9px] mt-0.5">
-                        {selectedLotForTimeline.transportStatus === "Đã nhập kho đích"
+                        {normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đã nhập kho đích"
                           ? "Đã nhập kho đích"
                           : "Chờ nhập kho"}
                       </div>
@@ -4923,11 +5703,39 @@ function FarmerPortalContent() {
 
                       <div className="mt-1.5 text-gray-600 text-[11px] space-y-0.5">
                         <div>
-                          • <strong>Hiện trạng:</strong> {selectedLotForTimeline.transportStatus || "Lưu tại vườn (Chưa chuyển)"}
+                          • <strong>Hiện trạng:</strong> {normalizeTransportStatus(selectedLotForTimeline.transportStatus)}
                         </div>
                         <div>
                           • <strong>Kho đích / Điểm giao:</strong> {selectedLotForTimeline.transportDestination || "Kho phân phối"}
                         </div>
+                        {(() => {
+                          const latestLogisticsEvent = [...lotTimelineEvents]
+                            .reverse()
+                            .find((ev) => {
+                              const st = (ev.stage || "").toLowerCase();
+                              return (
+                                st.includes("vận chuyển") ||
+                                st.includes("điều phối") ||
+                                st.includes("nhập kho") ||
+                                st.includes("xuất kho phân phối") ||
+                                st.includes("điều chuyển kho") ||
+                                st.includes("bàn giao") ||
+                                st.includes("đã giao") ||
+                                st.includes("sự cố") ||
+                                st.includes("chậm tiến độ")
+                              );
+                            });
+                          if (!latestLogisticsEvent) return null;
+                          return (
+                            <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-700 space-y-0.5">
+                              <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
+                                <span>Đồng bộ mới nhất: {latestLogisticsEvent.stage}</span>
+                                <span className="font-mono text-[9px] text-slate-500">{latestLogisticsEvent.time}</span>
+                              </div>
+                              <div>{latestLogisticsEvent.note}</div>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Cảnh Báo Khi Chưa Được Phê Duyệt Xuất Kho */}
@@ -4946,7 +5754,7 @@ function FarmerPortalContent() {
                       ) : (
                         <div className="mt-3 pt-2.5 border-t border-gray-100 space-y-3">
                           {/* Trạng thái liên thông vận chuyển */}
-                          {selectedLotForTimeline.transportStatus === "Chưa vận chuyển" || !selectedLotForTimeline.transportStatus ? (
+                          {normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Chưa vận chuyển" ? (
                             <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-xl space-y-2">
                               <div className="flex items-center justify-between text-blue-900 font-bold text-[11px]">
                                 <span className="flex items-center gap-1.5"><Truck size={13} className="text-blue-700" /> Bước tiếp theo: Tài xế nhận hàng</span>
@@ -4965,7 +5773,7 @@ function FarmerPortalContent() {
                                 🚚 Mô phỏng Tài xế quét QR nhận hàng (Bắt đầu vận chuyển)
                               </button>
                             </div>
-                          ) : selectedLotForTimeline.transportStatus === "Đang vận chuyển" ? (
+                          ) : normalizeTransportStatus(selectedLotForTimeline.transportStatus) === "Đang vận chuyển" ? (
                             <div className="p-3 bg-purple-50/80 border border-purple-200 rounded-xl space-y-2">
                               <div className="flex items-center justify-between text-purple-900 font-bold text-[11px]">
                                 <span className="flex items-center gap-1.5"><Truck size={13} className="text-purple-700 animate-pulse" /> Đang vận chuyển chuỗi lạnh</span>
@@ -4996,7 +5804,9 @@ function FarmerPortalContent() {
                             </div>
                           )}
 
-                          <div className="text-[11px] font-bold text-gray-700 pt-1">Hoặc tùy chỉnh trạng thái thủ công:</div>
+                          <div className="text-[11px] font-bold text-gray-700 pt-1">
+                            Hoặc tùy chỉnh / mô phỏng trạng thái thủ công (dùng khi test không qua trang Tài xế / Thủ kho):
+                          </div>
                           <div className="grid grid-cols-3 gap-1.5">
                             <button
                               type="button"
@@ -5055,17 +5865,17 @@ function FarmerPortalContent() {
                     </div>
                   </div>
 
-                  {/* CÁC SỰ KIỆN HẬU CẦN SAU THU HOẠCH TÙY BIẾN (Đóng gói, dán tem, bàn giao, giao hàng...) */}
+                  {/* CÁC SỰ KIỆN HẬU CẦN SAU THU HOẠCH TỪ KHO, VẬN CHUYỂN & NHẬT KÝ BỔ SUNG */}
                   {lotTimelineEvents
                     .filter((ev) => {
-                      const s = (ev.stage || "").toLowerCase();
-                      // Loại bỏ các mốc mặc định đã hiển thị ở trên
+                      const s = (ev.stage || "").trim().toLowerCase();
+                      // Chỉ loại 4 mốc tĩnh đã hiển thị cố định ở trên
                       if (
-                        ev.stage.includes("Thu hoạch") ||
-                        ev.stage.includes("Kiểm định") ||
-                        ev.stage.includes("phê duyệt") ||
-                        ev.stage.includes("Lưu kho & Vận chuyển") ||
-                        ev.stage.includes("Gieo trồng")
+                        s === "thu hoạch & khai báo lô" ||
+                        s === "kiểm định chất lượng kcs" ||
+                        s === "thẩm định & phê duyệt xuất kho" ||
+                        s === "lưu kho & vận chuyển chuỗi lạnh" ||
+                        s.includes("gieo trồng")
                       ) {
                         return false;
                       }
@@ -5087,34 +5897,64 @@ function FarmerPortalContent() {
                       }
                       return true;
                     })
-                    .map((ev, idx) => (
-                      <div key={idx} className="relative group">
-                        <div className="absolute -left-6 top-1 w-5 h-5 rounded-full bg-indigo-500 border-2 border-white shadow-xs flex items-center justify-center text-white">
-                          <CheckCircle2 size={11} />
-                        </div>
-                        <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-2xs hover:border-indigo-300 transition-colors">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-gray-900 text-xs flex items-center gap-1.5">
-                              {ev.stage}
-                              {ev.badge && (
-                                <span className="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.2 rounded border border-indigo-200 font-semibold">
-                                  {ev.badge}
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-[10px] text-gray-400 font-mono">
-                              {ev.time}
-                            </span>
+                    .map((ev, idx) => {
+                      const s = (ev.stage || "").toLowerCase();
+                      const isAlert = s.includes("sự cố") || s.includes("chậm tiến độ") || s.includes("hủy");
+                      const isTransport =
+                        s.includes("vận chuyển") || s.includes("điều phối") || s.includes("đã giao") || s.includes("bàn giao qr");
+                      const isWarehouse =
+                        s.includes("nhập kho") || s.includes("xuất kho") || s.includes("điều chuyển") || s.includes("bàn giao kho");
+                      const dotClass = isAlert
+                        ? "bg-rose-500"
+                        : isTransport
+                        ? "bg-blue-500"
+                        : isWarehouse
+                        ? "bg-purple-600"
+                        : "bg-indigo-500";
+                      const badgeClass = isAlert
+                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                        : isTransport
+                        ? "bg-blue-50 text-blue-700 border-blue-200"
+                        : isWarehouse
+                        ? "bg-purple-50 text-purple-700 border-purple-200"
+                        : "bg-indigo-50 text-indigo-700 border-indigo-200";
+                      return (
+                        <div key={idx} className="relative group">
+                          <div className={`absolute -left-6 top-1 w-5 h-5 rounded-full ${dotClass} border-2 border-white shadow-xs flex items-center justify-center text-white`}>
+                            {isAlert ? (
+                              <AlertTriangle size={11} />
+                            ) : isTransport ? (
+                              <Truck size={11} />
+                            ) : isWarehouse ? (
+                              <Warehouse size={11} />
+                            ) : (
+                              <CheckCircle2 size={11} />
+                            )}
                           </div>
-                          <p className="mt-1 text-gray-600 text-[11px]">{ev.note}</p>
-                          {ev.operator && (
-                            <div className="mt-1 text-[10px] text-gray-400">
-                              Người thực hiện: <span className="font-semibold text-gray-600">{ev.operator}</span>
+                          <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-2xs hover:border-indigo-300 transition-colors">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-gray-900 text-xs flex flex-wrap items-center gap-1.5">
+                                {ev.stage}
+                                {ev.badge && (
+                                  <span className={`text-[10px] px-1.5 py-0.2 rounded border font-semibold ${badgeClass}`}>
+                                    {ev.badge}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[10px] text-gray-400 font-mono shrink-0">
+                                {ev.time}
+                              </span>
                             </div>
-                          )}
+                            <p className="mt-1 text-gray-600 text-[11px]">{ev.note}</p>
+                            {ev.operator && (
+                              <div className="mt-1 text-[10px] text-gray-400">
+                                Người thực hiện: <span className="font-semibold text-gray-600">{ev.operator}</span>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                 </div>
               </div>
 

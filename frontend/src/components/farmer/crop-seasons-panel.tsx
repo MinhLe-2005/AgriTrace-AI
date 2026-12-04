@@ -1,10 +1,12 @@
 "use client";
 
 import {
+  AlertTriangle,
   CalendarRange,
   CheckCircle2,
   Clock,
   Edit3,
+  MapPin,
   Plus,
   RefreshCw,
   Save,
@@ -12,11 +14,17 @@ import {
   Sprout,
   Sun,
   Trash2,
+  Wand2,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getApiErrorMessage } from "@/lib/api";
-import { farmerService, type ApiCropSeason } from "@/services/farmer.service";
+import {
+  farmerService,
+  type ApiCropSeason,
+  type ApiCropSeasonPlanResponse,
+  type ApiPlannedCropItem,
+} from "@/services/farmer.service";
 import { toast } from "@/stores/toast-store";
 
 type FarmOption = {
@@ -28,7 +36,26 @@ type CropSeasonsPanelProps = {
   ownerId: string;
   farms: FarmOption[];
   productNames: string[];
+  farmChangeAlert?: { farmCode?: string; reason: string } | null;
+  onClearFarmChangeAlert?: () => void;
 };
+
+function computePhasesForSpan(startMonth: number, endMonth: number): ("PREPARE" | "PEAK" | "LATE" | "REST")[] {
+  const duration = ((endMonth - startMonth + 12) % 12) + 1;
+  const prepareMonth = ((startMonth - 2 + 12) % 12) + 1;
+  return Array.from({ length: 12 }, (_, idx) => {
+    const m = idx + 1;
+    const dist = (m - startMonth + 12) % 12;
+    if (dist < duration) {
+      const isFinal = duration >= 2 && dist === duration - 1;
+      return isFinal ? "LATE" : "PEAK";
+    }
+    if (m === prepareMonth && duration < 11) {
+      return "PREPARE";
+    }
+    return "REST";
+  });
+}
 
 export type LocalSeasonCode = "UPCOMING" | "IN_SEASON" | "LATE_SEASON" | "OFF_SEASON";
 
@@ -92,13 +119,31 @@ const SEASON_STYLE_MAP: Record<LocalSeasonCode, { pill: string; border: string }
   },
 };
 
-export function CropSeasonsPanel({ ownerId, farms, productNames }: CropSeasonsPanelProps) {
+export function CropSeasonsPanel({
+  ownerId,
+  farms,
+  productNames,
+  farmChangeAlert,
+  onClearFarmChangeAlert,
+}: CropSeasonsPanelProps) {
   const realCurrentMonth = new Date().getMonth() + 1;
   const [selectedMonth, setSelectedMonth] = useState<number>(realCurrentMonth);
   const [farmFilter, setFarmFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | LocalSeasonCode>("ALL");
   const [seasons, setSeasons] = useState<ApiCropSeason[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+
+  // AI Crop Season Planner state
+  const [isAiPlannerOpen, setIsAiPlannerOpen] = useState(false);
+  const [aiPlanLoading, setAiPlanLoading] = useState(false);
+  const [aiApplying, setAiApplying] = useState(false);
+  const [aiPlanData, setAiPlanData] = useState<ApiCropSeasonPlanResponse | null>(null);
+  const [aiDraftItems, setAiDraftItems] = useState<ApiPlannedCropItem[]>([]);
+  const [aiBannerCheck, setAiBannerCheck] = useState<{
+    farmCode: string;
+    needsReplan: boolean;
+    replanReasons: string[];
+  } | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSeason, setEditingSeason] = useState<ApiCropSeason | null>(null);
@@ -130,6 +175,134 @@ export function CropSeasonsPanel({ ownerId, farms, productNames }: CropSeasonsPa
   useEffect(() => {
     void loadSeasons();
   }, [loadSeasons]);
+
+  const primaryFarmCode = farms[0]?.code || "";
+  const effectiveCheckFarmCode = farmFilter !== "ALL" ? farmFilter : primaryFarmCode;
+
+  const checkSmartReplanBanner = useCallback(async () => {
+    if (!effectiveCheckFarmCode) return;
+    try {
+      const plan = await farmerService.generateAiSeasonPlan({ ownerId, farmCode: effectiveCheckFarmCode });
+      setAiBannerCheck({
+        farmCode: plan.farmCode,
+        needsReplan: plan.needsReplan,
+        replanReasons: plan.replanReasons || [],
+      });
+    } catch {
+      // Non-fatal check
+    }
+  }, [ownerId, effectiveCheckFarmCode]);
+
+  useEffect(() => {
+    void checkSmartReplanBanner();
+  }, [checkSmartReplanBanner]);
+
+  const openAiPlannerModal = async (preferredFarmCode?: string) => {
+    const targetFarm = preferredFarmCode || (farmFilter !== "ALL" ? farmFilter : farms[0]?.code || "NT-DL-01");
+    setIsAiPlannerOpen(true);
+    setAiPlanLoading(true);
+    try {
+      const plan = await farmerService.generateAiSeasonPlan({ ownerId, farmCode: targetFarm });
+      setAiPlanData(plan);
+      setAiDraftItems(plan.items || []);
+      setAiBannerCheck({
+        farmCode: plan.farmCode,
+        needsReplan: plan.needsReplan,
+        replanReasons: plan.replanReasons || [],
+      });
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Không thể chạy AI lập lịch trình mùa vụ"));
+      setIsAiPlannerOpen(false);
+    } finally {
+      setAiPlanLoading(false);
+    }
+  };
+
+  const updateAiDraftHa = (index: number, nextHaRaw: number) => {
+    const nextHa = Number.isFinite(nextHaRaw) && nextHaRaw > 0 ? Math.round(nextHaRaw * 100) / 100 : 0.1;
+    setAiDraftItems((prev) =>
+      prev.map((item, idx) => {
+        if (idx !== index) return item;
+        const oldHa = item.allocatedHectares > 0 ? item.allocatedHectares : 1;
+        const yieldPerHa = item.estimatedYieldKg > 0 ? item.estimatedYieldKg / oldHa : 12000;
+        return {
+          ...item,
+          allocatedHectares: nextHa,
+          estimatedYieldKg: Math.round(nextHa * yieldPerHa),
+        };
+      })
+    );
+  };
+
+  const updateAiDraftMonths = (index: number, nextStart: number, nextEnd: number) => {
+    const durationMonths = ((nextEnd - nextStart + 12) % 12) + 1;
+    const crossYear = nextStart > nextEnd;
+    const monthlyPhases = computePhasesForSpan(nextStart, nextEnd);
+    setAiDraftItems((prev) =>
+      prev.map((item, idx) =>
+        idx === index
+          ? {
+              ...item,
+              startMonth: nextStart,
+              endMonth: nextEnd,
+              durationMonths,
+              crossYear,
+              monthlyPhases,
+            }
+          : item
+      )
+    );
+  };
+
+  const aiLiveLandStats = useMemo(() => {
+    const totalHa = aiDraftItems.reduce((sum, item) => sum + (item.allocatedHectares || 0), 0);
+    const perennialHa = aiDraftItems
+      .filter((i) => i.cropGroup === "PERENNIAL")
+      .reduce((sum, item) => sum + (item.allocatedHectares || 0), 0);
+    const shortCycleHa = aiDraftItems
+      .filter((i) => i.cropGroup !== "PERENNIAL")
+      .reduce((sum, item) => sum + (item.allocatedHectares || 0), 0);
+    const totalYieldKg = aiDraftItems.reduce((sum, item) => sum + (item.estimatedYieldKg || 0), 0);
+    const maxBudget = aiPlanData?.totalAreaHectares || 0;
+    const roundedTotal = Math.round(totalHa * 100) / 100;
+    return {
+      totalHa: roundedTotal,
+      perennialHa: Math.round(perennialHa * 100) / 100,
+      shortCycleHa: Math.round(shortCycleHa * 100) / 100,
+      totalYieldKg: Math.round(totalYieldKg),
+      overBudget: maxBudget > 0 && roundedTotal - maxBudget > 0.05,
+    };
+  }, [aiDraftItems, aiPlanData]);
+
+  const handleApplyAiPlan = async () => {
+    if (!aiPlanData || aiDraftItems.length === 0) return;
+    setAiApplying(true);
+    try {
+      await farmerService.applyAiSeasonPlan({
+        ownerId,
+        farmCode: aiPlanData.farmCode,
+        items: aiDraftItems.map((item) => ({
+          productName: item.productName,
+          categoryCode: item.categoryCode,
+          startMonth: item.startMonth,
+          endMonth: item.endMonth,
+          allocatedHectares: item.allocatedHectares,
+          estimatedYieldKg: item.estimatedYieldKg,
+          peakMultiplier: item.demandMultiplier,
+          notes: `${item.allocatedHectares} ha • Dự kiến ~${item.estimatedYieldKg.toLocaleString("vi-VN")} kg • ${item.reason}`,
+        })),
+      });
+      toast.success(`Đã áp dụng lịch trình mùa vụ AI cho ${aiPlanData.farmName}!`);
+      setIsAiPlannerOpen(false);
+      onClearFarmChangeAlert?.();
+      await loadSeasons();
+      await checkSmartReplanBanner();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Không thể áp dụng lịch mùa vụ AI"));
+    } finally {
+      setAiApplying(false);
+    }
+  };
 
   const counts = useMemo(() => {
     const map: Record<LocalSeasonCode, number> = {
@@ -289,6 +462,14 @@ export function CropSeasonsPanel({ ownerId, farms, productNames }: CropSeasonsPa
 
           <button
             type="button"
+            onClick={() => void openAiPlannerModal()}
+            className="px-4 py-2 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 text-white font-bold text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+          >
+            <Wand2 size={14} /> AI Lập Lịch Trình Mùa Vụ
+          </button>
+
+          <button
+            type="button"
             onClick={openCreateModal}
             className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
           >
@@ -296,6 +477,34 @@ export function CropSeasonsPanel({ ownerId, farms, productNames }: CropSeasonsPa
           </button>
         </div>
       </div>
+
+      {/* Smart Farm Change Auto-Sync Banner (Bước 3) */}
+      {(farmChangeAlert || (aiBannerCheck?.needsReplan && aiBannerCheck.replanReasons.length > 0)) && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-2.5 text-xs text-amber-950">
+            <Sparkles size={17} className="text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                Nông trại vừa có thay đổi (
+                {farmChangeAlert
+                  ? farmChangeAlert.reason
+                  : aiBannerCheck?.replanReasons.slice(0, 2).join(" • ")}
+                ) — Bấm để AI tính lại lịch mùa vụ phù hợp
+              </p>
+              <p className="text-[11px] text-amber-800 mt-0.5">
+                AI sẽ tự đọc quỹ đất mới, khí hậu vùng miền, sức mua 30 ngày gần nhất và cân đối lại ma trận 12 tháng.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void openAiPlannerModal(farmChangeAlert?.farmCode || aiBannerCheck?.farmCode)}
+            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+          >
+            <Wand2 size={14} /> AI Tính Lại Lịch Mùa Vụ
+          </button>
+        </div>
+      )}
 
       {/* 4 Season Status KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -423,6 +632,14 @@ export function CropSeasonsPanel({ ownerId, farms, productNames }: CropSeasonsPa
                       <span className="text-[11px] font-semibold text-gray-500">
                         Hệ số AI: <strong className="text-gray-800">×{season.effectiveDemandMultiplier ?? season.peakMultiplier ?? 1.3}</strong>
                       </span>
+                      {typeof season.allocatedHectares === "number" && season.allocatedHectares > 0 && (
+                        <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                          {season.allocatedHectares} ha
+                          {typeof season.estimatedYieldKg === "number" && season.estimatedYieldKg > 0
+                            ? ` • ~${season.estimatedYieldKg.toLocaleString("vi-VN")} kg`
+                            : ""}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -480,6 +697,361 @@ export function CropSeasonsPanel({ ownerId, farms, productNames }: CropSeasonsPa
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal AI Lập Lịch Trình Mùa Vụ Cho Từng Nông Trại */}
+      {isAiPlannerOpen && (
+        <div
+          onClick={() => setIsAiPlannerOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-6xl max-h-[92vh] rounded-2xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col cursor-default"
+          >
+            {/* Header */}
+            <div className="bg-gradient-to-r from-emerald-950 to-teal-900 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <Wand2 size={20} className="text-emerald-300" />
+                <div>
+                  <h3 className="text-sm font-extrabold">
+                    AI Lập & Tối Ưu Lịch Trình Mùa Vụ Cho Từng Nông Trại
+                  </h3>
+                  <p className="text-[11px] text-emerald-200/90">
+                    Tự động tổng hợp quỹ đất, khí hậu vùng miền, danh sách nông sản & sức mua 30 ngày để phân bổ vụ trồng
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={aiPlanData?.farmCode || farms[0]?.code || ""}
+                  onChange={(e) => void openAiPlannerModal(e.target.value)}
+                  disabled={aiPlanLoading}
+                  className="px-3 py-1.5 rounded-xl bg-white/15 border border-white/25 text-white text-xs font-bold cursor-pointer"
+                >
+                  {farms.map((f) => (
+                    <option key={f.code} value={f.code} className="text-gray-900">
+                      {f.name} ({f.code})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setIsAiPlannerOpen(false)}
+                  className="text-emerald-200 hover:text-white cursor-pointer p-1"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {aiPlanLoading || !aiPlanData ? (
+              <div className="p-12 text-center space-y-3 text-xs text-gray-600">
+                <RefreshCw size={28} className="animate-spin mx-auto text-emerald-700" />
+                <p className="font-bold text-sm text-gray-900">
+                  AI đang đọc dữ liệu nông trại, khí hậu vùng miền & tốc độ tiêu thụ...
+                </p>
+                <p>Đang tính toán phân bổ hecta, sản lượng dự kiến và ma trận lịch 12 tháng.</p>
+              </div>
+            ) : (
+              <>
+                <div className="p-6 space-y-5 overflow-y-auto text-xs">
+                  {/* 1. Tóm tắt quỹ đất & khí hậu */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div className="lg:col-span-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-extrabold text-sm text-emerald-950">
+                          {aiPlanData.farmName} ({aiPlanData.totalAreaHectares} ha)
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                            aiLiveLandStats.overBudget
+                              ? "bg-rose-100 text-rose-800 border-rose-300"
+                              : "bg-white text-emerald-800 border-emerald-300"
+                          }`}
+                        >
+                          Đã phân bổ {aiLiveLandStats.totalHa} / {aiPlanData.totalAreaHectares} ha cho {aiDraftItems.length} nông sản
+                        </span>
+                      </div>
+                      <p className="text-emerald-900">
+                        Phân bổ: <strong>{aiLiveLandStats.perennialHa} ha cây ăn quả lâu năm</strong> ·{" "}
+                        <strong>{aiLiveLandStats.shortCycleHa} ha luân canh ngắn ngày</strong> · Tổng sản lượng dự kiến:{" "}
+                        <strong>~{aiLiveLandStats.totalYieldKg.toLocaleString("vi-VN")} kg</strong>
+                        {aiLiveLandStats.totalYieldKg >= 1000
+                          ? ` (~${(aiLiveLandStats.totalYieldKg / 1000).toFixed(1)} tấn)`
+                          : ""}
+                      </p>
+                      {aiLiveLandStats.overBudget && (
+                        <p className="text-[11px] font-bold text-rose-700">
+                          Cảnh báo: Tổng diện tích bạn vừa chỉnh ({aiLiveLandStats.totalHa} ha) đang vượt quá quỹ đất của nông trại ({aiPlanData.totalAreaHectares} ha).
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 space-y-1">
+                      <div className="font-bold text-sky-900 flex items-center gap-1.5">
+                        <MapPin size={14} className="text-sky-700" /> {aiPlanData.climateZone}
+                      </div>
+                      <p className="text-[11px] text-sky-900/90 leading-relaxed">{aiPlanData.climateSummary}</p>
+                      <p className="text-[10px] text-sky-700 font-semibold pt-0.5">
+                        Dữ liệu đối chiếu: {aiPlanData.analyzedOrdersCount} đơn hàng • {aiPlanData.existingSeasonsCount} mùa vụ cũ
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 2. Bảng chi tiết từng nông sản được AI xếp lịch (cho phép chỉnh tay ha & tháng) */}
+                  <div className="rounded-2xl border border-gray-200 overflow-hidden">
+                    <div className="px-4 py-3 bg-stone-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="font-bold text-gray-900 text-xs">
+                        Bảng Chi Tiết Nông Sản Được AI Xếp Lịch (Có thể tăng/giảm ha hoặc dời tháng)
+                      </h4>
+                      <span className="text-[11px] text-gray-500">Chỉnh sửa trực tiếp trước khi bấm Áp dụng</span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-stone-50/70 text-[10px] font-bold uppercase text-stone-500 border-b border-gray-200">
+                            <th className="py-2.5 px-3">Nông Sản</th>
+                            <th className="py-2.5 px-3">Diện Tích (ha)</th>
+                            <th className="py-2.5 px-3">Khung Mùa Vụ</th>
+                            <th className="py-2.5 px-3 text-right">Sản Lượng Dự Kiến</th>
+                            <th className="py-2.5 px-3 text-center">Hệ Số Nhu Cầu</th>
+                            <th className="py-2.5 px-3">Lý Do AI Đề Xuất</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100 text-xs">
+                          {aiDraftItems.map((item, idx) => (
+                            <tr key={`${item.productName}-${idx}`} className="hover:bg-stone-50/60 align-top">
+                              <td className="py-3 px-3">
+                                <div className="font-bold text-gray-900">{item.productName}</div>
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                      item.cropGroup === "PERENNIAL"
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-emerald-100 text-emerald-800"
+                                    }`}
+                                  >
+                                    {item.cropGroupLabel}
+                                  </span>
+                                  {item.newlyDetected && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">
+                                      Mới thêm
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-3">
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    step="0.1"
+                                    min="0.1"
+                                    value={item.allocatedHectares}
+                                    onChange={(e) => updateAiDraftHa(idx, Number(e.target.value))}
+                                    className="w-16 px-2 py-1 border border-gray-300 rounded-lg font-mono font-bold text-right bg-white"
+                                  />
+                                  <span className="text-gray-500 font-semibold">ha</span>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3">
+                                <div className="flex items-center gap-1">
+                                  <select
+                                    value={item.startMonth}
+                                    onChange={(e) => updateAiDraftMonths(idx, Number(e.target.value), item.endMonth)}
+                                    className="px-1.5 py-1 border border-gray-300 rounded-lg font-bold bg-white"
+                                  >
+                                    {Array.from({ length: 12 }, (_, m) => m + 1).map((m) => (
+                                      <option key={m} value={m}>
+                                        T{m}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <span className="text-gray-400">→</span>
+                                  <select
+                                    value={item.endMonth}
+                                    onChange={(e) => updateAiDraftMonths(idx, item.startMonth, Number(e.target.value))}
+                                    className="px-1.5 py-1 border border-gray-300 rounded-lg font-bold bg-white"
+                                  >
+                                    {Array.from({ length: 12 }, (_, m) => m + 1).map((m) => (
+                                      <option key={m} value={m}>
+                                        T{m}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="text-[10px] text-gray-500 mt-1">
+                                  {item.durationMonths} tháng {item.crossYear ? "• Vắt qua năm" : ""}
+                                </div>
+                              </td>
+                              <td className="py-3 px-3 text-right font-mono">
+                                <div className="font-bold text-emerald-800">
+                                  ~{item.estimatedYieldKg.toLocaleString("vi-VN")} kg
+                                </div>
+                                {item.estimatedYieldKg >= 1000 ? (
+                                  <div className="text-[10px] text-gray-500">
+                                    (~{(item.estimatedYieldKg / 1000).toFixed(1)} tấn)
+                                  </div>
+                                ) : (
+                                  <div className="text-[10px] text-gray-500">
+                                    (mức thu hoạch theo đợt)
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-center">
+                                <span className="font-mono font-extrabold px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  ×{item.demandMultiplier.toFixed(2)}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-[11px] text-gray-700 leading-relaxed max-w-xs">
+                                {item.reason}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* 3. Ma trận Lịch 12 Tháng (T1 → T12) trực quan */}
+                  <div className="rounded-2xl border border-gray-200 overflow-hidden">
+                    <div className="px-4 py-3 bg-stone-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="font-bold text-gray-900 text-xs">
+                        Ma Trận Lịch Mùa Vụ 12 Tháng (T1 → T12)
+                      </h4>
+                      <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-3 h-3 rounded bg-sky-200 border border-sky-400 inline-block" /> Chuẩn bị
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-3 h-3 rounded bg-emerald-500 inline-block" /> Chính vụ
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-3 h-3 rounded bg-amber-400 inline-block" /> Cuối mùa
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-3 h-3 rounded bg-gray-200 inline-block" /> Nghỉ / Luân canh
+                        </span>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto p-3">
+                      <table className="w-full text-left border-collapse min-w-[680px]">
+                        <thead>
+                          <tr className="text-[10px] font-bold text-gray-500">
+                            <th className="py-1.5 pr-3 w-48">Nông sản</th>
+                            {Array.from({ length: 12 }, (_, m) => m + 1).map((m) => (
+                              <th key={m} className="py-1.5 px-1 text-center font-mono">
+                                T{m}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100 text-[11px]">
+                          {aiDraftItems.map((item, idx) => (
+                            <tr key={`matrix-${item.productName}-${idx}`}>
+                              <td className="py-2 pr-3 font-bold text-gray-800 truncate max-w-[190px]" title={item.productName}>
+                                {item.productName}
+                              </td>
+                              {item.monthlyPhases.map((phase, mIdx) => {
+                                const phaseCls =
+                                  phase === "PEAK"
+                                    ? "bg-emerald-500 text-white"
+                                    : phase === "LATE"
+                                    ? "bg-amber-400 text-amber-950"
+                                    : phase === "PREPARE"
+                                    ? "bg-sky-200 text-sky-900"
+                                    : "bg-gray-100 text-gray-400";
+                                const phaseLabel =
+                                  phase === "PEAK"
+                                    ? "Chính vụ"
+                                    : phase === "LATE"
+                                    ? "Cuối mùa"
+                                    : phase === "PREPARE"
+                                    ? "Chuẩn bị"
+                                    : "Nghỉ/Luân canh";
+                                return (
+                                  <td key={mIdx} className="p-1">
+                                    <div
+                                      title={`${item.productName} - Tháng ${mIdx + 1}: ${phaseLabel}`}
+                                      className={`rounded-md py-1.5 text-center text-[10px] font-bold ${phaseCls}`}
+                                    >
+                                      {phase === "PEAK" ? "Vụ" : phase === "LATE" ? "Cuối" : phase === "PREPARE" ? "C.Bị" : "—"}
+                                    </div>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* 4. Khối Cảnh báo dồn vụ & Gợi ý luân canh / gối vụ */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4 space-y-2">
+                      <h5 className="font-bold text-amber-900 flex items-center gap-1.5 text-xs">
+                        <AlertTriangle size={14} className="text-amber-700" /> Cảnh Báo Dồn Vụ & Lưu Ý Vận Hành
+                      </h5>
+                      {aiPlanData.overlapWarnings.length === 0 ? (
+                        <p className="text-[11px] text-emerald-800 font-medium">
+                          Lịch thu hoạch phân bổ đều qua 12 tháng, chưa ghi nhận tháng cao điểm gây quá tải nhân công hay kho lạnh.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5 text-[11px] text-amber-900 list-disc pl-4">
+                          {aiPlanData.overlapWarnings.map((w, i) => (
+                            <li key={i}>{w}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-2">
+                      <h5 className="font-bold text-emerald-900 flex items-center gap-1.5 text-xs">
+                        <Sprout size={14} className="text-emerald-700" /> Gợi Ý Trồng Gối Vụ & Luân Canh Đất Trống
+                      </h5>
+                      {aiPlanData.rotationSuggestions.map((sug, i) => (
+                        <div key={i} className="bg-white rounded-xl border border-emerald-200 p-2.5 space-y-1">
+                          <div className="flex items-center justify-between font-bold text-emerald-900 text-[11px]">
+                            <span>
+                              {sug.windowLabel}: {sug.suggestedCrop}
+                            </span>
+                            <span className="font-mono text-emerald-700">{sug.suggestedHectares} ha</span>
+                          </div>
+                          <p className="text-[11px] text-gray-600">{sug.benefit}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer */}
+                <div className="px-6 py-4 border-t border-gray-200 bg-stone-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                  <span className="text-[11px] text-gray-500">
+                    Bấm <strong>Áp Dụng Lịch Trình Này</strong> để lưu toàn bộ cấu hình mùa vụ vào hệ thống cho {aiPlanData.farmName}.
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setIsAiPlannerOpen(false)}
+                      className="px-4 py-2 border border-gray-300 bg-white text-gray-700 font-bold text-xs rounded-xl cursor-pointer"
+                    >
+                      Đóng
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiApplying || aiDraftItems.length === 0}
+                      onClick={() => void handleApplyAiPlan()}
+                      className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <CheckCircle2 size={15} /> {aiApplying ? "Đang lưu lịch trình..." : "Áp Dụng Lịch Trình Này"}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 

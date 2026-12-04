@@ -58,8 +58,19 @@ export type BatchChangeEvent = {
   statusColor?: string;
   transportStatus?: string;
   transportDestination?: string;
-  actionType: "ADMIN_APPROVED" | "ADMIN_REJECTED" | "DRIVER_PICKUP" | "WAREHOUSE_INBOUND" | "STATUS_UPDATED";
-  actorRole: "ADMIN" | "DISTRIBUTOR" | "WAREHOUSE" | "FARMER";
+  actionType:
+    | "ADMIN_APPROVED"
+    | "ADMIN_REJECTED"
+    | "DRIVER_PICKUP"
+    | "WAREHOUSE_INBOUND"
+    | "WAREHOUSE_ORDER_DEDUCT"
+    | "WAREHOUSE_ORDER_RESTORE"
+    | "WAREHOUSE_OUTBOUND"
+    | "WAREHOUSE_TRANSFER"
+    | "WAREHOUSE_ADJUST"
+    | "STATUS_UPDATED"
+    | (string & {});
+  actorRole: "ADMIN" | "DISTRIBUTOR" | "WAREHOUSE" | "FARMER" | "CUSTOMER" | "SYSTEM" | (string & {});
   note?: string;
   timestamp: string;
 };
@@ -154,6 +165,71 @@ export type ApiDemandForecastResponse = {
   timeline: ApiForecastTimelinePoint[];
 };
 
+export type ApiWarehouseInventorySummary = {
+  totalLotsInWarehouse: number;
+  totalProducts: number;
+  totalQuantityKg: number;
+  totalAvailableKg: number;
+  totalReservedKg: number;
+  lowStockProductsCount: number;
+  expiringSoonCount: number;
+};
+
+export type ApiWarehouseProductInventoryItem = {
+  productName: string;
+  unit: string;
+  farmCode: string;
+  farmName: string;
+  totalQuantityKg: number;
+  totalAvailableKg: number;
+  totalReservedKg: number;
+  lotCount: number;
+  nearestExpiryDate: string | null;
+  storefrontStockLeft: number | null;
+  stockStatus: "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK" | string;
+};
+
+export type ApiWarehouseLotInventoryItem = {
+  balanceId: string;
+  warehouseId: string;
+  warehouseName: string;
+  locationCode: string;
+  locationName: string;
+  lotId: string;
+  lotCode: string;
+  productName: string;
+  farmCode: string;
+  farmName: string;
+  quantityKg: number;
+  reservedKg: number;
+  availableKg: number;
+  expiryDate: string | null;
+  daysUntilExpiry: number;
+  held: boolean;
+  receivedAt: string | null;
+  status: string;
+};
+
+export type ApiWarehouseMovementItem = {
+  id: string;
+  type: string;
+  lotId: string;
+  lotCode: string;
+  productName: string;
+  warehouseName: string;
+  deltaKg: number;
+  balanceAfterKg: number;
+  actor: string;
+  occurredAt: string;
+};
+
+export type ApiFarmerWarehouseInventory = {
+  summary: ApiWarehouseInventorySummary;
+  products: ApiWarehouseProductInventoryItem[];
+  lots: ApiWarehouseLotInventoryItem[];
+  recentMovements: ApiWarehouseMovementItem[];
+};
+
 export type ApiCropSeason = {
   id: number;
   ownerId: string;
@@ -163,6 +239,8 @@ export type ApiCropSeason = {
   startMonth: number;
   endMonth: number;
   peakMultiplier?: number;
+  allocatedHectares?: number;
+  estimatedYieldKg?: number;
   notes?: string;
   active?: boolean;
   seasonCode?: "UPCOMING" | "IN_SEASON" | "LATE_SEASON" | "OFF_SEASON" | string;
@@ -170,6 +248,70 @@ export type ApiCropSeason = {
   crossYear?: boolean;
   durationMonths?: number;
   effectiveDemandMultiplier?: number;
+};
+
+export type ApiPlannedCropItem = {
+  productName: string;
+  categoryCode: string;
+  cropGroup: "PERENNIAL" | "SHORT_CYCLE" | string;
+  cropGroupLabel: string;
+  allocatedHectares: number;
+  startMonth: number;
+  endMonth: number;
+  durationMonths: number;
+  crossYear: boolean;
+  estimatedYieldKg: number;
+  demandMultiplier: number;
+  recent30dSalesKg: number;
+  historicalHarvestKg: number;
+  reason: string;
+  newlyDetected: boolean;
+  monthlyPhases: ("PREPARE" | "PEAK" | "LATE" | "REST" | string)[];
+};
+
+export type ApiRotationSuggestion = {
+  windowLabel: string;
+  startMonth: number;
+  endMonth: number;
+  suggestedCrop: string;
+  suggestedHectares: number;
+  benefit: string;
+};
+
+export type ApiCropSeasonPlanResponse = {
+  ownerId: string;
+  farmCode: string;
+  farmName: string;
+  totalAreaHectares: number;
+  totalAllocatedHectares: number;
+  perennialHectares: number;
+  shortCycleHectares: number;
+  climateZone: string;
+  climateSummary: string;
+  existingSeasonsCount: number;
+  analyzedOrdersCount: number;
+  needsReplan: boolean;
+  replanReasons: string[];
+  executiveSummary: string;
+  generatedAt: string;
+  items: ApiPlannedCropItem[];
+  overlapWarnings: string[];
+  rotationSuggestions: ApiRotationSuggestion[];
+};
+
+export type ApiApplyCropSeasonPlanRequest = {
+  ownerId?: string;
+  farmCode: string;
+  items: {
+    productName: string;
+    categoryCode?: string;
+    startMonth: number;
+    endMonth: number;
+    allocatedHectares?: number;
+    estimatedYieldKg?: number;
+    peakMultiplier?: number;
+    notes?: string;
+  }[];
 };
 
 export type ApiProductItem = {
@@ -323,7 +465,7 @@ export const farmerService = {
     if (!res.data?.success || !res.data?.data) {
       throw new Error(res.data?.message || "Không thể cập nhật nông trại");
     }
-    return res.data.data;
+    return normalizeFarmItem(res.data.data);
   },
 
   async deleteFarm(idOrCode: string | number): Promise<void> {
@@ -574,6 +716,21 @@ export const farmerService = {
     return (await res.json()) as { advice: string; model: string };
   },
 
+  async getWarehouseInventory(params?: {
+    ownerId?: string;
+    farmCode?: string;
+  }): Promise<ApiFarmerWarehouseInventory> {
+    const res = await api.get<{
+      success: boolean;
+      message?: string;
+      data?: ApiFarmerWarehouseInventory;
+    }>("/farmer/warehouse-inventory", { params });
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể tải dữ liệu tồn kho nông sản");
+    }
+    return res.data.data;
+  },
+
   async getCropSeasons(params?: {
     ownerId?: string;
     farmCode?: string;
@@ -607,5 +764,32 @@ export const farmerService = {
 
   async deleteCropSeason(id: number): Promise<void> {
     await api.delete(`/farmer/seasons/${id}`);
+  },
+
+  async generateAiSeasonPlan(params?: {
+    ownerId?: string;
+    farmCode?: string;
+  }): Promise<ApiCropSeasonPlanResponse> {
+    const res = await api.get<{
+      success: boolean;
+      message?: string;
+      data?: ApiCropSeasonPlanResponse;
+    }>("/farmer/seasons/ai-plan", { params, timeout: 20000 });
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể tạo đề xuất lịch mùa vụ AI");
+    }
+    return res.data.data;
+  },
+
+  async applyAiSeasonPlan(payload: ApiApplyCropSeasonPlanRequest): Promise<ApiCropSeason[]> {
+    const res = await api.post<{
+      success: boolean;
+      message?: string;
+      data?: ApiCropSeason[];
+    }>("/farmer/seasons/ai-apply", payload);
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể áp dụng lịch mùa vụ AI");
+    }
+    return res.data.data;
   },
 };
