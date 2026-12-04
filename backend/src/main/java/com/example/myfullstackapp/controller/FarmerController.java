@@ -210,6 +210,51 @@ public class FarmerController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(ApiResponse.error("Bạn không có quyền chỉnh sửa nông trại của chủ vườn khác!"));
         }
+
+        List<String> changedFields = new ArrayList<>();
+        if (req.getName() != null && !req.getName().isBlank()
+                && !req.getName().trim().equals(existing.getName())) {
+            changedFields.add("Tên nông trại: " + existing.getName() + " → " + req.getName().trim());
+        }
+        if (req.getOwner() != null && !req.getOwner().isBlank()
+                && !req.getOwner().trim().equals(existing.getOwner())) {
+            changedFields.add("Chủ trang trại: " + existing.getOwner() + " → " + req.getOwner().trim());
+        }
+        if (req.getPhone() != null
+                && !req.getPhone().trim().equals(existing.getPhone() != null ? existing.getPhone().trim() : "")) {
+            changedFields.add("Số điện thoại: " + (existing.getPhone() != null ? existing.getPhone() : "—") + " → " + req.getPhone().trim());
+        }
+        if (req.getAddress() != null && !req.getAddress().isBlank()
+                && !req.getAddress().trim().equals(existing.getAddress())) {
+            changedFields.add("Địa chỉ: " + existing.getAddress() + " → " + req.getAddress().trim());
+        }
+        if (req.getProvince() != null
+                && !req.getProvince().trim().equals(existing.getProvince() != null ? existing.getProvince().trim() : "")) {
+            changedFields.add("Tỉnh/Thành: " + (existing.getProvince() != null ? existing.getProvince() : "—") + " → " + req.getProvince().trim());
+        }
+        if (req.getAreaHectares() != null && req.getAreaHectares() > 0
+                && (existing.getAreaHectares() == null || Math.abs(req.getAreaHectares() - existing.getAreaHectares()) > 0.0001)) {
+            changedFields.add("Diện tích: " + existing.getAreaHectares() + " ha → " + req.getAreaHectares() + " ha");
+        }
+        if (req.getCertStandard() != null && !req.getCertStandard().isBlank()
+                && !req.getCertStandard().trim().equals(existing.getCertStandard())) {
+            changedFields.add("Tiêu chuẩn canh tác: " + existing.getCertStandard() + " → " + req.getCertStandard().trim());
+        }
+
+        List<String> oldDocs = extractDocUrls(existing.getVerificationDocUrl());
+        List<String> incomingDocs = extractDocUrls(req.getVerificationDocUrl());
+        boolean hasAnyIncomingDocs = !incomingDocs.isEmpty();
+        boolean hasNewAddedDocs = incomingDocs.stream().anyMatch(u -> !oldDocs.contains(u));
+
+        if (!changedFields.isEmpty()) {
+            if (!hasAnyIncomingDocs || (!oldDocs.isEmpty() && !hasNewAddedDocs)) {
+                return ResponseEntity.badRequest().body(ApiResponse.error(
+                        "Khi thay đổi thông tin nông trại (" + String.join(", ", changedFields)
+                                + "), vui lòng tải thêm ít nhất 1 ảnh chứng minh mới để gửi Admin xét duyệt lại!"
+                ));
+            }
+        }
+
         if (req.getName() != null && !req.getName().isBlank()) existing.setName(req.getName().trim());
         if (req.getOwner() != null && !req.getOwner().isBlank()) existing.setOwner(req.getOwner().trim());
         if (req.getPhone() != null) existing.setPhone(req.getPhone().trim());
@@ -218,8 +263,37 @@ public class FarmerController {
         if (req.getAreaHectares() != null && req.getAreaHectares() > 0) existing.setAreaHectares(req.getAreaHectares());
         if (req.getCertStandard() != null && !req.getCertStandard().isBlank()) existing.setCertStandard(req.getCertStandard().trim());
 
+        if (hasAnyIncomingDocs) {
+            List<String> merged = new ArrayList<>(oldDocs);
+            for (String u : incomingDocs) {
+                if (!merged.contains(u)) merged.add(u);
+            }
+            existing.setVerificationDocUrl(serializeDocUrls(merged));
+            existing.setVerificationDocType(
+                    req.getVerificationDocType() != null && !req.getVerificationDocType().isBlank()
+                            ? req.getVerificationDocType().trim()
+                            : (existing.getVerificationDocType() != null && !existing.getVerificationDocType().isBlank()
+                                    ? existing.getVerificationDocType()
+                                    : "Hồ sơ cập nhật thông tin nông trại & chứng nhận")
+            );
+        }
+
+        boolean requiresAdminReapproval = !changedFields.isEmpty() || hasNewAddedDocs;
+        if (requiresAdminReapproval) {
+            String userNote = req.getVerificationNote() != null ? req.getVerificationNote().trim() : "";
+            String summaryPrefix = !changedFields.isEmpty()
+                    ? "[Cập nhật hồ sơ] " + String.join("; ", changedFields)
+                    : "[Bổ sung ảnh minh chứng]";
+            existing.setVerificationNote(userNote.isBlank() ? summaryPrefix : summaryPrefix + " — Ghi chú: " + userNote);
+            existing.setVerificationStatus("PENDING");
+            existing.setVerificationDecisionReason(null);
+        }
+
         Farm saved = farmRepository.save(existing);
-        return ResponseEntity.ok(ApiResponse.ok("Đã cập nhật thông tin nông trại!", saved));
+        String msg = requiresAdminReapproval
+                ? "Đã lưu thay đổi thông tin nông trại kèm ảnh chứng minh và gửi Admin xem xét, duyệt lại hồ sơ!"
+                : "Đã cập nhật thông tin nông trại!";
+        return ResponseEntity.ok(ApiResponse.ok(msg, saved));
     }
 
     @DeleteMapping("/farms/{idOrCode}")
@@ -341,6 +415,32 @@ public class FarmerController {
             default -> "Đã từ chối hồ sơ nông trại " + saved.getName() + ".";
         };
         return ResponseEntity.ok(ApiResponse.ok(msg, saved));
+    }
+
+    private List<String> extractDocUrls(String raw) {
+        if (raw == null || raw.isBlank()) return List.of();
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("[")) {
+            try {
+                List<String> parsed = objectMapper.readValue(trimmed, new TypeReference<List<String>>() {});
+                return parsed.stream().filter(s -> s != null && !s.isBlank()).map(String::trim).distinct().toList();
+            } catch (Exception ignored) {
+                // fallback
+            }
+        }
+        return List.of(trimmed);
+    }
+
+    private String serializeDocUrls(List<String> urls) {
+        if (urls == null || urls.isEmpty()) return null;
+        List<String> cleaned = urls.stream().filter(s -> s != null && !s.isBlank()).map(String::trim).distinct().toList();
+        if (cleaned.isEmpty()) return null;
+        if (cleaned.size() == 1) return cleaned.get(0);
+        try {
+            return objectMapper.writeValueAsString(cleaned);
+        } catch (Exception e) {
+            return String.join(",", cleaned);
+        }
     }
 
     private static String firstNonBlank(String primary, String secondary) {

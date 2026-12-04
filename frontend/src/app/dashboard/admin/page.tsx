@@ -1677,6 +1677,11 @@ function AdminPortalContent() {
                           <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold", statusPill.cls)}>
                             {statusPill.label}
                           </span>
+                          {status === "PENDING" && farm.verificationNote?.includes("[Cập nhật hồ sơ]") && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
+                              Chỉnh sửa thông tin — Duyệt lại hồ sơ
+                            </span>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs bg-gray-50/80 p-3 rounded-xl border border-gray-100">

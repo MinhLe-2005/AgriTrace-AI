@@ -965,8 +965,16 @@ function FarmerPortalContent() {
   const [newFarmDocNote, setNewFarmDocNote] = useState("");
   const [isUploadingFarmDoc, setIsUploadingFarmDoc] = useState(false);
 
-  // Modal Sửa Nông Trại
+  // Modal Sửa Nông Trại (yêu cầu ảnh minh chứng & gửi Admin duyệt lại)
   const [editingFarm, setEditingFarm] = useState<FarmItem | null>(null);
+  const [editFarmOriginal, setEditFarmOriginal] = useState<FarmItem | null>(null);
+  const [editFarmExistingDocUrls, setEditFarmExistingDocUrls] = useState<string[]>([]);
+  const [editFarmNewDocUrls, setEditFarmNewDocUrls] = useState<string[]>([]);
+  const [editFarmDocUrlInput, setEditFarmDocUrlInput] = useState("");
+  const [editFarmDocType, setEditFarmDocType] = useState("Hồ sơ cập nhật thông tin nông trại & chứng nhận");
+  const [editFarmDocNote, setEditFarmDocNote] = useState("");
+  const [isUploadingEditFarmDoc, setIsUploadingEditFarmDoc] = useState(false);
+  const [isSubmittingEditFarm, setIsSubmittingEditFarm] = useState(false);
 
   // Modal Gửi Lại Hồ Sơ Xác Minh Nông Trại
   const [resubmitFarm, setResubmitFarm] = useState<FarmItem | null>(null);
@@ -1466,9 +1474,10 @@ function FarmerPortalContent() {
     setIsAddFarmModalOpen(true);
   };
 
-  const handleUploadFarmDocs = async (files: FileList | null, target: "create" | "resubmit" = "create") => {
+  const handleUploadFarmDocs = async (files: FileList | null, target: "create" | "resubmit" | "edit" = "create") => {
     if (!files || files.length === 0) return;
     if (target === "create") setIsUploadingFarmDoc(true);
+    else if (target === "edit") setIsUploadingEditFarmDoc(true);
     else setIsUploadingResubmitDoc(true);
     try {
       const selectedFiles = Array.from(files);
@@ -1482,6 +1491,8 @@ function FarmerPortalContent() {
       }
       if (target === "create") {
         setNewFarmDocUrls((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
+      } else if (target === "edit") {
+        setEditFarmNewDocUrls((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
       } else {
         setResubmitDocUrls((prev) => Array.from(new Set([...prev, ...uploadedUrls])));
       }
@@ -1490,20 +1501,42 @@ function FarmerPortalContent() {
       toast.error(getApiErrorMessage(err, "Không thể tải ảnh hồ sơ nông trại"));
     } finally {
       if (target === "create") setIsUploadingFarmDoc(false);
+      else if (target === "edit") setIsUploadingEditFarmDoc(false);
       else setIsUploadingResubmitDoc(false);
     }
   };
 
-  const handleAddManualDocUrl = (target: "create" | "resubmit") => {
-    const raw = (target === "create" ? newFarmDocUrlInput : resubmitDocUrlInput).trim();
+  const handleAddManualDocUrl = (target: "create" | "resubmit" | "edit") => {
+    const raw = (
+      target === "create"
+        ? newFarmDocUrlInput
+        : target === "edit"
+        ? editFarmDocUrlInput
+        : resubmitDocUrlInput
+    ).trim();
     if (!raw) return;
     if (target === "create") {
       setNewFarmDocUrls((prev) => Array.from(new Set([...prev, raw])));
       setNewFarmDocUrlInput("");
+    } else if (target === "edit") {
+      setEditFarmNewDocUrls((prev) => Array.from(new Set([...prev, raw])));
+      setEditFarmDocUrlInput("");
     } else {
       setResubmitDocUrls((prev) => Array.from(new Set([...prev, raw])));
       setResubmitDocUrlInput("");
     }
+  };
+
+  const openEditFarmModal = (farm: FarmItem) => {
+    setEditFarmOriginal({ ...farm });
+    setEditingFarm({ ...farm });
+    setEditFarmExistingDocUrls(parseFarmDocUrls(farm.verificationDocUrl));
+    setEditFarmNewDocUrls([]);
+    setEditFarmDocUrlInput("");
+    setEditFarmDocType(farm.verificationDocType || "Hồ sơ cập nhật thông tin nông trại & chứng nhận");
+    setEditFarmDocNote("");
+    setIsUploadingEditFarmDoc(false);
+    setIsSubmittingEditFarm(false);
   };
 
   const openResubmitVerificationModal = (farm: FarmItem) => {
@@ -1650,7 +1683,7 @@ function FarmerPortalContent() {
     }
   };
 
-  // Cập nhật Nông Trại (Lưu DB PostgreSQL)
+  // Cập nhật Nông Trại (Lưu DB PostgreSQL, bắt buộc ảnh minh chứng mới & gửi Admin duyệt lại)
   const handleUpdateFarm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingFarm) return;
@@ -1663,35 +1696,74 @@ function FarmerPortalContent() {
       return;
     }
 
-    const updated: FarmItem = {
+    const orig = editFarmOriginal;
+    const hasFieldChanges =
+      !orig ||
+      editingFarm.name.trim() !== orig.name.trim() ||
+      editingFarm.owner.trim() !== orig.owner.trim() ||
+      editingFarm.phone.trim() !== orig.phone.trim() ||
+      editingFarm.address.trim() !== orig.address.trim() ||
+      (editingFarm.province || "").trim() !== (orig.province || "").trim() ||
+      Math.abs(Number(editingFarm.areaHectares) - Number(orig.areaHectares)) > 0.0001 ||
+      editingFarm.certStandard.trim() !== orig.certStandard.trim();
+
+    const newUrls = Array.from(
+      new Set([...editFarmNewDocUrls, ...(editFarmDocUrlInput.trim() ? [editFarmDocUrlInput.trim()] : [])])
+    );
+
+    if (hasFieldChanges && newUrls.length === 0) {
+      toast.error("Khi thay đổi thông tin nông trại, vui lòng tải thêm ít nhất 1 ảnh chứng minh mới để gửi Admin duyệt lại!");
+      return;
+    }
+
+    const allDocUrls = Array.from(new Set([...editFarmExistingDocUrls, ...newUrls]));
+    const updatedPayload: FarmItem = {
       ...editingFarm,
       name: editingFarm.name.trim(),
       owner: editingFarm.owner.trim(),
       phone: editingFarm.phone.trim(),
       address: editingFarm.address.trim(),
       province: (editingFarm.province || "").trim(),
+      verificationDocType: editFarmDocType.trim() || "Hồ sơ cập nhật thông tin nông trại & chứng nhận",
+      verificationDocUrl: allDocUrls.length > 0 ? serializeFarmDocUrls(allDocUrls) : editingFarm.verificationDocUrl,
+      verificationNote: editFarmDocNote.trim() || undefined,
     };
+
+    setIsSubmittingEditFarm(true);
     try {
-      await farmerService.updateFarm(updated.code || updated.id, {
-        name: updated.name,
-        owner: updated.owner,
-        phone: updated.phone,
-        address: updated.address,
-        province: updated.province,
-        areaHectares: updated.areaHectares,
-        certStandard: updated.certStandard,
+      const saved = await farmerService.updateFarm(updatedPayload.code || updatedPayload.id, {
+        name: updatedPayload.name,
+        owner: updatedPayload.owner,
+        phone: updatedPayload.phone,
+        address: updatedPayload.address,
+        province: updatedPayload.province,
+        areaHectares: updatedPayload.areaHectares,
+        certStandard: updatedPayload.certStandard,
+        verificationDocType: updatedPayload.verificationDocType,
+        verificationDocUrl: updatedPayload.verificationDocUrl,
+        verificationNote: updatedPayload.verificationNote,
       });
-      toast.success(`Đã cập nhật trang trại "${updated.name}" vào Database!`);
-    } catch (err) {
-      const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 403) {
-        toast.error(getApiErrorMessage(err, "Bạn không có quyền chỉnh sửa nông trại này!"));
-        return;
+
+      const mergedFarm: FarmItem = {
+        ...updatedPayload,
+        ...saved,
+        id: saved.id ? String(saved.id) : updatedPayload.id,
+        verificationStatus: (saved.verificationStatus || (hasFieldChanges ? "PENDING" : updatedPayload.verificationStatus)) as FarmItem["verificationStatus"],
+      };
+      setFarms(farms.map((f) => (f.id === updatedPayload.id ? mergedFarm : f)));
+
+      if (hasFieldChanges || newUrls.length > 0) {
+        toast.success(`Đã cập nhật "${updatedPayload.name}" kèm ảnh chứng minh và gửi Admin duyệt lại hồ sơ!`);
+      } else {
+        toast.success(`Đã cập nhật trang trại "${updatedPayload.name}"!`);
       }
-      toast.success(`Đã cập nhật thông tin trang trại "${updated.name}"!`);
+      setEditingFarm(null);
+      setEditFarmOriginal(null);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Không thể cập nhật thông tin nông trại!"));
+    } finally {
+      setIsSubmittingEditFarm(false);
     }
-    setFarms(farms.map((f) => (f.id === updated.id ? updated : f)));
-    setEditingFarm(null);
   };
 
   // Xóa Nông Trại (Lưu DB PostgreSQL)
@@ -3020,7 +3092,7 @@ function FarmerPortalContent() {
                     <div className="pt-4 border-t border-gray-100 mt-4 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
-                          onClick={() => setEditingFarm({ ...farm })}
+                          onClick={() => openEditFarmModal(farm)}
                           className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
                         >
                           <Edit3 size={13} /> Sửa thông tin
@@ -4988,12 +5060,12 @@ function FarmerPortalContent() {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: CHỈNH SỬA THÔNG TIN NÔNG TRẠI */}
+      {/* MODAL: CHỈNH SỬA THÔNG TIN NÔNG TRẠI (ĐÍNH KÈM ẢNH CHỨNG MINH & DUYỆT LẠI) */}
       {/* ========================================================================= */}
       {editingFarm && (
         <div onClick={() => setEditingFarm(null)} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs cursor-pointer">
-          <div onClick={(e) => e.stopPropagation()} className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col cursor-default">
-            <div className="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between">
+          <div onClick={(e) => e.stopPropagation()} className="bg-white w-full max-w-lg max-h-[92vh] rounded-2xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col cursor-default">
+            <div className="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Edit3 size={18} className="text-emerald-400" />
                 <h3 className="text-sm font-bold">Chỉnh Sửa Thông Tin Nông Trại</h3>
@@ -5003,7 +5075,11 @@ function FarmerPortalContent() {
               </button>
             </div>
 
-            <form onSubmit={handleUpdateFarm} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleUpdateFarm} className="p-6 space-y-4 text-xs overflow-y-auto">
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] text-amber-900">
+                <strong>Lưu ý xét duyệt lại:</strong> Khi thay đổi thông tin (tiêu chuẩn canh tác, diện tích, chủ trang trại, SĐT, địa chỉ), vui lòng <strong>tải thêm ảnh chứng minh mới</strong>. Sau khi lưu, hồ sơ sẽ tự động gửi sang Admin để xem xét và duyệt lại.
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-gray-700 font-bold mb-1">Mã Nông Trại *</label>
@@ -5111,6 +5187,113 @@ function FarmerPortalContent() {
                 </select>
               </div>
 
+              {/* Phần tải thêm ảnh minh chứng bắt buộc khi sửa thông tin */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-emerald-950 flex items-center gap-1.5">
+                    <ShieldCheck size={14} className="text-emerald-700" /> Ảnh chứng minh thay đổi hồ sơ *
+                  </label>
+                  {editFarmNewDocUrls.length > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-700">
+                      Đã thêm {editFarmNewDocUrls.length} ảnh mới
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3 py-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-900 font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <Upload size={13} />
+                    {isUploadingEditFarmDoc ? "Đang tải ảnh..." : "Tải thêm ảnh chứng minh"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      disabled={isUploadingEditFarmDoc}
+                      onChange={(e) => {
+                        void handleUploadFarmDocs(e.target.files, "edit");
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <input
+                    type="text"
+                    value={editFarmDocType}
+                    onChange={(e) => setEditFarmDocType(e.target.value)}
+                    placeholder="Loại giấy tờ (VD: Giấy chứng nhận mới / Sổ đỏ bổ sung)"
+                    className="flex-1 min-w-[180px] px-3 py-2 border border-gray-300 rounded-xl bg-white"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Hoặc dán link ảnh chứng minh (giấy chứng nhận, sổ đỏ, CCCD chủ vườn)..."
+                    value={editFarmDocUrlInput}
+                    onChange={(e) => setEditFarmDocUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddManualDocUrl("edit");
+                      }
+                    }}
+                    className="flex-1 px-3 py-2 border border-gray-300 rounded-xl bg-white"
+                  />
+                  {editFarmDocUrlInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddManualDocUrl("edit")}
+                      className="px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold shrink-0 cursor-pointer"
+                    >
+                      + Thêm link
+                    </button>
+                  )}
+                </div>
+
+                {(editFarmExistingDocUrls.length > 0 || editFarmNewDocUrls.length > 0) && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                    {editFarmExistingDocUrls.map((url, idx) => (
+                      <div key={`existing-${url}-${idx}`} className="relative rounded-xl border border-gray-200 bg-white p-1.5">
+                        <span className="block text-[10px] font-semibold text-gray-500 mb-1">Hồ sơ cũ #{idx + 1}</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={farmerService.resolveMediaUrl(url)}
+                          alt={`Hồ sơ hiện có ${idx + 1}`}
+                          className="h-20 w-full rounded-lg object-contain bg-gray-50"
+                        />
+                      </div>
+                    ))}
+                    {editFarmNewDocUrls.map((url, idx) => (
+                      <div key={`new-${url}-${idx}`} className="relative rounded-xl border-2 border-emerald-400 bg-white p-1.5">
+                        <span className="block text-[10px] font-bold text-emerald-700 mb-1">Mới thêm #{idx + 1}</span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={farmerService.resolveMediaUrl(url)}
+                          alt={`Ảnh chứng minh mới ${idx + 1}`}
+                          className="h-20 w-full rounded-lg object-contain bg-gray-50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setEditFarmNewDocUrls((prev) => prev.filter((_, i) => i !== idx))}
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                          title="Xóa ảnh mới này"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <textarea
+                  rows={2}
+                  placeholder="Ghi chú lý do thay đổi thông tin nông trại gửi Admin (không bắt buộc)..."
+                  value={editFarmDocNote}
+                  onChange={(e) => setEditFarmDocNote(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white resize-none"
+                />
+              </div>
+
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-3">
                 <button
                   type="button"
@@ -5121,9 +5304,10 @@ function FarmerPortalContent() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  disabled={isUploadingEditFarmDoc || isSubmittingEditFarm}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm"
                 >
-                  <Save size={15} /> Lưu Thay Đổi
+                  <Save size={15} /> {isSubmittingEditFarm ? "Đang gửi Admin..." : "Lưu & Gửi Admin Duyệt Lại"}
                 </button>
               </div>
             </form>
