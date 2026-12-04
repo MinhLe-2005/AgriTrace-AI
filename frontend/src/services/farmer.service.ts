@@ -399,7 +399,7 @@ export const farmerService = {
     if (!res.data?.success || !res.data?.data) {
       throw new Error(res.data?.message || "Không thể cập nhật nông trại");
     }
-    return res.data.data;
+    return normalizeFarmItem(res.data.data);
   },
 
   async deleteFarm(idOrCode: string | number): Promise<void> {
