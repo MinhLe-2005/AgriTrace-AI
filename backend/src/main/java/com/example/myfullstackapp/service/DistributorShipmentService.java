@@ -159,6 +159,8 @@ public class DistributorShipmentService {
                 "PREPARING", "Đã tạo phiếu vận chuyển, chờ xuất phát.", Instant.now());
         notificationService.notifyDistributor(assigneeEmail, DistributorNotificationType.SHIPMENT_ASSIGNED,
                 "Có chuyến hàng mới", "Bạn được phân công xử lý chuyến " + saved.getShipmentCode() + ".", saved.getShipmentCode());
+        publishLotSync(saved, "PREPARING", saved.getOrigin(), saved.getTemperatureC(), null,
+                "Đã tạo phiếu vận chuyển, chờ xuất phát.", actorEmail);
         publishChange(saved);
         return toResponse(saved);
     }
@@ -213,6 +215,8 @@ public class DistributorShipmentService {
                 request.latitude(), request.longitude(), request.accuracyMeters(), status, optionalText(request.note()), now);
         synchronizeOrderStatuses(shipment, status);
         notifyStatusChange(shipment, status, isAdmin);
+        publishLotSync(shipment, status, Optional.ofNullable(optionalText(request.location())).orElse(shipment.getDestination()),
+                request.temperatureC(), request.humidityPercent(), optionalText(request.note()), actorEmail);
         publishChange(shipment);
         return toResponse(shipment);
     }
@@ -257,6 +261,8 @@ public class DistributorShipmentService {
         } else if (lifecycleChanged) {
             notifyStatusChange(shipment, eventStatus, isAdmin);
         }
+        publishLotSync(shipment, eventStatus, request.location().trim(), request.temperatureC(),
+                request.humidityPercent(), optionalText(request.note()), actorEmail);
         publishChange(shipment);
         return toResponse(shipment);
     }
@@ -316,6 +322,9 @@ public class DistributorShipmentService {
             notificationService.notifyAdmins(DistributorNotificationType.QR_RECEIVED,
                     "Chuyến hàng đã được tiếp nhận", "Chuyến " + shipment.getShipmentCode() + " đã có biên nhận QR.", shipment.getShipmentCode());
         }
+        publishLotSync(shipment, "RECEIVED", shipment.getDestination(), shipment.getTemperatureC(), null,
+                "Tiếp nhận QR bởi " + receipt.getReceiverName() + (receipt.getNote() == null ? "" : ": " + receipt.getNote()),
+                receipt.getReceiverName());
         publishChange(shipment);
         return toResponse(shipment);
     }
@@ -525,6 +534,25 @@ public class DistributorShipmentService {
 
     private void publishChange(Shipment shipment) {
         events.publishEvent(new DistributorShipmentChanged(shipment.getShipmentCode(), shipment.getDistributorEmail(), Instant.now()));
+    }
+
+    private void publishLotSync(Shipment shipment, String status, String location, Double temperatureC,
+                                Double humidityPercent, String note, String actor) {
+        if (shipment.getLotCode() == null || shipment.getLotCode().isBlank()) return;
+        events.publishEvent(new DistributorLotSyncEvent(
+                shipment.getLotCode().trim(),
+                shipment.getShipmentCode(),
+                status,
+                shipment.getDriverName(),
+                shipment.getVehicleNumber(),
+                shipment.getOrigin(),
+                shipment.getDestination(),
+                location,
+                temperatureC != null ? temperatureC : shipment.getTemperatureC(),
+                humidityPercent,
+                note,
+                actor
+        ));
     }
 
     private void notifyDistributorShipmentUpdated(Shipment shipment, String message) {

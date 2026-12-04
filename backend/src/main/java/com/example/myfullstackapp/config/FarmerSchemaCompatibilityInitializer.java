@@ -44,6 +44,7 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("UPDATE agri_order_messages SET channel = 'ADMIN' WHERE (channel IS NULL OR channel = '') AND UPPER(sender_role) = 'ADMIN'");
                     st.execute("UPDATE agri_order_messages SET channel = 'SHOP' WHERE channel IS NULL OR channel = ''");
                     st.execute("ALTER TABLE IF EXISTS verification_requests DROP CONSTRAINT IF EXISTS verification_requests_type_check");
+                    st.execute("ALTER TABLE IF EXISTS distributor_notifications DROP CONSTRAINT IF EXISTS distributor_notifications_type_check");
                     st.execute("ALTER TABLE IF EXISTS verification_requests ALTER COLUMN document_url TYPE TEXT");
                     st.execute("INSERT INTO roles (name) VALUES ('ADMIN'), ('USER'), ('FARMER'), ('WAREHOUSE'), ('DISTRIBUTOR'), ('CUSTOMER') ON CONFLICT (name) DO NOTHING");
                     st.execute("ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0");
