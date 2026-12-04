@@ -21,6 +21,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @Query("select o from Order o order by o.createdAt desc nulls last, o.id desc")
     List<Order> findAllByOrderByCreatedAtDesc();
+
+    @Query("select distinct o from Order o left join fetch o.items order by o.createdAt desc nulls last, o.id desc")
+    List<Order> findAllWithItemsOrderByCreatedAtDesc();
     Optional<Order> findByOrderCode(String orderCode);
     List<Order> findByOrderCodeIn(List<String> orderCodes);
     List<Order> findByLotCodeIgnoreCaseOrderByCreatedAtAsc(String lotCode);

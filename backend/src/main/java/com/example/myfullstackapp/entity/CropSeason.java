@@ -45,6 +45,12 @@ public class CropSeason {
     @Builder.Default
     private Double peakMultiplier = 1.30;
 
+    @Column(name = "allocated_hectares")
+    private Double allocatedHectares;
+
+    @Column(name = "estimated_yield_kg")
+    private Double estimatedYieldKg;
+
     @Column(length = 500)
     private String notes;
 

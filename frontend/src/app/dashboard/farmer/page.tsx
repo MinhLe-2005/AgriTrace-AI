@@ -975,6 +975,7 @@ function FarmerPortalContent() {
   const [editFarmDocNote, setEditFarmDocNote] = useState("");
   const [isUploadingEditFarmDoc, setIsUploadingEditFarmDoc] = useState(false);
   const [isSubmittingEditFarm, setIsSubmittingEditFarm] = useState(false);
+  const [farmSeasonSyncAlert, setFarmSeasonSyncAlert] = useState<{ farmCode?: string; reason: string } | null>(null);
 
   // Modal Gửi Lại Hồ Sơ Xác Minh Nông Trại
   const [resubmitFarm, setResubmitFarm] = useState<FarmItem | null>(null);
@@ -1752,6 +1753,13 @@ function FarmerPortalContent() {
       };
       setFarms(farms.map((f) => (f.id === updatedPayload.id ? mergedFarm : f)));
 
+      if (orig && Math.abs(Number(updatedPayload.areaHectares) - Number(orig.areaHectares)) > 0.0001) {
+        setFarmSeasonSyncAlert({
+          farmCode: updatedPayload.code,
+          reason: `Diện tích ${updatedPayload.name} vừa đổi từ ${orig.areaHectares} ha → ${updatedPayload.areaHectares} ha`,
+        });
+      }
+
       if (hasFieldChanges || newUrls.length > 0) {
         toast.success(`Đã cập nhật "${updatedPayload.name}" kèm ảnh chứng minh và gửi Admin duyệt lại hồ sơ!`);
       } else {
@@ -2419,6 +2427,10 @@ function FarmerPortalContent() {
         image: saved.image || newProd.image,
       };
       setProducts([...products, persistedProd]);
+      setFarmSeasonSyncAlert({
+        farmCode: targetFarm.code,
+        reason: `Vừa thêm sản phẩm mới "${persistedProd.name}" vào ${targetFarm.name}`,
+      });
       setIsProductModalOpen(false);
       setNewProdName("");
       setNewProdDesc("");
@@ -4682,6 +4694,8 @@ function FarmerPortalContent() {
           ownerId={activeOwnerId}
           farms={visibleFarms.map((f) => ({ code: f.code, name: f.name }))}
           productNames={Array.from(new Set(visibleProducts.map((p) => p.name)))}
+          farmChangeAlert={farmSeasonSyncAlert}
+          onClearFarmChangeAlert={() => setFarmSeasonSyncAlert(null)}
         />
       )}
 
@@ -5694,6 +5708,34 @@ function FarmerPortalContent() {
                         <div>
                           • <strong>Kho đích / Điểm giao:</strong> {selectedLotForTimeline.transportDestination || "Kho phân phối"}
                         </div>
+                        {(() => {
+                          const latestLogisticsEvent = [...lotTimelineEvents]
+                            .reverse()
+                            .find((ev) => {
+                              const st = (ev.stage || "").toLowerCase();
+                              return (
+                                st.includes("vận chuyển") ||
+                                st.includes("điều phối") ||
+                                st.includes("nhập kho") ||
+                                st.includes("xuất kho phân phối") ||
+                                st.includes("điều chuyển kho") ||
+                                st.includes("bàn giao") ||
+                                st.includes("đã giao") ||
+                                st.includes("sự cố") ||
+                                st.includes("chậm tiến độ")
+                              );
+                            });
+                          if (!latestLogisticsEvent) return null;
+                          return (
+                            <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-700 space-y-0.5">
+                              <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
+                                <span>Đồng bộ mới nhất: {latestLogisticsEvent.stage}</span>
+                                <span className="font-mono text-[9px] text-slate-500">{latestLogisticsEvent.time}</span>
+                              </div>
+                              <div>{latestLogisticsEvent.note}</div>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Cảnh Báo Khi Chưa Được Phê Duyệt Xuất Kho */}
@@ -5762,7 +5804,9 @@ function FarmerPortalContent() {
                             </div>
                           )}
 
-                          <div className="text-[11px] font-bold text-gray-700 pt-1">Hoặc tùy chỉnh trạng thái thủ công:</div>
+                          <div className="text-[11px] font-bold text-gray-700 pt-1">
+                            Hoặc tùy chỉnh / mô phỏng trạng thái thủ công (dùng khi test không qua trang Tài xế / Thủ kho):
+                          </div>
                           <div className="grid grid-cols-3 gap-1.5">
                             <button
                               type="button"
@@ -5821,17 +5865,17 @@ function FarmerPortalContent() {
                     </div>
                   </div>
 
-                  {/* CÁC SỰ KIỆN HẬU CẦN SAU THU HOẠCH TÙY BIẾN (Đóng gói, dán tem, bàn giao, giao hàng...) */}
+                  {/* CÁC SỰ KIỆN HẬU CẦN SAU THU HOẠCH TỪ KHO, VẬN CHUYỂN & NHẬT KÝ BỔ SUNG */}
                   {lotTimelineEvents
                     .filter((ev) => {
-                      const s = (ev.stage || "").toLowerCase();
-                      // Loại bỏ các mốc mặc định đã hiển thị ở trên
+                      const s = (ev.stage || "").trim().toLowerCase();
+                      // Chỉ loại 4 mốc tĩnh đã hiển thị cố định ở trên
                       if (
-                        ev.stage.includes("Thu hoạch") ||
-                        ev.stage.includes("Kiểm định") ||
-                        ev.stage.includes("phê duyệt") ||
-                        ev.stage.includes("Lưu kho & Vận chuyển") ||
-                        ev.stage.includes("Gieo trồng")
+                        s === "thu hoạch & khai báo lô" ||
+                        s === "kiểm định chất lượng kcs" ||
+                        s === "thẩm định & phê duyệt xuất kho" ||
+                        s === "lưu kho & vận chuyển chuỗi lạnh" ||
+                        s.includes("gieo trồng")
                       ) {
                         return false;
                       }
@@ -5853,34 +5897,64 @@ function FarmerPortalContent() {
                       }
                       return true;
                     })
-                    .map((ev, idx) => (
-                      <div key={idx} className="relative group">
-                        <div className="absolute -left-6 top-1 w-5 h-5 rounded-full bg-indigo-500 border-2 border-white shadow-xs flex items-center justify-center text-white">
-                          <CheckCircle2 size={11} />
-                        </div>
-                        <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-2xs hover:border-indigo-300 transition-colors">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-gray-900 text-xs flex items-center gap-1.5">
-                              {ev.stage}
-                              {ev.badge && (
-                                <span className="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.2 rounded border border-indigo-200 font-semibold">
-                                  {ev.badge}
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-[10px] text-gray-400 font-mono">
-                              {ev.time}
-                            </span>
+                    .map((ev, idx) => {
+                      const s = (ev.stage || "").toLowerCase();
+                      const isAlert = s.includes("sự cố") || s.includes("chậm tiến độ") || s.includes("hủy");
+                      const isTransport =
+                        s.includes("vận chuyển") || s.includes("điều phối") || s.includes("đã giao") || s.includes("bàn giao qr");
+                      const isWarehouse =
+                        s.includes("nhập kho") || s.includes("xuất kho") || s.includes("điều chuyển") || s.includes("bàn giao kho");
+                      const dotClass = isAlert
+                        ? "bg-rose-500"
+                        : isTransport
+                        ? "bg-blue-500"
+                        : isWarehouse
+                        ? "bg-purple-600"
+                        : "bg-indigo-500";
+                      const badgeClass = isAlert
+                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                        : isTransport
+                        ? "bg-blue-50 text-blue-700 border-blue-200"
+                        : isWarehouse
+                        ? "bg-purple-50 text-purple-700 border-purple-200"
+                        : "bg-indigo-50 text-indigo-700 border-indigo-200";
+                      return (
+                        <div key={idx} className="relative group">
+                          <div className={`absolute -left-6 top-1 w-5 h-5 rounded-full ${dotClass} border-2 border-white shadow-xs flex items-center justify-center text-white`}>
+                            {isAlert ? (
+                              <AlertTriangle size={11} />
+                            ) : isTransport ? (
+                              <Truck size={11} />
+                            ) : isWarehouse ? (
+                              <Warehouse size={11} />
+                            ) : (
+                              <CheckCircle2 size={11} />
+                            )}
                           </div>
-                          <p className="mt-1 text-gray-600 text-[11px]">{ev.note}</p>
-                          {ev.operator && (
-                            <div className="mt-1 text-[10px] text-gray-400">
-                              Người thực hiện: <span className="font-semibold text-gray-600">{ev.operator}</span>
+                          <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-2xs hover:border-indigo-300 transition-colors">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-gray-900 text-xs flex flex-wrap items-center gap-1.5">
+                                {ev.stage}
+                                {ev.badge && (
+                                  <span className={`text-[10px] px-1.5 py-0.2 rounded border font-semibold ${badgeClass}`}>
+                                    {ev.badge}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[10px] text-gray-400 font-mono shrink-0">
+                                {ev.time}
+                              </span>
                             </div>
-                          )}
+                            <p className="mt-1 text-gray-600 text-[11px]">{ev.note}</p>
+                            {ev.operator && (
+                              <div className="mt-1 text-[10px] text-gray-400">
+                                Người thực hiện: <span className="font-semibold text-gray-600">{ev.operator}</span>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                 </div>
               </div>
 
