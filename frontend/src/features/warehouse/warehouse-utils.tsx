@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { AlertCircle } from "lucide-react";
 import { getApiErrorMessage } from "@/lib/api";
 import type { DocumentType } from "@/types/warehouse";
 
@@ -98,6 +99,11 @@ export const quantity = (value?: number) =>
     value ?? 0
   );
 
+export const quantitySummary = (value?: number) =>
+  new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(
+    value ?? 0
+  );
+
 export const formatTime = (value?: string) =>
   value
     ? new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })
@@ -141,12 +147,13 @@ export function downloadCsv(
 
 export function WarehouseErrorNotice({ error }: { error: unknown }) {
   return error ? (
-    <p
+    <div
       role="alert"
-      className="rounded-none border border-red-300 bg-red-50 px-3 py-2 text-[13px] text-red-800"
+      className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-sm text-rose-800 shadow-2xs"
     >
-      {getApiErrorMessage(error)}
-    </p>
+      <AlertCircle size={16} className="mt-0.5 shrink-0 text-rose-600" aria-hidden="true" />
+      <span>{getApiErrorMessage(error)}</span>
+    </div>
   ) : null;
 }
 
@@ -168,58 +175,60 @@ export function WarehouseTable({
   children: ReactNode;
 }) {
   return (
-    <div className="max-h-[65vh] overflow-auto rounded-none border border-slate-300 bg-white">
-      <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
-        <thead className="sticky top-0 z-10 border-b border-slate-300 bg-slate-100 text-xs font-semibold text-slate-700 shadow-[inset_0_-1px_0_#cbd5e1]">
-          <tr>
-            {head.map((h, idx) => {
-              const sortKey = sortKeys[idx];
-              const active = sortKey && sort?.key === sortKey;
-              return (
-                <th
-                  key={h}
-                  className={
-                    "border-r border-slate-300 bg-slate-100 px-2.5 py-2 font-semibold whitespace-nowrap last:border-r-0" +
-                    (numericCols.includes(idx) ? " text-right" : "")
-                  }
-                >
-                  {sortKey && onSort ? (
-                    <button
-                      type="button"
-                      onClick={() => onSort(sortKey)}
-                      className={
-                        "inline-flex w-full items-center gap-1 hover:text-emerald-800 " +
-                        (numericCols.includes(idx) ? "justify-end" : "justify-start")
-                      }
-                    >
-                      <span>{h}</span>
-                      <span className="text-[10px] text-slate-400">
-                        {active ? (sort.dir === "asc" ? "▲" : "▼") : "⇅"}
-                      </span>
-                    </button>
-                  ) : (
-                    h
-                  )}
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-200 [&_td]:border-r [&_td]:border-slate-200 [&_td]:px-2.5 [&_td]:py-1.5 [&_td:last-child]:border-r-0 [&_tr:hover]:bg-emerald-50/40">
-          {empty ? (
+    <div className="overflow-hidden rounded-2xl border border-[#E4DFD5] bg-white shadow-2xs">
+      <div className="max-h-[65vh] overflow-auto">
+        <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+          <thead className="sticky top-0 z-10 border-b border-[#E4DFD5] bg-[#F6F3EC] text-xs font-semibold text-[#45564D]">
             <tr>
-              <td
-                colSpan={head.length}
-                className="py-6 text-center text-slate-500"
-              >
-                Chưa có dữ liệu.
-              </td>
+              {head.map((h, idx) => {
+                const sortKey = sortKeys[idx];
+                const active = sortKey && sort?.key === sortKey;
+                return (
+                  <th
+                    key={h}
+                    className={
+                      "px-3.5 py-2.5 font-semibold whitespace-nowrap" +
+                      (numericCols.includes(idx) ? " text-right" : "")
+                    }
+                  >
+                    {sortKey && onSort ? (
+                      <button
+                        type="button"
+                        onClick={() => onSort(sortKey)}
+                        className={
+                          "inline-flex w-full items-center gap-1 transition-colors hover:text-[#166534] " +
+                          (numericCols.includes(idx) ? "justify-end" : "justify-start")
+                        }
+                      >
+                        <span>{h}</span>
+                        <span className="text-[10px] text-[#8B978E]">
+                          {active ? (sort.dir === "asc" ? "▲" : "▼") : "⇅"}
+                        </span>
+                      </button>
+                    ) : (
+                      h
+                    )}
+                  </th>
+                );
+              })}
             </tr>
-          ) : (
-            children
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-[#EFECE4] [&_td]:px-3.5 [&_td]:py-2.5 [&_tr]:transition-colors [&_tr:hover]:bg-emerald-50/35">
+            {empty ? (
+              <tr>
+                <td
+                  colSpan={head.length}
+                  className="py-8 text-center text-sm text-[#576B60]"
+                >
+                  Chưa có dữ liệu phù hợp.
+                </td>
+              </tr>
+            ) : (
+              children
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -228,8 +237,8 @@ export function WarehouseStatusBadge({ value }: { value: string }) {
   return (
     <span
       className={
-        "inline-flex items-center rounded-[2px] border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap " +
-        (STATUS_TONES[value] ?? "border-slate-300 bg-slate-100 text-slate-700")
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap " +
+        (STATUS_TONES[value] ?? "border-[#E4DFD5] bg-[#F4F1EA] text-[#45564D]")
       }
     >
       {STATUS_NAMES[value] ?? value}

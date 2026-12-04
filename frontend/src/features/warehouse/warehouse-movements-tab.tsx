@@ -120,9 +120,9 @@ export function WarehouseMovementsTab({
   return (
     <>
       <WarehouseErrorNotice error={error} />
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <label className="block min-w-[240px] max-w-md flex-1 text-sm">
-          Tìm nhật ký theo lô, vị trí hoặc người thực hiện
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+        <label className="block min-w-[240px] max-w-md flex-1 space-y-1 text-xs font-medium text-[#576B60]">
+          <span>Tìm nhật ký theo lô, vị trí hoặc người thực hiện</span>
           <Input
             value={search}
             maxLength={120}
@@ -144,10 +144,10 @@ export function WarehouseMovementsTab({
               type="button"
               onClick={() => setDirectionFilter(key)}
               className={
-                "rounded-[2px] border px-2.5 py-1 text-xs font-medium transition " +
+                "rounded-full border px-3 py-1.5 text-xs font-semibold transition " +
                 (directionFilter === key
-                  ? "border-emerald-700 bg-emerald-700 text-white"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50")
+                  ? "border-[#166534] bg-[#166534] text-white shadow-2xs"
+                  : "border-[#E4DFD5] bg-[#FBF9F5] text-[#45564D] hover:bg-[#F4F1EA]")
               }
             >
               {label}
@@ -194,9 +194,9 @@ export function WarehouseMovementsTab({
             <td>
               <span
                 className={
-                  "inline-flex rounded-[2px] border px-1.5 py-0.5 text-[11px] font-medium " +
+                  "inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
                   (MOVEMENT_LABELS[m.type]?.cls ??
-                    "border-slate-300 bg-slate-100 text-slate-700")
+                    "border-[#E4DFD5] bg-[#F4F1EA] text-[#45564D]")
                 }
               >
                 {MOVEMENT_LABELS[m.type]?.label ?? m.type}

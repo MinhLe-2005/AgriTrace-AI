@@ -95,15 +95,15 @@ export function WarehouseDocumentsTab({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 border border-slate-300 bg-slate-50 px-2.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-xs font-semibold text-slate-600">Lập phiếu:</span>
+          <span className="mr-1 text-xs font-semibold text-[#576B60]">Lập phiếu:</span>
           {(Object.keys(DOC_TYPE_LABELS) as DocumentType[]).map((t) => (
             <Button
               key={t}
               size="sm"
               variant="secondary"
-              className="h-8 whitespace-nowrap px-2.5 text-xs"
+              className="h-8 whitespace-nowrap px-3 text-xs"
               onClick={() => onCreateDocument(t)}
             >
               + {DOC_TYPE_LABELS[t]}
@@ -199,7 +199,7 @@ export function WarehouseDocumentsTab({
                   </p>
                 )}
                 {d.shipmentCode && (
-                  <p className="inline-flex items-center gap-1 rounded-[2px] border border-sky-300 bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-900">
+                  <p className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-900">
                     <Truck size={11} />
                     {d.shipmentCode}
                   </p>

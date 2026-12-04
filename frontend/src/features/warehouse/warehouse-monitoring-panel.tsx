@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
+import { WarehouseErrorNotice as ErrorNotice } from "./warehouse-utils";
 import type { StorageLocation } from "@/types/warehouse";
 import type {
   MonitoringRule,
@@ -35,13 +36,6 @@ const formatTime = (value?: string | null) =>
 const value = (data: FormData, key: string) =>
   String(data.get(key) ?? "").trim();
 const number = (data: FormData, key: string) => Number(data.get(key));
-function ErrorNotice({ error }: { error: unknown }) {
-  return error ? (
-    <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
-      {getApiErrorMessage(error)}
-    </p>
-  ) : null;
-}
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block space-y-1 text-sm">
@@ -65,10 +59,10 @@ export function WarehouseLiveBadge({
     <span
       role="status"
       className={
-        "rounded-[2px] border px-2 py-0.5 text-[11px] font-medium " +
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
         (status === "connected"
-          ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-          : "border-slate-300 bg-slate-100 text-slate-700")
+          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+          : "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]")
       }
     >
       {text}
@@ -174,7 +168,7 @@ function ReadingChart({
   const end = Date.parse(points[points.length - 1].recordedAt);
 
   return (
-    <div className="rounded-none border border-slate-300 bg-white p-3 space-y-3">
+    <div className="space-y-3 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
       <div className="flex items-center justify-between border-b pb-2">
         <h4 className="text-sm font-semibold text-slate-800">
           Biểu đồ cảm biến theo thời gian
@@ -571,7 +565,7 @@ export function WarehouseMonitoringPanel({
       <ErrorNotice error={alerts.error} />
       {devices.isPending && <p role="status">Đang tải cảm biến…</p>}
       {!devices.isPending && !devices.error && !devices.data?.length && (
-        <p className="rounded-none border border-slate-300 bg-white p-4 text-slate-500">
+        <p className="rounded-2xl border border-[#E4DFD5] bg-white p-5 text-sm text-[#576B60]">
           Chưa có cảm biến. Đăng ký thiết bị hoặc cảm biến giả lập để bắt đầu
           nhận dữ liệu.
         </p>
@@ -605,14 +599,14 @@ export function WarehouseMonitoringPanel({
               <article
                 key={device.id}
                 className={
-                  "space-y-2 rounded-none border border-slate-300 p-3 " +
+                  "space-y-2 rounded-2xl border p-4 shadow-2xs " +
                   (incident
-                    ? "border-red-300 bg-red-50"
+                    ? "border-rose-200 bg-rose-50/80"
                     : !reading?.fresh
-                      ? "bg-slate-50"
+                      ? "border-[#E4DFD5] bg-[#FBF9F5]"
                       : warning
-                        ? "border-amber-300 bg-amber-50"
-                        : "border-emerald-200 bg-emerald-50")
+                        ? "border-amber-200 bg-amber-50/80"
+                        : "border-emerald-200 bg-emerald-50/70")
                 }
               >
                 <div className="flex justify-between gap-2">
@@ -675,7 +669,7 @@ export function WarehouseMonitoringPanel({
         {rules.data?.map((rule) => (
           <article
             key={rule.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-none border border-slate-300 bg-white p-3"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs"
           >
             <div>
               <h4 className="font-medium">
@@ -920,7 +914,7 @@ export function WarehouseMonitoringPanel({
             <ErrorNotice error={revisions.error} />
             {revisions.isPending && <p>Đang tải lịch sử…</p>}
             {revisions.data?.map((r) => (
-              <article key={r.id} className="rounded-none border border-slate-300 bg-white p-3 text-sm">
+              <article key={r.id} className="rounded-xl border border-[#E4DFD5] bg-white p-3 text-sm">
                 <p className="font-medium">
                   {r.definition.name} · {r.definition.enabled ? "Bật" : "Tắt"}
                 </p>

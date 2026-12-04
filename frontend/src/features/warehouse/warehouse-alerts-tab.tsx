@@ -50,41 +50,43 @@ export function WarehouseAlertsTab({
 
   return (
     <>
-      <div className="flex gap-2">
-        <Button disabled={busy} onClick={onRefreshAlerts}>
-          Quét cảnh báo
-        </Button>
-        <Button variant="secondary" disabled={busy} onClick={onReconcileEndOfDay}>
-          Đối soát cuối ngày
-        </Button>
-        <Button variant="secondary" disabled={!rules} onClick={onConfigureRules}>
-          Cấu hình ngưỡng
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {(
-          [
-            ["ALL", "Tất cả"],
-            ["OPEN_ALL", "Chưa hoàn tất"],
-            ["OPEN", "Chưa xử lý"],
-            ["ACKNOWLEDGED", "Đang xử lý"],
-            ["RESOLVED", "Đã xử lý"],
-          ] as const
-        ).map(([statusKey, label]) => (
-          <button
-            key={statusKey}
-            type="button"
-            onClick={() => onStatusFilterChange(statusKey)}
-            className={
-              "rounded-[2px] border px-2.5 py-1 text-xs font-medium transition " +
-              (statusFilter === statusKey
-                ? "border-emerald-700 bg-emerald-700 text-white"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50")
-            }
-          >
-            {label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy} onClick={onRefreshAlerts}>
+            Quét cảnh báo
+          </Button>
+          <Button variant="secondary" disabled={busy} onClick={onReconcileEndOfDay}>
+            Đối soát cuối ngày
+          </Button>
+          <Button variant="secondary" disabled={!rules} onClick={onConfigureRules}>
+            Cấu hình ngưỡng
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ["ALL", "Tất cả"],
+              ["OPEN_ALL", "Chưa hoàn tất"],
+              ["OPEN", "Chưa xử lý"],
+              ["ACKNOWLEDGED", "Đang xử lý"],
+              ["RESOLVED", "Đã xử lý"],
+            ] as const
+          ).map(([statusKey, label]) => (
+            <button
+              key={statusKey}
+              type="button"
+              onClick={() => onStatusFilterChange(statusKey)}
+              className={
+                "rounded-full border px-3 py-1 text-xs font-semibold transition " +
+                (statusFilter === statusKey
+                  ? "border-[#166534] bg-[#166534] text-white shadow-2xs"
+                  : "border-[#E4DFD5] bg-[#FBF9F5] text-[#45564D] hover:bg-[#F4F1EA]")
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
       <WarehouseErrorNotice error={alertsError} />
       <WarehouseErrorNotice error={rulesError} />
@@ -101,12 +103,12 @@ export function WarehouseAlertsTab({
             <td>
               <span
                 className={
-                  "inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[11px] font-semibold " +
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
                   (a.severity === "CRITICAL"
-                    ? "border-rose-300 bg-rose-50 text-rose-900"
+                    ? "border-rose-200 bg-rose-50 text-rose-800"
                     : a.severity === "HIGH"
-                      ? "border-orange-300 bg-orange-50 text-orange-900"
-                      : "border-amber-300 bg-amber-50 text-amber-900")
+                      ? "border-orange-200 bg-orange-50 text-orange-800"
+                      : "border-amber-200 bg-amber-50 text-amber-800")
                 }
               >
                 <ShieldAlert size={12} />

@@ -332,7 +332,7 @@ export function WarehouseDocumentEditor({
         className="max-h-[78vh] space-y-4 overflow-y-auto overscroll-contain pr-1"
         onSubmit={submit}
       >
-        <div className="grid gap-3 rounded-none border border-slate-300 bg-slate-50 p-3 sm:grid-cols-3">
+        <div className="grid gap-3 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-3.5 sm:grid-cols-3">
           <div>
             <p className="text-xs text-muted-foreground">Kho thực hiện</p>
             <p className="font-semibold text-foreground">
@@ -549,7 +549,7 @@ export function WarehouseDocumentEditor({
             <fieldset
               key={index}
               disabled={busy || checkingFefo}
-              className="min-w-0 space-y-3 rounded-none border border-slate-300 bg-white p-3.5"
+              className="min-w-0 space-y-3 rounded-xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs"
             >
               <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
                 <legend className="text-sm font-semibold text-foreground">
@@ -601,7 +601,7 @@ export function WarehouseDocumentEditor({
                   </Select>
 
                   {selectedLot && (
-                    <div className="space-y-2 rounded-none border border-emerald-300 bg-emerald-50/40 p-2.5">
+                    <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
                       <p className="font-semibold text-foreground">
                         {selectedLot.productId}
                       </p>
