@@ -36,6 +36,9 @@ public class HarvestLot {
     @Column(nullable = false, length = 32)
     private String qty;
 
+    @Column(name = "remaining_qty")
+    private Double remainingQty;
+
     @Column(length = 32)
     @Builder.Default
     private String unit = "kg";

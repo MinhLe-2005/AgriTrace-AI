@@ -77,6 +77,9 @@ public class FarmerController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.repository.CropSeasonRepository cropSeasonRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.FarmerWarehouseInventoryService warehouseInventoryService;
+
     @PostMapping(value = "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<FarmerMediaStorageService.StoredMediaResult>> uploadProofImage(
             @RequestParam("file") MultipartFile file,
@@ -438,6 +441,24 @@ public class FarmerController {
                     .toList();
         }
         return ResponseEntity.ok(lots);
+    }
+
+    @GetMapping("/warehouse-inventory")
+    public ResponseEntity<ApiResponse<com.example.myfullstackapp.service.FarmerWarehouseInventoryService.FarmerWarehouseInventoryResponse>> getWarehouseInventory(
+            @RequestParam(required = false) String ownerId,
+            @RequestParam(required = false) String farmCode
+    ) {
+        if (warehouseInventoryService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ tồn kho nông sản chưa sẵn sàng."));
+        }
+        Authentication auth = ownershipResolver.currentAuthentication();
+        String effectiveOwner = null;
+        if (ownershipResolver.isStrictFarmerSession(auth) || (ownerId != null && !ownerId.isBlank())) {
+            effectiveOwner = ownershipResolver.resolveEffectiveOwnerId(ownerId, farmCode);
+        }
+        var data = warehouseInventoryService.getInventoryForFarmer(effectiveOwner, farmCode);
+        return ResponseEntity.ok(ApiResponse.ok("Tải tồn kho nông sản thành công", data));
     }
 
     @GetMapping("/batches/{code}")

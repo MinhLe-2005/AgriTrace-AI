@@ -58,8 +58,19 @@ export type BatchChangeEvent = {
   statusColor?: string;
   transportStatus?: string;
   transportDestination?: string;
-  actionType: "ADMIN_APPROVED" | "ADMIN_REJECTED" | "DRIVER_PICKUP" | "WAREHOUSE_INBOUND" | "STATUS_UPDATED";
-  actorRole: "ADMIN" | "DISTRIBUTOR" | "WAREHOUSE" | "FARMER";
+  actionType:
+    | "ADMIN_APPROVED"
+    | "ADMIN_REJECTED"
+    | "DRIVER_PICKUP"
+    | "WAREHOUSE_INBOUND"
+    | "WAREHOUSE_ORDER_DEDUCT"
+    | "WAREHOUSE_ORDER_RESTORE"
+    | "WAREHOUSE_OUTBOUND"
+    | "WAREHOUSE_TRANSFER"
+    | "WAREHOUSE_ADJUST"
+    | "STATUS_UPDATED"
+    | (string & {});
+  actorRole: "ADMIN" | "DISTRIBUTOR" | "WAREHOUSE" | "FARMER" | "CUSTOMER" | "SYSTEM" | (string & {});
   note?: string;
   timestamp: string;
 };
@@ -152,6 +163,71 @@ export type ApiDemandForecastResponse = {
   executiveSummary: string;
   items: ApiForecastProductItem[];
   timeline: ApiForecastTimelinePoint[];
+};
+
+export type ApiWarehouseInventorySummary = {
+  totalLotsInWarehouse: number;
+  totalProducts: number;
+  totalQuantityKg: number;
+  totalAvailableKg: number;
+  totalReservedKg: number;
+  lowStockProductsCount: number;
+  expiringSoonCount: number;
+};
+
+export type ApiWarehouseProductInventoryItem = {
+  productName: string;
+  unit: string;
+  farmCode: string;
+  farmName: string;
+  totalQuantityKg: number;
+  totalAvailableKg: number;
+  totalReservedKg: number;
+  lotCount: number;
+  nearestExpiryDate: string | null;
+  storefrontStockLeft: number | null;
+  stockStatus: "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK" | string;
+};
+
+export type ApiWarehouseLotInventoryItem = {
+  balanceId: string;
+  warehouseId: string;
+  warehouseName: string;
+  locationCode: string;
+  locationName: string;
+  lotId: string;
+  lotCode: string;
+  productName: string;
+  farmCode: string;
+  farmName: string;
+  quantityKg: number;
+  reservedKg: number;
+  availableKg: number;
+  expiryDate: string | null;
+  daysUntilExpiry: number;
+  held: boolean;
+  receivedAt: string | null;
+  status: string;
+};
+
+export type ApiWarehouseMovementItem = {
+  id: string;
+  type: string;
+  lotId: string;
+  lotCode: string;
+  productName: string;
+  warehouseName: string;
+  deltaKg: number;
+  balanceAfterKg: number;
+  actor: string;
+  occurredAt: string;
+};
+
+export type ApiFarmerWarehouseInventory = {
+  summary: ApiWarehouseInventorySummary;
+  products: ApiWarehouseProductInventoryItem[];
+  lots: ApiWarehouseLotInventoryItem[];
+  recentMovements: ApiWarehouseMovementItem[];
 };
 
 export type ApiCropSeason = {
@@ -572,6 +648,21 @@ export const farmerService = {
       throw new Error("Không thể kết nối trợ lý chiến lược AI");
     }
     return (await res.json()) as { advice: string; model: string };
+  },
+
+  async getWarehouseInventory(params?: {
+    ownerId?: string;
+    farmCode?: string;
+  }): Promise<ApiFarmerWarehouseInventory> {
+    const res = await api.get<{
+      success: boolean;
+      message?: string;
+      data?: ApiFarmerWarehouseInventory;
+    }>("/farmer/warehouse-inventory", { params });
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể tải dữ liệu tồn kho nông sản");
+    }
+    return res.data.data;
   },
 
   async getCropSeasons(params?: {

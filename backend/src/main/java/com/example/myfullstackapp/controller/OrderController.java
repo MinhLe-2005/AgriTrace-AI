@@ -35,6 +35,9 @@ public class OrderController {
     private final ProductRepository productRepository;
     private final com.example.myfullstackapp.service.LoyaltyService loyaltyService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.FarmerWarehouseInventoryService warehouseInventoryService;
+
     private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
 
 
@@ -202,6 +205,24 @@ public class OrderController {
 
                 // Deduct stock if matching product exists
                 deductProductStock(itemDto.getName(), itemDto.getQty());
+
+                // Deduct warehouse stock (FEFO) so farmer sees real-time remaining inventory
+                if (warehouseInventoryService != null) {
+                    try {
+                        warehouseInventoryService.deductFromWarehouseOnOrder(
+                                orderCode,
+                                itemDto.getName(),
+                                itemDto.getQty(),
+                                email
+                        ).ifPresent(deductedLotCode -> {
+                            if (req.getLotCode() == null || req.getLotCode().isBlank() || "XL-2026-08".equals(order.getLotCode())) {
+                                order.setLotCode(deductedLotCode);
+                            }
+                        });
+                    } catch (Exception e) {
+                        log.warn("Non-fatal error deducting warehouse inventory for order #{}: {}", orderCode, e.getMessage());
+                    }
+                }
             }
         }
 
@@ -258,6 +279,13 @@ public class OrderController {
         if (order.getItems() != null) {
             for (OrderItem item : order.getItems()) {
                 restoreProductStock(item.getName(), item.getQty());
+            }
+        }
+        if (warehouseInventoryService != null) {
+            try {
+                warehouseInventoryService.restoreToWarehouseOnOrderCancel(order.getOrderCode());
+            } catch (Exception e) {
+                log.warn("Non-fatal error restoring warehouse inventory for cancelled order #{}: {}", order.getOrderCode(), e.getMessage());
             }
         }
         try {
