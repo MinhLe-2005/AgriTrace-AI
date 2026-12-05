@@ -13,6 +13,7 @@ import com.example.myfullstackapp.repository.FarmRepository;
 import com.example.myfullstackapp.repository.FarmerCertificateRepository;
 import com.example.myfullstackapp.repository.FarmingLogRepository;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
+import com.example.myfullstackapp.repository.ProductRepository;
 import com.example.myfullstackapp.repository.TraceabilityRecordRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import com.example.myfullstackapp.service.EmailService;
@@ -34,6 +35,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -46,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -59,6 +62,7 @@ public class FarmerController {
     private static final String DEFAULT_FARM_NAME = "Nông Trại Xanh Đà Lạt (Mã: NT-DL-01)";
 
     private final HarvestLotRepository harvestLotRepository;
+    private final ProductRepository products;
     private final TraceabilityRecordRepository traceabilityRecordRepository;
     private final ObjectMapper objectMapper;
     private final EmailService emailService;
@@ -70,6 +74,9 @@ public class FarmerController {
     private final FarmRepository farmRepository;
     private final FarmerMediaStorageService mediaStorageService;
     private final FarmerOwnershipResolver ownershipResolver;
+
+    @org.springframework.beans.factory.annotation.Value("${app.demo.trace-samples:false}")
+    private boolean traceSamples;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.FarmerDemandForecastService demandForecastService;
@@ -524,7 +531,7 @@ public class FarmerController {
             @RequestParam(required = false) String farmCode
     ) {
         List<HarvestLot> lots = harvestLotRepository.findAllByOrderByCreatedAtDesc();
-        if (lots.isEmpty()) {
+        if (traceSamples && lots.isEmpty()) {
             initSampleLots();
             lots = harvestLotRepository.findAllByOrderByCreatedAtDesc();
         }
@@ -572,6 +579,7 @@ public class FarmerController {
     }
 
     @PostMapping("/batches")
+    @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<HarvestLot>> createBatch(@RequestBody HarvestLot req) {
         if (req.getCode() == null || req.getCode().isBlank()) {
@@ -594,15 +602,15 @@ public class FarmerController {
                     .body(ApiResponse.error("Mã lô " + codeUpper + " đã tồn tại!"));
         }
 
+        req.setId(null);
+        req.setRemainingQty(null);
         req.setCode(codeUpper);
         req.setProduct(req.getProduct().trim());
         req.setQty(req.getQty().trim());
         if (req.getUnit() == null || req.getUnit().isBlank()) {
             req.setUnit("kg");
         }
-        if (req.getStatus() == null || req.getStatus().isBlank()) {
-            req.setStatus("Chờ duyệt xuất kho");
-        }
+        req.setStatus("Chờ duyệt xuất kho");
         if (req.getStatusColor() == null || req.getStatusColor().isBlank()) {
             req.setStatusColor(resolveStatusColor(req.getStatus()));
         }
@@ -616,9 +624,20 @@ public class FarmerController {
             req.setFarmCode(resolveFarmCode(req.getFarmName()));
         }
         req.setOwnerId(ownershipResolver.resolveEffectiveOwnerId(req.getOwnerId(), req.getFarmCode()));
-        if (req.getTransportStatus() == null || req.getTransportStatus().isBlank()) {
-            req.setTransportStatus("Chưa vận chuyển");
+        if (req.getProductId() != null && !req.getProductId().isBlank()) {
+            var product = products.findById(req.getProductId().trim()).filter(p -> Boolean.TRUE.equals(p.getActive()));
+            if (product.isEmpty() || product.get().getOwnerId() == null
+                    || !product.get().getOwnerId().equalsIgnoreCase(req.getOwnerId())
+                    || (product.get().getFarmCode() != null
+                            && !product.get().getFarmCode().equalsIgnoreCase(req.getFarmCode()))) {
+                return ResponseEntity.badRequest().body(ApiResponse.error("Mặt hàng phải thuộc Farmer và nông trại của lô."));
+            }
+            req.setProductId(product.get().getId());
+            req.setProduct(product.get().getName());
+        } else {
+            req.setProductId(null);
         }
+        req.setTransportStatus("Chưa vận chuyển");
         if (req.getTransportDestination() != null) {
             req.setTransportDestination(req.getTransportDestination().trim());
         }
@@ -825,6 +844,7 @@ public class FarmerController {
     }
 
     @PatchMapping("/batches/{code}/status")
+    @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<HarvestLot>> updateBatchStatus(
             @PathVariable String code,
@@ -836,8 +856,25 @@ public class FarmerController {
                     .body(ApiResponse.error("Không tìm thấy lô thu hoạch " + code));
         }
 
+        if (!ownershipResolver.canModifyOwnedResource(lot.getOwnerId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("Bạn không quản lý lô này."));
+        }
+        if (req.getStatus() != null && !req.getStatus().isBlank()
+                && ownershipResolver.isStrictFarmerSession(ownershipResolver.currentAuthentication())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("Chỉ quản trị viên duyệt xuất kho."));
+        }
+
         String oldStatus = lot.getStatus();
         String oldTransport = lot.getTransportStatus();
+        String requestedTransport = req.getTransportStatus() == null ? "" : req.getTransportStatus().trim();
+        if ((!requestedTransport.isBlank() && !requestedTransport.equalsIgnoreCase(oldTransport)
+                && (isWarehouseReceiptStatus(oldTransport)
+                    || !Set.of("Chưa vận chuyển", "Đang vận chuyển").contains(requestedTransport)))
+                || (isWarehouseReceiptStatus(oldTransport) && req.getTransportDestination() != null
+                && !req.getTransportDestination().trim().equalsIgnoreCase(lot.getTransportDestination()))) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Trạng thái và kho tiếp nhận được ghi từ phiếu nhập kho."));
+        }
 
         if (req.getStatus() != null && !req.getStatus().isBlank()) {
             lot.setStatus(req.getStatus().trim());
@@ -947,6 +984,7 @@ public class FarmerController {
     }
 
     @PostMapping("/batches/{code}/driver-pickup")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<HarvestLot>> driverPickup(
             @PathVariable String code,
@@ -958,6 +996,10 @@ public class FarmerController {
                     .body(ApiResponse.error("Không tìm thấy lô thu hoạch " + code));
         }
 
+        if (isWarehouseReceiptStatus(lot.getTransportStatus())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Lô đã có hàng được xác nhận tại kho."));
+        }
         lot.setTransportStatus("Đang vận chuyển");
         String driverName = body != null && body.get("driverName") != null && !body.get("driverName").isBlank()
                 ? body.get("driverName").trim()
@@ -989,46 +1031,8 @@ public class FarmerController {
         return ResponseEntity.ok(ApiResponse.ok("Tài xế đã quét mã QR và tiếp nhận lô hàng thành công!", saved));
     }
 
-    @PostMapping("/batches/{code}/warehouse-inbound")
-    @Transactional
-    public ResponseEntity<ApiResponse<HarvestLot>> warehouseInbound(
-            @PathVariable String code,
-            @RequestBody(required = false) Map<String, String> body
-    ) {
-        HarvestLot lot = harvestLotRepository.findByCodeIgnoreCase(code.trim()).orElse(null);
-        if (lot == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(ApiResponse.error("Không tìm thấy lô thu hoạch " + code));
-        }
-
-        lot.setTransportStatus("Đã nhập kho đích");
-        String warehouseStaff = body != null && body.get("warehouseStaff") != null && !body.get("warehouseStaff").isBlank()
-                ? body.get("warehouseStaff").trim()
-                : "Thủ kho KCS Trần Quang Vinh";
-        String warehouseName = body != null && body.get("warehouseName") != null && !body.get("warehouseName").isBlank()
-                ? body.get("warehouseName").trim()
-                : (lot.getTransportDestination() != null && !lot.getTransportDestination().isBlank()
-                    ? lot.getTransportDestination()
-                    : "Kho Lạnh Phân Phối Hà Nội");
-        String temperature = body != null && body.get("temperature") != null && !body.get("temperature").isBlank()
-                ? body.get("temperature").trim()
-                : "3.8°C (Độ ẩm 86%)";
-
-        HarvestLot saved = harvestLotRepository.save(lot);
-
-        String nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"));
-        String note = String.format("Thủ kho %s đã quét mã QR tiếp nhận lô hàng tại %s. Nhiệt độ kiểm định: %s. Hàng đạt chuẩn lưu kho.",
-                warehouseStaff, warehouseName, temperature);
-
-        appendTimelineEvent(saved, "Nhập kho đích", nowStr, "Đã nhập kho đích", note);
-
-        try {
-            batchEventStream.broadcastBatchChanged(saved, "WAREHOUSE_INBOUND", "Thủ kho " + warehouseStaff + " đã quét QR nhập kho", "WAREHOUSE");
-        } catch (Exception ex) {
-            log.warn("Lỗi broadcast SSE warehouse-inbound: {}", ex.getMessage());
-        }
-
-        return ResponseEntity.ok(ApiResponse.ok("Thủ kho đã quét mã QR và nhập kho đích thành công!", saved));
+    private boolean isWarehouseReceiptStatus(String status) {
+        return status != null && (status.startsWith("Đã nhập") || status.equalsIgnoreCase("Đã giao kho"));
     }
 
     private void appendTimelineEvent(HarvestLot lot, String stage, String time, String badge, String note) {
@@ -1064,6 +1068,7 @@ public class FarmerController {
     }
 
     @PostMapping("/batches/{code}/timeline-events")
+    @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<Map<String, String>>> addBatchTimelineEvent(
             @PathVariable String code,
@@ -1077,6 +1082,9 @@ public class FarmerController {
 
         if (req.getStage() == null || req.getStage().isBlank()) {
             return ResponseEntity.badRequest().body(ApiResponse.error("Tên giai đoạn sự kiện không được để trống"));
+        }
+        if (!ownershipResolver.canModifyOwnedResource(lot.getOwnerId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("Bạn không quản lý lô này."));
         }
 
         TraceabilityRecord record = traceabilityRecordRepository
@@ -1100,7 +1108,7 @@ public class FarmerController {
                 : LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"));
 
         Map<String, String> entry = new LinkedHashMap<>();
-        entry.put("stage", req.getStage().trim());
+        entry.put("stage", "Ghi chú Farmer · " + req.getStage().trim());
         entry.put("time", time);
         entry.put("note", req.getNote() != null ? req.getNote().trim() : "");
         if (req.getBadge() != null && !req.getBadge().isBlank()) {
@@ -1650,7 +1658,7 @@ public class FarmerController {
             @RequestParam(required = false) String batchCode
     ) {
         List<FarmingLog> logs = farmingLogRepository.findAllByOrderByCreatedAtDesc();
-        if (logs.isEmpty()) {
+        if (traceSamples && logs.isEmpty()) {
             initSampleLogs();
             logs = farmingLogRepository.findAllByOrderByCreatedAtDesc();
         }

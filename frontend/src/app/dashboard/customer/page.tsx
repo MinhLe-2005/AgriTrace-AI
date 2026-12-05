@@ -75,6 +75,7 @@ type OrderItem = {
   qty: string;
   price: number;
   image: string;
+  lotCodes?: string | null;
 };
 
 type Order = {
@@ -130,7 +131,7 @@ function getOrderStatusDetails(
     const createdMs = new Date(createdAt).getTime();
     if (!Number.isNaN(createdMs)) {
       const elapsedMin = Math.floor((Date.now() - createdMs) / 60000);
-      holdMinutesLeft = Math.max(1, 30 - elapsedMin);
+      holdMinutesLeft = Math.max(0, 30 - elapsedMin);
     }
   }
 
@@ -138,7 +139,10 @@ function getOrderStatusDetails(
   let paymentStatusText = "Chưa thanh toán (Thu hộ COD khi giao)";
   let paymentStatusColor = "bg-orange-50 text-orange-800 border-orange-200/80";
 
-  if (normStatus === "CANCELLED") {
+  if (paymentRef?.startsWith("PAYOS-DEMO-")) {
+    paymentStatusText = "Thanh toán cần đối soát";
+    paymentStatusColor = "bg-amber-50 text-amber-800 border-amber-200";
+  } else if (normStatus === "CANCELLED") {
     if (!!paidAt || (paymentRef || "").toUpperCase().startsWith("REFUND")) {
       paymentStatusText = "Hoàn tiền 100% VietQR (Đơn hủy sau TT)";
       paymentStatusColor = "bg-purple-50 text-purple-800 border-purple-200/80";
@@ -550,6 +554,7 @@ function CustomerDashboardContent() {
                     qty: it.qty,
                     price: it.price,
                     image: it.image || "/images/products/xa-lach.jpg",
+                    lotCodes: it.lotCodes || null,
                   }))
                 : [
                     {
@@ -891,7 +896,7 @@ function CustomerDashboardContent() {
 
   async function handleOpenPayOS(orderCode: string) {
     const targetOrder = orders.find((o) => o.id === orderCode);
-    setRepayHoldSeconds((targetOrder?.holdMinutesLeft || 30) * 60);
+    setRepayHoldSeconds((targetOrder?.holdMinutesLeft ?? 30) * 60);
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
       const payLink = await paymentService.createPayOSPaymentLink(
@@ -902,21 +907,7 @@ function CustomerDashboardContent() {
       setPayosData(payLink);
       setShowPayosModal(true);
     } catch {
-      const amount = targetOrder?.total || 180000;
-      setPayosData({
-        orderCode,
-        amount,
-        checkoutUrl: "",
-        qrCode: `https://img.vietqr.io/image/MB-0389926888-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(orderCode)}&accountName=AGRITRACE%20VIETNAM`,
-        paymentLinkId: orderCode,
-        status: "PENDING",
-        accountNumber: "0389926888",
-        accountName: "AGRITRACE VIETNAM CORP",
-        bankName: "MB Bank (Napas 24/7)",
-        bin: "970422",
-        description: orderCode,
-      });
-      setShowPayosModal(true);
+      toast.error("Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
     }
   }
 
@@ -924,7 +915,11 @@ function CustomerDashboardContent() {
     if (!payosData) return;
     setIsProcessingPayos(true);
     try {
-      await paymentService.simulatePaymentSuccess(payosData.orderCode);
+      const { status } = await paymentService.checkPaymentStatus(payosData.orderCode);
+      if (status !== "PAID") {
+        toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
+        return;
+      }
       const targetOrd = orders.find((o) => o.id === payosData.orderCode);
       const pts = targetOrd?.pointsAwarded || 20;
       addNotification({
@@ -3414,13 +3409,31 @@ function CustomerDashboardContent() {
                       </div>
                       <div>
                         <p className="text-xs sm:text-sm font-semibold text-gray-900">{it.name}</p>
-                        <div className="flex items-center gap-2 text-[11px] text-gray-500 mt-0.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 mt-0.5">
                           <span>{it.origin}</span>
                           <span>·</span>
                           <span className="text-emerald-700 font-bold">{it.cert}</span>
                           <span>·</span>
                           <span>SL: {it.qty}</span>
                         </div>
+                        {it.lotCodes && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            {it.lotCodes.split(" · ").map((token, idx) => {
+                              const rawLot = token.split("(")[0].trim();
+                              return (
+                                <Link
+                                  key={`${rawLot}-${idx}`}
+                                  href={`/qr/${encodeURIComponent(rawLot)}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono text-[10px] font-bold transition-colors"
+                                  title={`Xem hộ chiếu QR của lô ${rawLot}`}
+                                >
+                                  <QrCode size={10} className="shrink-0 text-emerald-700" />
+                                  <span>{token}</span>
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
                     <div className="text-right text-xs font-bold text-gray-900">
@@ -3445,7 +3458,7 @@ function CustomerDashboardContent() {
                 </div>
               </div>
               <Link
-                href={`/traceability?lot=${selectedOrder.lotCode}`}
+                href={`/traceability?batch=${encodeURIComponent(selectedOrder.lotCode)}`}
                 className="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold transition-colors self-start sm:self-auto shrink-0 flex items-center gap-1.5 shadow-xs"
               >
                 <span>Truy xuất lô hàng</span>
@@ -4015,7 +4028,7 @@ function CustomerDashboardContent() {
                 className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Sparkles size={15} />
-                {isProcessingPayos ? "Đang xác thực giao dịch..." : "Đã Quét Mã & Thanh Toán Thành Công"}
+                {isProcessingPayos ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
               </button>
               <button
                 onClick={() => setShowPayosModal(false)}

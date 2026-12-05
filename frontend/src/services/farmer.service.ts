@@ -26,6 +26,7 @@ export type ApiHarvestLot = {
   id?: number;
   code: string;
   product: string;
+  productId?: string;
   plantingDate?: string;
   harvestDate: string;
   expiryDate?: string;
@@ -227,6 +228,13 @@ export type ApiFarmerWarehouseInventory = {
   summary: ApiWarehouseInventorySummary;
   products: ApiWarehouseProductInventoryItem[];
   lots: ApiWarehouseLotInventoryItem[];
+  legacyLots?: Array<{
+    lotCode: string;
+    productName: string;
+    reportedQuantity: string;
+    unit: string;
+    transportStatus: string;
+  }>;
   recentMovements: ApiWarehouseMovementItem[];
 };
 
@@ -320,6 +328,8 @@ export type ApiProductItem = {
   price: number;
   oldPrice?: number;
   unit: string;
+  unitWeightKg?: number | null;
+  stockSource?: "WAREHOUSE" | "FARM" | null;
   origin?: string;
   farm?: string;
   farmCode?: string;
@@ -559,20 +569,6 @@ export const farmerService = {
     );
     if (!res.data?.success || !res.data?.data) {
       throw new Error(res.data?.message || "Không thể thực hiện tiếp nhận lô hàng");
-    }
-    return res.data.data;
-  },
-
-  async warehouseInbound(
-    code: string,
-    payload?: { warehouseStaff?: string; warehouseName?: string; temperature?: string }
-  ): Promise<ApiHarvestLot> {
-    const res = await api.post<{ success: boolean; message?: string; data?: ApiHarvestLot }>(
-      `/farmer/batches/${encodeURIComponent(code)}/warehouse-inbound`,
-      payload || {}
-    );
-    if (!res.data?.success || !res.data?.data) {
-      throw new Error(res.data?.message || "Không thể thực hiện nhập kho đích");
     }
     return res.data.data;
   },

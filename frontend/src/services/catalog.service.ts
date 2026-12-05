@@ -17,6 +17,8 @@ export type ApiProduct = {
   price: number;
   oldPrice: number;
   unit: string;
+  unitWeightKg?: number | null;
+  stockSource?: "WAREHOUSE" | "FARM" | null;
   origin: string;
   farm: string;
   cert: string;
@@ -66,11 +68,13 @@ export type ApiTraceability = {
 
 export type ApiOrderItem = {
   name: string;
+  productId?: string;
   origin?: string;
   cert?: string;
   qty: string;
   price: number;
   image?: string;
+  lotCodes?: string | null;
 };
 
 export type ApiOrder = {
@@ -302,8 +306,8 @@ export const catalogService = {
     return res.data;
   },
 
-  async cancelOrder(orderCode: string, reason?: string): Promise<ApiOrder> {
-    const res = await api.patch<{ data?: ApiOrder } | ApiOrder>(`/orders/${encodeURIComponent(orderCode)}/cancel`, { reason });
+  async cancelOrder(orderCode: string, reason?: string, phone?: string): Promise<ApiOrder> {
+    const res = await api.patch<{ data?: ApiOrder } | ApiOrder>(`/orders/${encodeURIComponent(orderCode)}/cancel`, { reason, phone });
     const payload = res.data as { data?: ApiOrder };
     return payload?.data || (res.data as ApiOrder);
   },

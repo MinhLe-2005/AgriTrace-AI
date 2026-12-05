@@ -30,6 +30,10 @@ public class WarehouseDocumentService {
     private final WarehouseLotQuery lots;
     private final StockBalanceRepository balances;
     private final QualityInspectionRepository inspections;
+    private final ShipmentRepository shipments;
+    private final OrderRepository orders;
+    private final FarmerWarehouseInventoryService farmerInventory;
+    private final DistributorShipmentService distributorShipments;
 
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
@@ -55,6 +59,14 @@ public class WarehouseDocumentService {
         document.setCreatedBy(actor);
         if (type == Type.TRANSFER && Boolean.TRUE.equals(input.inTransit())) {
             document.setInTransit(true);
+        }
+        if (input.shipmentCode() != null && !input.shipmentCode().isBlank()) {
+            if (type == Type.TRANSFER && Boolean.TRUE.equals(input.inTransit())
+                    && !warehouseId.equals(input.targetWarehouseId())) {
+                document.setHandoverShipment(shipmentForHandover(document, input.shipmentCode()));
+            } else if (type != Type.INBOUND) {
+                throw new ConflictException("Chỉ phiếu nhập và chuyển kho có vận chuyển mới được gắn chuyến.");
+            }
         }
         Set<String> keys = new HashSet<>();
         for (var inputLine : input.lines()) {
@@ -93,6 +105,15 @@ public class WarehouseDocumentService {
                 line.setExpectedVersion(balance.map(StockBalance::getVersion).orElse(-1L));
             }
             document.getLines().add(line);
+        }
+        if (type == Type.INBOUND && input.shipmentCode() != null && !input.shipmentCode().isBlank()) {
+            var lotIds = document.getLines().stream().map(WarehouseDocumentLine::getLotId).distinct().toList();
+            if (lotIds.size() != 1)
+                throw new ConflictException("Phiếu nhập gắn chuyến phải gồm đúng một lô thu hoạch.");
+            var shipment = requireShipment(input.shipmentCode().trim());
+            requireInboundMatch(shipment, lots.get(lotIds.getFirst()).lotCode(),
+                    inventory.requireWarehouse(warehouseId));
+            document.setHandoverShipment(shipment);
         }
         return view(documents.saveAndFlush(document));
     }
@@ -154,8 +175,19 @@ public class WarehouseDocumentService {
                         lotId, type == Type.INBOUND ? lots.lockForReceipt(lotId) : lots.get(lotId));
             }
         }
+        Shipment inboundShipment = null;
+        if (type == Type.INBOUND && document.getHandoverShipment() != null) {
+            inboundShipment = requireShipment(document.getHandoverShipment().getShipmentCode());
+            requireInboundMatch(inboundShipment, lotData.values().iterator().next().lotCode(),
+                    inventory.requireWarehouse(warehouseId));
+        }
+        if (type == Type.INBOUND) validateInboundQuantities(document, lotData, inboundShipment);
         if (type == Type.OUTBOUND) validateOutbound(document, lotData);
         if (type == Type.TRANSFER) {
+            if (document.getHandoverShipment() != null) {
+                Shipment shipment = requireShipment(document.getHandoverShipment().getShipmentCode());
+                requireTransferDestination(shipment, document.getTargetWarehouseId());
+            }
             boolean interWarehouse = !warehouseId.equals(document.getTargetWarehouseId());
             boolean requiresTransit =
                     interWarehouse
@@ -182,10 +214,6 @@ public class WarehouseDocumentService {
             switch (type) {
                 case INBOUND -> {
                     requireEligible(lot);
-                    if (movements.totalReceived(lot.id()).add(quantity).compareTo(initialKg(lot))
-                            > 0)
-                        throw new ConflictException(
-                                "Total receipts exceed the Farmer lot initial quantity");
                     inventory.change(
                             warehouseId,
                             line.getLocationId(),
@@ -298,7 +326,11 @@ public class WarehouseDocumentService {
         document.setConfirmedAt(Instant.now());
         document.setConfirmedBy(actor);
         var saved = documents.saveAndFlush(document);
-        if (eventPublisher != null && !lotData.isEmpty()) {
+        if (type != Type.OUTBOUND || document.getReservationId() == null) {
+            farmerInventory.syncHarvestLotsFromWarehouse(
+                    saved.getLines().stream().map(WarehouseDocumentLine::getLotId).toList());
+        }
+        if (!lotData.isEmpty()) {
             String warehouseName = inventory.requireWarehouse(warehouseId).getName();
             List<String> lotCodes = lotData.values().stream()
                     .map(LotSummary::lotCode)
@@ -307,8 +339,18 @@ public class WarehouseDocumentService {
                     .toList();
             if (!lotCodes.isEmpty()) {
                 if (type == Type.INBOUND) {
-                    eventPublisher.publishEvent(new WarehouseLotInboundEvent(warehouseName, actor, lotCodes));
-                } else if (type == Type.OUTBOUND || type == Type.TRANSFER) {
+                    var fullyReceived = lotData.values().stream()
+                            .filter(lot -> movements.totalReceived(lot.id()).compareTo(initialKg(lot)) >= 0)
+                            .map(LotSummary::lotCode).filter(Objects::nonNull).distinct().toList();
+                    if (inboundShipment != null && inboundShipment.getPlannedQuantityKg() != null) {
+                        distributorShipments.recordPlannedWarehouseReceipt(inboundShipment, warehouseName,
+                                inboundQuantity(saved), saved.getId());
+                    } else {
+                        completeInboundShipments(saved, inventory.requireWarehouse(warehouseId), fullyReceived);
+                    }
+                    if (eventPublisher != null)
+                        eventPublisher.publishEvent(new WarehouseLotInboundEvent(warehouseName, actor, lotCodes, fullyReceived));
+                } else if (eventPublisher != null && (type == Type.OUTBOUND || type == Type.TRANSFER)) {
                     String targetName = type == Type.TRANSFER && document.getTargetWarehouseId() != null
                             ? inventory.requireWarehouse(document.getTargetWarehouseId()).getName()
                             : null;
@@ -318,6 +360,65 @@ public class WarehouseDocumentService {
             }
         }
         return view(saved);
+    }
+
+    private void validateInboundQuantities(WarehouseDocument receipt, Map<String, LotSummary> lotData,
+            Shipment shipment) {
+        boolean planned = shipment != null && shipment.getPlannedQuantityKg() != null;
+        if (planned && inboundQuantity(receipt).add(shipment.getReceivedQuantityKg())
+                .compareTo(shipment.getPlannedQuantityKg()) > 0)
+            throw new ConflictException("Số lượng nhập vượt phần còn lại của chuyến.");
+
+        Map<String, BigDecimal> quantityByLot = new HashMap<>();
+        for (var line : receipt.getLines())
+            quantityByLot.merge(line.getLotId(), line.getQuantityKg(), BigDecimal::add);
+        for (var entry : quantityByLot.entrySet()) {
+            LotSummary lot = lotData.get(entry.getKey());
+            BigDecimal remaining = initialKg(lot).subtract(movements.totalReceived(lot.id()));
+            if (entry.getValue().compareTo(remaining) > 0)
+                throw new ConflictException("Total receipts exceed the Farmer lot initial quantity");
+            if (!planned) {
+                var outstanding = shipments.outstandingPlannedKg(lot.lotCode());
+                if (outstanding != null && entry.getValue().compareTo(remaining.subtract(outstanding)) > 0)
+                    throw new ConflictException("Hàng đã được phân chuyến. Hãy chọn đúng mã chuyến nhập kho.");
+            }
+        }
+    }
+
+    private BigDecimal inboundQuantity(WarehouseDocument receipt) {
+        return receipt.getLines().stream().map(WarehouseDocumentLine::getQuantityKg)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private void completeInboundShipments(WarehouseDocument receipt, Warehouse warehouse, List<String> lotCodes) {
+        for (String lotCode : lotCodes.stream().sorted().toList()) {
+            Shipment shipment = receipt.getHandoverShipment();
+            if (shipment == null) {
+                var candidates = shipments.inboundCodes(lotCode, warehouse.getId(), warehouse.getName());
+                if (candidates.size() != 1) continue;
+                shipment = shipments.findByCodeForUpdate(candidates.getFirst()).orElse(null);
+                if (shipment == null || shipment.getPlannedQuantityKg() != null || !canReceiveShipment(shipment)) continue;
+                requireInboundMatch(shipment, lotCode, warehouse);
+                if (receipt.getLines().stream().map(WarehouseDocumentLine::getLotId).distinct().count() == 1)
+                    receipt.setHandoverShipment(shipment);
+            }
+            distributorShipments.recordWarehouseReceipt(shipment, warehouse.getName(),
+                    "Kho đã nhập đủ lô " + lotCode + " theo phiếu " + receipt.getId() + ".");
+        }
+    }
+
+    private void requireInboundMatch(Shipment shipment, String lotCode, Warehouse warehouse) {
+        if (!canReceiveShipment(shipment) || !isShipmentDestination(shipment, warehouse)
+                || lotCode == null || !lotCode.equalsIgnoreCase(shipment.getLotCode()))
+            throw new ConflictException("Chuyến phải đang giao đúng lô đến kho tiếp nhận.");
+    }
+
+    private boolean canReceiveShipment(Shipment shipment) {
+        return (shipment.getOrderCodes() == null || shipment.getOrderCodes().isBlank())
+                && ("IN_TRANSIT".equals(shipment.getStatus()) || "DELIVERED".equals(shipment.getStatus()))
+                && shipment.getDestination() != null
+                && !documents.existsByHandoverShipmentIdAndTypeAndStatusNot(shipment.getId(), Type.TRANSFER, Status.CANCELLED)
+                && !documents.existsByHandoverShipmentIdAndTypeAndStatusNot(shipment.getId(), Type.OUTBOUND, Status.CANCELLED);
     }
 
     private void validateOutbound(WarehouseDocument document, Map<String, LotSummary> lotData) {
@@ -333,13 +434,22 @@ public class WarehouseDocumentService {
                     reservationService.requireActive(
                             document.getWarehouseId(), document.getReservationId());
             Map<UUID, BalanceView> eligible = new HashMap<>();
-            for (var b : inventory.views(document.getWarehouseId(), reservation.getId(), true))
+            for (var b : inventory.nonZeroViews(document.getWarehouseId(), reservation.getId()))
                 if (b.availableKg().signum() > 0
                         && WarehouseExpiryPolicy.usableOn(b.expiryDate(), InventoryService.today()))
                     eligible.put(b.id(), b);
+            var balanceIds =
+                    reservation.getLines().stream()
+                            .map(StockReservation.Allocation::getBalanceId)
+                            .distinct()
+                            .toList();
+            var balanceMap = inventory.balancesById(document.getWarehouseId(), balanceIds);
             Map<String, BigDecimal> expected = new HashMap<>();
             for (var allocation : reservation.getLines()) {
-                var b = inventory.balance(document.getWarehouseId(), allocation.getBalanceId());
+                var b = balanceMap.get(allocation.getBalanceId());
+                if (b == null) {
+                    throw new ResourceNotFoundException("Stock balance not found");
+                }
                 if (allocation.remainingKg().signum() > 0 && eligible.containsKey(b.getId())) {
                     expected.merge(
                             key(b.getLocationId(), b.getLotId()),
@@ -381,18 +491,19 @@ public class WarehouseDocumentService {
             WarehouseDocument document,
             Map<String, LotSummary> lotData,
             Map<String, BigDecimal> actual) {
-        if (matchesFefo(document.getWarehouseId(), document.getLines(), lotData, actual, null)) {
+        var nonZeroStock = inventory.nonZeroViews(document.getWarehouseId(), null);
+        if (matchesFefo(nonZeroStock, document.getLines(), lotData, actual, null)) {
             return true;
         }
         if (document.getCreatedAt() != null
                 && matchesFefo(
-                        document.getWarehouseId(),
+                        nonZeroStock,
                         document.getLines(),
                         lotData,
                         actual,
                         document.getCreatedAt())) {
             var currentStockMap = new HashMap<String, BigDecimal>();
-            for (var b : inventory.views(document.getWarehouseId(), null, true)) {
+            for (var b : nonZeroStock) {
                 currentStockMap.put(key(b.locationId(), b.lotId()), b.availableKg());
             }
             return actual.entrySet().stream()
@@ -407,7 +518,7 @@ public class WarehouseDocumentService {
     }
 
     private boolean matchesFefo(
-            UUID warehouseId,
+            List<BalanceView> nonZeroStock,
             List<WarehouseDocumentLine> lines,
             Map<String, LotSummary> lotData,
             Map<String, BigDecimal> actual,
@@ -418,14 +529,31 @@ public class WarehouseDocumentService {
             if (lot == null) return false;
             byProduct.merge(lot.productId(), line.getQuantityKg(), BigDecimal::add);
         }
-        var stock = inventory.views(warehouseId, null, true);
-        if (asOf != null) {
-            stock =
-                    stock.stream()
-                            .filter(b -> b.receivedAt() != null && !b.receivedAt().isAfter(asOf))
-                            .toList();
+        var stock =
+                asOf == null
+                        ? nonZeroStock
+                        : nonZeroStock.stream()
+                                .filter(
+                                        b ->
+                                                b.receivedAt() != null
+                                                        && !b.receivedAt().isAfter(asOf))
+                                .toList();
+        // Ki?m tra t?ng d?ng th?c xu?t ph?i thu?c k? c?n ?? t?n kh? d?ng v? ch?a b? gi? ch?t l??ng.
+        var usableByKey = new HashMap<String, BigDecimal>();
+        for (var b : stock) {
+            if (!b.held()
+                    && b.availableKg().signum() > 0
+                    && WarehouseExpiryPolicy.usableOn(b.expiryDate(), InventoryService.today())) {
+                usableByKey.merge(key(b.locationId(), b.lotId()), b.availableKg(), BigDecimal::add);
+            }
         }
-        Map<String, BigDecimal> expected = new HashMap<>();
+        for (var entry : actual.entrySet()) {
+            if (usableByKey.getOrDefault(entry.getKey(), BigDecimal.ZERO).compareTo(entry.getValue()) < 0) {
+                return false;
+            }
+        }
+        // So s?nh theo (productId, expiryDate) ?? th? kho ???c ph?p l?y l? c?ng ng?y h?n ? k? g?n h?n.
+        Map<String, BigDecimal> expectedByExpiry = new HashMap<>();
         try {
             for (var product : byProduct.entrySet()) {
                 for (var allocation :
@@ -434,8 +562,8 @@ public class WarehouseDocumentService {
                                 product.getKey(),
                                 product.getValue(),
                                 InventoryService.today())) {
-                    expected.merge(
-                            key(allocation.locationId(), allocation.lotId()),
+                    expectedByExpiry.merge(
+                            product.getKey() + "|" + allocation.expiryDate(),
                             allocation.quantityKg(),
                             BigDecimal::add);
                 }
@@ -443,9 +571,19 @@ public class WarehouseDocumentService {
         } catch (ConflictException insufficient) {
             return false;
         }
-        return expected.keySet().equals(actual.keySet())
-                && actual.entrySet().stream()
-                        .allMatch(e -> expected.get(e.getKey()).compareTo(e.getValue()) == 0);
+        Map<String, BigDecimal> actualByExpiry = new HashMap<>();
+        for (var line : lines) {
+            var lot = lotData.get(line.getLotId());
+            if (lot == null) return false;
+            actualByExpiry.merge(
+                    lot.productId() + "|" + lot.expiryDate(),
+                    line.getQuantityKg(),
+                    BigDecimal::add);
+        }
+        return expectedByExpiry.keySet().equals(actualByExpiry.keySet())
+                && actualByExpiry.entrySet().stream()
+                        .allMatch(
+                                e -> expectedByExpiry.get(e.getKey()).compareTo(e.getValue()) == 0);
     }
 
     @Transactional
@@ -570,7 +708,17 @@ public class WarehouseDocumentService {
         document.setReceivedBy(actor);
         document.setReceivingNote(input.note());
         if (complete) document.setStatus(Status.RECEIVED);
-        return view(documents.saveAndFlush(document));
+        var saved = documents.saveAndFlush(document);
+        farmerInventory.syncHarvestLotsFromWarehouse(
+                saved.getLines().stream().map(WarehouseDocumentLine::getLotId).toList());
+        if (complete && document.getHandoverShipment() != null) {
+            String warehouseName = inventory.requireWarehouse(targetWarehouseId).getName();
+            Shipment shipment = requireShipment(document.getHandoverShipment().getShipmentCode());
+            requireTransferDestination(shipment, targetWarehouseId);
+            distributorShipments.recordWarehouseReceipt(shipment, warehouseName,
+                    "Kho " + warehouseName + " đã nhận đủ hàng chuyển kho.");
+        }
+        return view(saved);
     }
 
     @Transactional
@@ -587,10 +735,26 @@ public class WarehouseDocumentService {
         if (document.getHandoverReference() != null) {
             if (!input.reference().trim().equals(document.getHandoverReference()))
                 throw new ConflictException("Handover already recorded with another reference");
-            return view(document);
+            String code = input.shipmentCode() == null ? "" : input.shipmentCode().trim();
+            if (code.isEmpty()) return view(document);
+            if (document.getHandoverShipment() != null) {
+                if (code.equalsIgnoreCase(document.getHandoverShipment().getShipmentCode()))
+                    return view(document);
+                throw new ConflictException("Phiếu đã bàn giao với thông tin chuyến khác.");
+            }
+            boolean attachable = (document.getType() == Type.OUTBOUND && document.getStatus() == Status.HANDED_OVER)
+                    || (document.getType() == Type.TRANSFER && document.getStatus() == Status.IN_TRANSIT);
+            if (!attachable)
+                throw new ConflictException("Chỉ bổ sung chuyến cho phiếu xuất đã bàn giao hoặc phiếu đang chuyển kho.");
+            document.setHandoverShipment(shipmentForHandover(document, code));
+            var saved = documents.saveAndFlush(document);
+            publishHandover(saved, actor);
+            return view(saved);
         }
         if (document.getStatus() != Status.CONFIRMED && document.getStatus() != Status.IN_TRANSIT)
             throw new ConflictException("Confirm document before handover");
+        Shipment shipment = shipmentForHandover(document, input.shipmentCode());
+        if (shipment != null) document.setHandoverShipment(shipment);
         document.setHandoverReference(input.reference().trim());
         document.setHandoverBy(actor);
         document.setHandedOverAt(Instant.now());
@@ -598,19 +762,124 @@ public class WarehouseDocumentService {
             document.setStatus(Status.HANDED_OVER);
         }
         var saved = documents.saveAndFlush(document);
-        if (eventPublisher != null && !saved.getLines().isEmpty()) {
-            String warehouseName = inventory.requireWarehouse(warehouseId).getName();
+        publishHandover(saved, actor);
+        return view(saved);
+    }
+
+    @Transactional
+    public DocumentView quickOutboundHandover(
+            UUID warehouseId, QuickOutboundHandoverInput input, String actor) {
+        var reservation = reservationService.getView(warehouseId, input.reservationId());
+        List<LineInput> lines = reservation.lines().stream()
+                .map(line -> {
+                    BigDecimal dispatched = line.dispatchedKg() == null ? BigDecimal.ZERO : line.dispatchedKg();
+                    BigDecimal remaining = line.quantityKg().subtract(dispatched);
+                    return new LineInput(line.lotId(), line.locationId(), null, remaining);
+                })
+                .filter(line -> line.quantityKg().signum() > 0)
+                .toList();
+        if (lines.isEmpty()) {
+            throw new ConflictException("Giữ hàng không còn số lượng chờ xuất.");
+        }
+        String orderCode = reservation.orderCode() != null && !reservation.orderCode().isBlank()
+                ? reservation.orderCode().trim()
+                : String.valueOf(reservation.orderId());
+        String note = input.note() != null && !input.note().isBlank()
+                ? input.note().trim()
+                : "Xuất nhanh & bàn giao cho đơn #" + orderCode;
+        String reference = input.reference() != null && !input.reference().isBlank()
+                ? input.reference().trim()
+                : "BB-" + orderCode;
+        var drafted = create(
+                warehouseId,
+                Type.OUTBOUND,
+                new DocumentInput(null, input.reservationId(), note, lines),
+                actor);
+        confirm(warehouseId, drafted.id(), actor);
+        return handover(warehouseId, drafted.id(), new HandoverInput(reference, input.shipmentCode()), actor);
+    }
+
+    private void publishHandover(WarehouseDocument saved, String actor) {
+        if ((eventPublisher != null || saved.getHandoverShipment() != null) && !saved.getLines().isEmpty()) {
+            String warehouseName = inventory.requireWarehouse(saved.getWarehouseId()).getName();
             List<String> lotCodes = saved.getLines().stream()
                     .map(line -> lots.get(line.getLotId()).lotCode())
                     .filter(code -> code != null && !code.isBlank())
                     .distinct()
                     .toList();
-            if (!lotCodes.isEmpty()) {
+            String shipmentCode = saved.getHandoverShipment() == null ? null
+                    : saved.getHandoverShipment().getShipmentCode();
+            if (saved.getHandoverShipment() != null) {
+                distributorShipments.recordWarehouseHandover(
+                        saved.getHandoverShipment(), warehouseName, saved.getHandoverReference(), lotCodes);
+            }
+            if (eventPublisher != null && !lotCodes.isEmpty()) {
                 eventPublisher.publishEvent(new WarehouseLotLifecycleEvent(
-                        "HANDOVER", warehouseName, null, actor, saved.getHandoverReference(), lotCodes));
+                        "HANDOVER", warehouseName, null, actor, saved.getHandoverReference(), lotCodes, shipmentCode));
             }
         }
-        return view(saved);
+    }
+
+    private Shipment shipmentForHandover(WarehouseDocument document, String requestedCode) {
+        String code = requestedCode == null ? "" : requestedCode.trim();
+        if (document.getType() == Type.TRANSFER) {
+            if (code.isEmpty()) return null;
+            if (!Boolean.TRUE.equals(document.getInTransit()))
+                throw new ConflictException("Phiếu chuyển kho chưa có vận chuyển.");
+            var linked = document.getHandoverShipment();
+            if (linked != null && !code.equalsIgnoreCase(linked.getShipmentCode()))
+                throw new ConflictException("Phiếu đã gắn chuyến khác.");
+            if (linked != null) return linked;
+            Shipment shipment = requireShipment(code);
+            if ((shipment.getOrderCodes() != null && !shipment.getOrderCodes().isBlank())
+                    || "RECEIVED".equals(shipment.getStatus())
+                    || documents.existsByHandoverShipmentIdAndTypeAndStatusNot(shipment.getId(), Type.TRANSFER, Status.CANCELLED))
+                throw new ConflictException("Chuyến này không còn khả dụng để chuyển kho.");
+            requireTransferDestination(shipment, document.getTargetWarehouseId());
+            return shipment;
+        }
+        Order order = null;
+        if (document.getReservationId() != null) {
+            Long orderId = reservationService.get(document.getWarehouseId(), document.getReservationId()).getOrderId();
+            order = orders.findById(orderId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn của phiếu xuất."));
+            if (code.isEmpty() && order.getShipmentCode() != null) code = order.getShipmentCode().trim();
+        }
+        if (code.isEmpty()) return null;
+        Shipment shipment = requireShipment(code);
+        if (order != null && !shipmentContainsOrder(shipment, order))
+            throw new ConflictException("Đơn của phiếu xuất chưa được gán vào chuyến này.");
+        return shipment;
+    }
+
+    private Shipment requireShipment(String code) {
+        Shipment shipment = shipments.findByCodeForUpdate(code)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy mã chuyến giao."));
+        if ("CANCELLED".equalsIgnoreCase(shipment.getStatus()))
+            throw new ConflictException("Chuyến giao đã bị hủy, không thể bàn giao.");
+        return shipment;
+    }
+
+    private void requireTransferDestination(Shipment shipment, UUID targetWarehouseId) {
+        if (shipment.getPlannedQuantityKg() != null)
+            throw new ConflictException("Chuyến nhập từ nông trại không thể dùng cho phiếu chuyển kho.");
+        if (!isShipmentDestination(shipment, inventory.requireWarehouse(targetWarehouseId)))
+            throw new ConflictException("Điểm đến của chuyến phải khớp kho nhận trên phiếu.");
+    }
+
+    private boolean isShipmentDestination(Shipment shipment, Warehouse warehouse) {
+        if (shipment.getDestinationWarehouseId() != null)
+            return shipment.getDestinationWarehouseId().equals(warehouse.getId());
+        return shipment.getDestination() != null
+                && warehouse.getName().equalsIgnoreCase(shipment.getDestination().trim());
+    }
+
+    private boolean shipmentContainsOrder(Shipment shipment, Order order) {
+        if (order.getShipmentCode() != null && !order.getShipmentCode().isBlank()
+                && shipment.getShipmentCode().equalsIgnoreCase(order.getShipmentCode()))
+            return true;
+        return shipment.getOrderCodes() != null && Arrays.stream(shipment.getOrderCodes().split(","))
+                .map(String::trim).anyMatch(order.getOrderCode()::equalsIgnoreCase);
     }
 
     @Transactional(readOnly = true)
@@ -744,6 +1013,7 @@ public class WarehouseDocumentService {
                 Boolean.TRUE.equals(d.getInTransit()),
                 d.getReceivedBy(),
                 d.getReceivedAt(),
-                d.getReceivingNote());
+                d.getReceivingNote(),
+                d.getHandoverShipment() == null ? null : d.getHandoverShipment().getShipmentCode());
     }
 }

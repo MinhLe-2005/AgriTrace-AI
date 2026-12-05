@@ -7,6 +7,10 @@ import com.example.myfullstackapp.entity.Shipment;
 import com.example.myfullstackapp.entity.ShipmentReceipt;
 import com.example.myfullstackapp.entity.ShipmentTrackingEvent;
 import com.example.myfullstackapp.entity.HarvestLot;
+import com.example.myfullstackapp.entity.Order;
+import com.example.myfullstackapp.entity.OrderStatusRules;
+import com.example.myfullstackapp.entity.WarehouseDocument;
+import com.example.myfullstackapp.entity.Warehouse;
 import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.ShipmentReceiptRepository;
@@ -14,12 +18,16 @@ import com.example.myfullstackapp.repository.ShipmentRepository;
 import com.example.myfullstackapp.repository.ShipmentTrackingEventRepository;
 import com.example.myfullstackapp.repository.OrderRepository;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
+import com.example.myfullstackapp.repository.StockMovementRepository;
+import com.example.myfullstackapp.repository.WarehouseLotQuery;
+import com.example.myfullstackapp.repository.WarehouseRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -42,6 +50,53 @@ public class DistributorShipmentService {
     private final HarvestLotRepository harvestLotRepository;
     private final ApplicationEventPublisher events;
     private final DistributorNotificationService notificationService;
+    private final com.example.myfullstackapp.repository.WarehouseOrderQuery warehouseOrders;
+    private final com.example.myfullstackapp.repository.WarehouseDocumentRepository warehouseDocuments;
+    private final WarehouseRepository warehouses;
+    private final WarehouseLotQuery warehouseLots;
+    private final StockMovementRepository movements;
+
+
+    @Transactional
+    public void recordWarehouseHandover(Shipment shipment, String warehouseName, String reference,
+            List<String> lotCodes) {
+        if ((shipment.getLotCode() == null || shipment.getLotCode().isBlank()) && !lotCodes.isEmpty()) {
+            shipment.setLotCode(lotCodes.getFirst());
+        }
+        String note = "Kho " + warehouseName + " đã bàn giao hàng cho tài xế (Biên bản " + reference + ").";
+        recordEvent(shipment, warehouseName, shipment.getTemperatureC(), null, null, null, null,
+                shipment.getStatus(), note, Instant.now());
+        notifyDistributorShipmentUpdated(shipment, note);
+        publishChange(shipment);
+    }
+
+    @Transactional
+    public void recordWarehouseReceipt(Shipment shipment, String warehouseName, String note) {
+        if ("RECEIVED".equals(shipment.getStatus()) || "CANCELLED".equals(shipment.getStatus())) return;
+        Instant now = Instant.now();
+        shipment.setStatus("RECEIVED");
+        if (shipment.getActualArrival() == null) shipment.setActualArrival(now);
+        recordEvent(shipment, warehouseName, shipment.getTemperatureC(), null, null, null, null,
+                "RECEIVED", note, now);
+        notifyDistributorShipmentUpdated(shipment, note);
+        publishChange(shipment);
+    }
+
+    @Transactional
+    public void recordPlannedWarehouseReceipt(Shipment shipment, String warehouseName, BigDecimal quantity, UUID receiptId) {
+        var received = shipment.getReceivedQuantityKg().add(quantity);
+        shipment.setReceivedQuantityKg(received);
+        String note = "Kho đã nhận " + received.stripTrailingZeros().toPlainString() + "/"
+                + shipment.getPlannedQuantityKg().stripTrailingZeros().toPlainString()
+                + " kg theo phiếu " + receiptId + ".";
+        if (received.compareTo(shipment.getPlannedQuantityKg()) == 0) {
+            recordWarehouseReceipt(shipment, warehouseName, note);
+        } else {
+            recordEvent(shipment, warehouseName, shipment.getTemperatureC(), null, null, null, null,
+                    shipment.getStatus(), note, Instant.now());
+            publishChange(shipment);
+        }
+    }
 
     @Transactional(readOnly = true)
     public DistributorDashboardResponse dashboard(String actorEmail, boolean isAdmin) {
@@ -83,7 +138,10 @@ public class DistributorShipmentService {
 
     @Transactional(readOnly = true)
     public List<ShipmentResponse> list(String actorEmail, boolean isAdmin, String status) {
-        return visibleShipments(actorEmail, isAdmin, status).stream().map(this::toResponse).toList();
+        var shipments = visibleShipments(actorEmail, isAdmin, status);
+        var preparation = warehouseOrders.preparation(shipments.stream()
+                .flatMap(shipment -> splitCodes(shipment.getOrderCodes()).stream()).distinct().toList());
+        return shipments.stream().map(shipment -> toResponse(shipment, preparation)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -124,6 +182,19 @@ public class DistributorShipmentService {
         if (assigneeEmail == null) assigneeEmail = actorEmail;
         assigneeEmail = assigneeEmail.toLowerCase(Locale.ROOT);
         List<String> orderCodes = splitCodes(joinCodes(request.orderCodes()));
+        String lotCode = optionalText(request.lotCode());
+        Warehouse destinationWarehouse = request.destinationWarehouseId() == null ? null
+                : warehouses.findById(request.destinationWarehouseId()).filter(Warehouse::isActive)
+                        .orElseThrow(() -> new ConflictException("Kho đích không tồn tại hoặc đã ngừng hoạt động."));
+        String destination = destinationWarehouse == null ? optionalText(request.destination()) : destinationWarehouse.getName();
+        if (destination == null) throw new IllegalArgumentException("Điểm đến không được để trống.");
+        if (destinationWarehouse != null && !orderCodes.isEmpty())
+            throw new ConflictException("Chuyến giao đơn khách dùng địa chỉ nhận của khách.");
+        if (request.plannedQuantityKg() != null) {
+            if (destinationWarehouse == null || lotCode == null)
+                throw new ConflictException("Chuyến nhập theo khối lượng phải chọn kho đích và lô thu hoạch.");
+            lotCode = validateInboundPlan(lotCode, request.plannedQuantityKg());
+        }
         List<com.example.myfullstackapp.entity.Order> claimedOrders = claimOrders(orderCodes, assigneeEmail, shipmentCode);
 
         Shipment shipment = Shipment.builder()
@@ -134,10 +205,13 @@ public class DistributorShipmentService {
                 .driverPhone(optionalText(request.driverPhone()))
                 .vehicleNumber(request.vehicleNumber().trim())
                 .origin(request.origin().trim())
-                .destination(request.destination().trim())
+                .destination(destination)
+                .destinationWarehouseId(request.destinationWarehouseId())
+                .plannedQuantityKg(request.plannedQuantityKg())
+                .receivedQuantityKg(request.plannedQuantityKg() == null ? null : BigDecimal.ZERO)
                 .productSummary(request.productSummary().trim())
-                .lotCode(optionalText(request.lotCode()))
-                .temperatureC(request.temperatureC() == null ? 4.5 : request.temperatureC())
+                .lotCode(lotCode)
+                .temperatureC(request.temperatureC())
                 .status("PREPARING")
                 .dispatchTime(parseInstant(request.dispatchTime()))
                 .estimatedArrival(parseInstant(request.estimatedArrival()))
@@ -149,9 +223,6 @@ public class DistributorShipmentService {
             }
             if (saved.getDriverPhone() != null && !saved.getDriverPhone().isBlank()) {
                 order.setDriverPhone(saved.getDriverPhone());
-            }
-            if (saved.getLotCode() != null && !saved.getLotCode().isBlank()) {
-                order.setLotCode(saved.getLotCode());
             }
         }
         orderRepository.saveAll(claimedOrders);
@@ -165,9 +236,22 @@ public class DistributorShipmentService {
         return toResponse(saved);
     }
 
+    private String validateInboundPlan(String lotCode, BigDecimal plannedKg) {
+        var harvest = harvestLotRepository.findByCodeIgnoreCase(lotCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lô thu hoạch."));
+        var lot = warehouseLots.lockForReceipt(harvest.getId().toString());
+        if (!"APPROVED".equals(lot.status()) || lot.expiryDate().isBefore(InventoryService.today()))
+            throw new ConflictException("Lô phải được duyệt xuất kho và còn hạn sử dụng.");
+        var remaining = WarehouseLotQuery.initialKg(lot).subtract(movements.totalReceived(lot.id()))
+                .subtract(shipmentRepository.outstandingPlannedKg(lot.lotCode()));
+        if (plannedKg.compareTo(remaining) > 0)
+            throw new ConflictException("Khối lượng chuyến vượt phần lô chưa được phân chuyến hoặc tiếp nhận.");
+        return lot.lotCode();
+    }
+
     @Transactional
     public ShipmentResponse update(String shipmentCode, UpdateShipmentRequest request, String actorEmail, boolean isAdmin) {
-        Shipment shipment = findVisibleShipment(shipmentCode, actorEmail, isAdmin);
+        Shipment shipment = lockVisibleShipment(shipmentCode, actorEmail, isAdmin);
         if (request.orderCodes() != null && !splitCodes(shipment.getOrderCodes()).equals(splitCodes(joinCodes(request.orderCodes())))) {
             throw new IllegalArgumentException("Không thể đổi đơn hàng của shipment đã tạo");
         }
@@ -175,24 +259,26 @@ public class DistributorShipmentService {
         if (request.driverPhone() != null) shipment.setDriverPhone(optionalText(request.driverPhone()));
         if (optionalText(request.vehicleNumber()) != null) shipment.setVehicleNumber(request.vehicleNumber().trim());
         if (optionalText(request.origin()) != null) shipment.setOrigin(request.origin().trim());
+        boolean linkedToWarehouse = shipment.getDestinationWarehouseId() != null || isLinkedWarehouseReceipt(shipment);
+        if (linkedToWarehouse && ((optionalText(request.destination()) != null
+                && !request.destination().trim().equalsIgnoreCase(shipment.getDestination()))
+                || (request.lotCode() != null && !Objects.equals(optionalText(request.lotCode()), shipment.getLotCode()))))
+            throw new ConflictException("Kho đích và lô trên chuyến đã được chốt theo chứng từ kho.");
         if (optionalText(request.destination()) != null) shipment.setDestination(request.destination().trim());
         if (optionalText(request.productSummary()) != null) shipment.setProductSummary(request.productSummary().trim());
         if (request.lotCode() != null) shipment.setLotCode(optionalText(request.lotCode()));
         if (request.temperatureC() != null) shipment.setTemperatureC(request.temperatureC());
         if (request.dispatchTime() != null) shipment.setDispatchTime(parseInstant(request.dispatchTime()));
         if (request.estimatedArrival() != null) shipment.setEstimatedArrival(parseInstant(request.estimatedArrival()));
-        splitCodes(shipment.getOrderCodes()).forEach(orderCode -> orderRepository.findByOrderCode(orderCode).ifPresent(order -> {
+        lockedOrders(shipment).forEach(order -> {
             if (shipment.getDriverName() != null && !shipment.getDriverName().isBlank()) {
                 order.setDriverName(shipment.getDriverName());
             }
             if (shipment.getDriverPhone() != null && !shipment.getDriverPhone().isBlank()) {
                 order.setDriverPhone(shipment.getDriverPhone());
             }
-            if (shipment.getLotCode() != null && !shipment.getLotCode().isBlank()) {
-                order.setLotCode(shipment.getLotCode());
-            }
             orderRepository.save(order);
-        }));
+        });
         if (isAdmin) notifyDistributorShipmentUpdated(shipment, "Thông tin chuyến hàng đã được quản trị viên cập nhật.");
         publishChange(shipment);
         return toResponse(shipment);
@@ -200,10 +286,11 @@ public class DistributorShipmentService {
 
     @Transactional
     public ShipmentResponse updateStatus(String shipmentCode, UpdateShipmentStatusRequest request, String actorEmail, boolean isAdmin) {
-        Shipment shipment = findVisibleShipment(shipmentCode, actorEmail, isAdmin);
+        Shipment shipment = lockVisibleShipment(shipmentCode, actorEmail, isAdmin);
         String status = normalizeStatus(request.status());
         if ("RECEIVED".equals(status)) throw new IllegalArgumentException("Chỉ có thể xác nhận đã tiếp nhận bằng quét QR bàn giao");
-        assertStatusTransition(shipment.getStatus(), status);
+        validateStatusChange(shipment, status);
+        synchronizeOrderStatuses(shipment, status);
         Instant now = Instant.now();
         shipment.setStatus(status);
         if ("IN_TRANSIT".equals(status) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
@@ -213,7 +300,6 @@ public class DistributorShipmentService {
         if (("DELIVERED".equals(status) || "RECEIVED".equals(status)) && shipment.getActualArrival() == null) shipment.setActualArrival(now);
         recordEvent(shipment, Optional.ofNullable(optionalText(request.location())).orElse(shipment.getDestination()), request.temperatureC(), request.humidityPercent(),
                 request.latitude(), request.longitude(), request.accuracyMeters(), status, optionalText(request.note()), now);
-        synchronizeOrderStatuses(shipment, status);
         notifyStatusChange(shipment, status, isAdmin);
         publishLotSync(shipment, status, Optional.ofNullable(optionalText(request.location())).orElse(shipment.getDestination()),
                 request.temperatureC(), request.humidityPercent(), optionalText(request.note()), actorEmail);
@@ -223,7 +309,9 @@ public class DistributorShipmentService {
 
     @Transactional
     public ShipmentResponse addTrackingEvent(String shipmentCode, CreateTrackingEventRequest request, String actorEmail, boolean isAdmin) {
-        Shipment shipment = findVisibleShipment(shipmentCode, actorEmail, isAdmin);
+        Shipment shipment = lockVisibleShipment(shipmentCode, actorEmail, isAdmin);
+        if (isSampleGps(request.note()))
+            throw new IllegalArgumentException("Tọa độ giả lập không được ghi vào hành trình thật.");
         String suppliedStatus = optionalText(request.status());
         String eventStatus = suppliedStatus == null ? shipment.getStatus() : normalizeTrackingOrShipmentStatus(suppliedStatus);
         Instant now = Instant.now();
@@ -231,7 +319,8 @@ public class DistributorShipmentService {
         if (suppliedStatus != null && VALID_STATUSES.contains(eventStatus)) {
             if ("RECEIVED".equals(eventStatus)) throw new IllegalArgumentException("Chỉ có thể xác nhận đã tiếp nhận bằng quét QR bàn giao");
             if (!Objects.equals(shipment.getStatus(), eventStatus)) {
-                assertStatusTransition(shipment.getStatus(), eventStatus);
+                validateStatusChange(shipment, eventStatus);
+                synchronizeOrderStatuses(shipment, eventStatus);
                 shipment.setStatus(eventStatus);
                 lifecycleChanged = true;
                 if ("IN_TRANSIT".equals(eventStatus) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
@@ -254,7 +343,6 @@ public class DistributorShipmentService {
         if (("DELIVERED".equals(eventStatus) || "RECEIVED".equals(eventStatus)) && shipment.getActualArrival() == null) shipment.setActualArrival(now);
         recordEvent(shipment, request.location().trim(), request.temperatureC(), request.humidityPercent(),
                 request.latitude(), request.longitude(), request.accuracyMeters(), eventStatus, optionalText(request.note()), now);
-        synchronizeOrderStatuses(shipment, eventStatus);
         if ("INCIDENT".equals(eventStatus) && !isAdmin) {
             notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED,
                     "Distributor báo sự cố", "Chuyến " + shipment.getShipmentCode() + ": " + Optional.ofNullable(optionalText(request.note())).orElse("Cần kiểm tra ngay."), shipment.getShipmentCode());
@@ -300,7 +388,12 @@ public class DistributorShipmentService {
 
     @Transactional
     public ShipmentResponse receive(String shipmentCode, ReceiveShipmentRequest request, String actorEmail, boolean isAdmin) {
-        Shipment shipment = findVisibleShipment(shipmentCode, actorEmail, isAdmin);
+        Shipment shipment = lockVisibleShipment(shipmentCode, actorEmail, isAdmin);
+        if (shipment.getDestinationWarehouseId() != null || isLinkedWarehouseReceipt(shipment) || (splitCodes(shipment.getOrderCodes()).isEmpty()
+                && optionalText(shipment.getLotCode()) != null && !linked(shipment, WarehouseDocument.Type.OUTBOUND)))
+            throw new ConflictException("Chuyến chở hàng về kho phải được kho đích xác nhận bằng phiếu nhập.");
+        assertStatusTransition(shipment.getStatus(), "RECEIVED");
+        synchronizeOrderStatuses(shipment, "RECEIVED");
         Instant receivedAt = parseInstant(request.receivedAt());
         if (receivedAt == null) receivedAt = Instant.now();
         ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
@@ -312,12 +405,10 @@ public class DistributorShipmentService {
         receipt.setReceivedAt(receivedAt);
         shipmentReceiptRepository.save(receipt);
 
-        assertStatusTransition(shipment.getStatus(), "RECEIVED");
         shipment.setStatus("RECEIVED");
         if (shipment.getActualArrival() == null) shipment.setActualArrival(receivedAt);
         recordEvent(shipment, shipment.getDestination(), shipment.getTemperatureC(), null, null, null, null, "RECEIVED",
                 "Tiếp nhận QR bởi " + receipt.getReceiverName() + (receipt.getNote() == null ? "" : ": " + receipt.getNote()), receivedAt);
-        synchronizeOrderStatuses(shipment, "RECEIVED");
         if (!isAdmin) {
             notificationService.notifyAdmins(DistributorNotificationType.QR_RECEIVED,
                     "Chuyến hàng đã được tiếp nhận", "Chuyến " + shipment.getShipmentCode() + " đã có biên nhận QR.", shipment.getShipmentCode());
@@ -372,6 +463,16 @@ public class DistributorShipmentService {
     private Shipment findVisibleShipment(String shipmentCode, String actorEmail, boolean isAdmin) {
         Shipment shipment = shipmentRepository.findByShipmentCodeIgnoreCase(shipmentCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến vận chuyển"));
+        return requireShipmentAccess(shipment, actorEmail, isAdmin);
+    }
+
+    private Shipment lockVisibleShipment(String code, String actorEmail, boolean isAdmin) {
+        Shipment shipment = shipmentRepository.findByCodeForUpdate(code)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến vận chuyển"));
+        return requireShipmentAccess(shipment, actorEmail, isAdmin);
+    }
+
+    private Shipment requireShipmentAccess(Shipment shipment, String actorEmail, boolean isAdmin) {
         if (!isAdmin && !actorEmail.equalsIgnoreCase(shipment.getDistributorEmail())) {
             throw new AccessDeniedException("Bạn không có quyền truy cập chuyến vận chuyển này");
         }
@@ -394,28 +495,56 @@ public class DistributorShipmentService {
                 .build());
     }
 
-    /** Keeps the existing order table in sync without changing its schema. */
+    private boolean isLinkedWarehouseReceipt(Shipment shipment) {
+        return linked(shipment, WarehouseDocument.Type.INBOUND) || linked(shipment, WarehouseDocument.Type.TRANSFER);
+    }
+
+    private boolean linked(Shipment shipment, WarehouseDocument.Type type) {
+        return warehouseDocuments.existsByHandoverShipmentIdAndTypeAndStatusNot(
+                shipment.getId(), type, WarehouseDocument.Status.CANCELLED);
+    }
+
+    private List<Order> lockedOrders(Shipment shipment) {
+        var codes = splitCodes(shipment.getOrderCodes());
+        return codes.isEmpty() ? List.of() : orderRepository.findAllByOrderCodeInForUpdate(codes);
+    }
+
     private void synchronizeOrderStatuses(Shipment shipment, String shipmentStatus) {
-        String orderStatus = switch (shipmentStatus) {
-            case "IN_TRANSIT" -> "SHIPPING";
-            case "DELIVERED", "RECEIVED" -> "DELIVERED";
-            default -> null;
-        };
-        if (orderStatus == null) return;
-        splitCodes(shipment.getOrderCodes()).forEach(orderCode -> orderRepository.findByOrderCode(orderCode)
-                .ifPresent(order -> {
-                    order.setStatus(orderStatus);
-                    if (shipment.getDriverName() != null && !shipment.getDriverName().isBlank()) {
-                        order.setDriverName(shipment.getDriverName());
-                    }
-                    if (shipment.getDriverPhone() != null && !shipment.getDriverPhone().isBlank()) {
-                        order.setDriverPhone(shipment.getDriverPhone());
-                    }
-                    if (shipment.getLotCode() != null && !shipment.getLotCode().isBlank()) {
-                        order.setLotCode(shipment.getLotCode());
-                    }
-                    orderRepository.save(order);
-                }));
+        if (!Set.of("IN_TRANSIT", "DELIVERED", "RECEIVED").contains(shipmentStatus)) return;
+        var linked = lockedOrders(shipment);
+        if (linked.size() != splitCodes(shipment.getOrderCodes()).size())
+            throw new ConflictException("Có đơn trên chuyến không còn tồn tại.");
+        boolean starting = "IN_TRANSIT".equals(shipmentStatus);
+        String next = starting ? "SHIPPING" : "DELIVERED";
+        boolean canStart = linked.isEmpty();
+        for (Order order : linked) {
+            String current = OrderStatusRules.normalize(order.getStatus());
+            if (Set.of("CANCELLED", "CANCELED", "REFUNDED", "DELIVERED", "COMPLETED").contains(current))
+                continue;
+            if (starting) {
+                if ((PayOSService.isPayos(order) && !PayOSService.isVerifiedPayos(order))
+                        || (!OrderStatusRules.canTransition(current, next)
+                            && !Set.of("PENDING", "PROCESSING", "SHIPPING").contains(current))
+                        || !warehouseOrders.hasCompleteHandover(order.getId(), shipment.getId()))
+                    throw new ConflictException("Đơn " + order.getOrderCode() + " chưa đủ điều kiện bàn giao từ kho cho chuyến.");
+                canStart = true;
+                order.setStatus(next);
+            } else {
+                if (!OrderStatusRules.canTransition(current, next)) {
+                    continue;
+                }
+                // Keep multi-warehouse order in SHIPPING until every warehouse portion is delivered
+                if (warehouseOrders.hasUndeliveredWarehousePortions(order.getId(), shipment.getId())) {
+                    order.setStatus("SHIPPING");
+                } else {
+                    order.setStatus(next);
+                }
+            }
+            if (optionalText(shipment.getDriverName()) != null) order.setDriverName(shipment.getDriverName());
+            if (optionalText(shipment.getDriverPhone()) != null) order.setDriverPhone(shipment.getDriverPhone());
+        }
+        if (starting && !canStart)
+            throw new ConflictException("Chuyến không còn đơn hàng có thể giao.");
     }
 
     /**
@@ -459,10 +588,16 @@ public class DistributorShipmentService {
                 throw new ConflictException("Đơn hàng đã được Distributor khác nhận: " + order.getOrderCode());
             }
             if (shipmentRepository.existsLegacyShipmentForOrderCode(order.getOrderCode())) {
-                throw new ConflictException("Đơn hàng đã thuộc một shipment: " + order.getOrderCode());
+                int reservedWarehouses = order.getId() == null ? 0 : warehouseOrders.countReservedWarehouses(order.getId());
+                int activeShipments = shipmentRepository.countActiveShipmentsForOrderCode(order.getOrderCode());
+                if (reservedWarehouses <= 1 || activeShipments >= reservedWarehouses) {
+                    throw new ConflictException("Đơn hàng đã thuộc một shipment: " + order.getOrderCode());
+                }
             }
             order.setDistributorEmail(actorEmail);
-            order.setShipmentCode(shipmentCode);
+            if (order.getShipmentCode() == null || order.getShipmentCode().isBlank()) {
+                order.setShipmentCode(shipmentCode);
+            }
         }
         return orders;
     }
@@ -495,6 +630,15 @@ public class DistributorShipmentService {
     }
 
     private ShipmentResponse toResponse(Shipment shipment) {
+        return toResponse(shipment, warehouseOrders.preparation(splitCodes(shipment.getOrderCodes())));
+    }
+
+    private ShipmentResponse toResponse(Shipment shipment, Map<String, OrderWarehousePreparation> preparation) {
+        var orderCodes = splitCodes(shipment.getOrderCodes());
+        Map<String, OrderWarehousePreparation> shipmentPreparation = new LinkedHashMap<>();
+        for (String code : orderCodes) {
+            if (preparation.containsKey(code)) shipmentPreparation.put(code, preparation.get(code));
+        }
         List<TrackingEventResponse> trackingEvents = trackingEventRepository.findByShipmentIdOrderByEventTimeAsc(shipment.getId()).stream()
                 .map(event -> new TrackingEventResponse(event.getId(), event.getLocation(), event.getTemperatureC(), event.getHumidityPercent(),
                         event.getLatitude(), event.getLongitude(), event.getAccuracyMeters(), event.getStatus(), event.getNote(), event.getEventTime()))
@@ -503,10 +647,11 @@ public class DistributorShipmentService {
                 .map(item -> new ShipmentReceiptResponse(item.getReceiverName(), item.getReceiverPhone(), item.getNote(), item.getQrValue(), item.getReceivedAt()))
                 .orElse(null);
         return new ShipmentResponse(
-                shipment.getId(), shipment.getShipmentCode(), splitCodes(shipment.getOrderCodes()), shipment.getDriverName(), shipment.getDriverPhone(),
+                shipment.getId(), shipment.getShipmentCode(), orderCodes, shipment.getDriverName(), shipment.getDriverPhone(),
                 shipment.getVehicleNumber(), shipment.getOrigin(), shipment.getDestination(), shipment.getProductSummary(), shipment.getLotCode(),
                 shipment.getTemperatureC(), shipment.getStatus(), shipment.getDispatchTime(), shipment.getEstimatedArrival(), shipment.getActualArrival(),
-                shipment.getCreatedAt(), trackingEvents, receipt
+                shipment.getCreatedAt(), trackingEvents, receipt, shipmentPreparation,
+                shipment.getDestinationWarehouseId(), shipment.getPlannedQuantityKg(), shipment.getReceivedQuantityKg()
         );
     }
 
@@ -514,6 +659,13 @@ public class DistributorShipmentService {
         String normalized = status.trim().toUpperCase(Locale.ROOT);
         if (!VALID_STATUSES.contains(normalized)) throw new IllegalArgumentException("Trạng thái chuyến hàng không hợp lệ");
         return normalized;
+    }
+
+    private void validateStatusChange(Shipment shipment, String nextStatus) {
+        if ("CANCELLED".equals(nextStatus) && shipment.getReceivedQuantityKg() != null
+                && shipment.getReceivedQuantityKg().signum() > 0)
+            throw new ConflictException("Chuyến đã nhập một phần. Cần đối soát số lượng trước khi đóng chuyến.");
+        assertStatusTransition(shipment.getStatus(), nextStatus);
     }
 
     private void assertStatusTransition(String currentStatus, String nextStatus) {
@@ -551,7 +703,8 @@ public class DistributorShipmentService {
                 temperatureC != null ? temperatureC : shipment.getTemperatureC(),
                 humidityPercent,
                 note,
-                actor
+                actor,
+                !splitCodes(shipment.getOrderCodes()).isEmpty()
         ));
     }
 
@@ -604,6 +757,10 @@ public class DistributorShipmentService {
 
     private String optionalText(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    static boolean isSampleGps(String note) {
+        return note != null && note.toLowerCase(Locale.ROOT).contains("gps mẫu");
     }
 
     private String joinCodes(List<String> codes) {

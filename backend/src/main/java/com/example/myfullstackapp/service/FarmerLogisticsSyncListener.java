@@ -1,26 +1,19 @@
 package com.example.myfullstackapp.service;
 
 import com.example.myfullstackapp.entity.HarvestLot;
-import com.example.myfullstackapp.entity.Shipment;
-import com.example.myfullstackapp.entity.ShipmentTrackingEvent;
 import com.example.myfullstackapp.entity.TraceabilityRecord;
-import com.example.myfullstackapp.event.DistributorShipmentChanged;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
-import com.example.myfullstackapp.repository.ShipmentRepository;
-import com.example.myfullstackapp.repository.ShipmentTrackingEventRepository;
 import com.example.myfullstackapp.repository.TraceabilityRecordRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -38,9 +31,6 @@ public class FarmerLogisticsSyncListener {
 
     private final HarvestLotRepository harvestLotRepository;
     private final TraceabilityRecordRepository traceabilityRecordRepository;
-    private final ShipmentRepository shipmentRepository;
-    private final ShipmentTrackingEventRepository trackingEventRepository;
-    private final ApplicationEventPublisher eventPublisher;
     private final FarmerBatchEventStream batchEventStream;
     private final ObjectMapper objectMapper;
 
@@ -64,17 +54,19 @@ public class FarmerLogisticsSyncListener {
         String origin = nonBlank(event.origin(), null, null);
 
         boolean transportUpdated = false;
-        switch (status) {
+        if (!event.customerDelivery() && (lot.getTransportStatus() == null
+                || !lot.getTransportStatus().startsWith("Đã nhập"))) switch (status) {
             case "IN_TRANSIT" -> {
                 lot.setTransportStatus("Đang vận chuyển");
                 lot.setTransportDestination(dest);
                 transportUpdated = true;
             }
-            case "DELIVERED", "RECEIVED" -> {
-                lot.setTransportStatus("Đã nhập kho đích");
+            case "DELIVERED" -> {
+                lot.setTransportStatus("Đã giao đến kho");
                 lot.setTransportDestination(dest);
                 transportUpdated = true;
             }
+            case "RECEIVED" -> { }
             case "CANCELLED" -> {
                 if ("Đang vận chuyển".equalsIgnoreCase(lot.getTransportStatus())) {
                     lot.setTransportStatus("Chưa vận chuyển");
@@ -212,6 +204,7 @@ public class FarmerLogisticsSyncListener {
                         String ref = nonBlank(event.reference(), null, "N/A");
                         note = String.format("Thủ kho %s tại %s đã bàn giao cho đơn vị vận chuyển (Mã tham chiếu: %s).",
                                 staffName, warehouseName, ref);
+                        if (event.shipmentCode() != null) note += " Chuyến " + event.shipmentCode() + ".";
                         actionType = "WAREHOUSE_HANDOVER";
                     }
                     default -> {
@@ -223,51 +216,6 @@ public class FarmerLogisticsSyncListener {
                 batchEventStream.broadcastBatchChanged(lot, actionType, note, "WAREHOUSE");
             } catch (Exception ex) {
                 log.warn("Không thể đồng bộ sự kiện kho {} cho lô {}: {}", type, code, ex.getMessage());
-            }
-        }
-    }
-
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void onWarehouseInboundCompleteDistributorShipments(WarehouseLotInboundEvent event) {
-        if (event == null || event.lotCodes() == null || event.lotCodes().isEmpty()) {
-            return;
-        }
-        String warehouseName = nonBlank(event.warehouseName(), null, "Kho phân phối AgriTrace");
-        String staffName = nonBlank(event.actor(), null, "Thủ kho hệ thống");
-        Instant now = Instant.now();
-
-        for (String code : event.lotCodes()) {
-            if (code == null || code.isBlank()) continue;
-            try {
-                List<Shipment> shipments = shipmentRepository.findByLotCodeIgnoreCaseOrderByCreatedAtAsc(code.trim());
-                for (Shipment shipment : shipments) {
-                    boolean isLotToWarehouse = shipment.getOrderCodes() == null || shipment.getOrderCodes().isBlank();
-                    String st = shipment.getStatus() == null ? "" : shipment.getStatus().toUpperCase(Locale.ROOT);
-                    if (!isLotToWarehouse || (!"PREPARING".equals(st) && !"IN_TRANSIT".equals(st) && !"DELIVERED".equals(st))) {
-                        continue;
-                    }
-                    shipment.setStatus("RECEIVED");
-                    if (shipment.getActualArrival() == null) {
-                        shipment.setActualArrival(now);
-                    }
-                    shipmentRepository.save(shipment);
-                    trackingEventRepository.save(ShipmentTrackingEvent.builder()
-                            .shipment(shipment)
-                            .location(warehouseName)
-                            .temperatureC(shipment.getTemperatureC())
-                            .status("RECEIVED")
-                            .note("Thủ kho " + staffName + " đã xác nhận nhập kho lô " + code.trim() + ".")
-                            .eventTime(now)
-                            .build());
-                    eventPublisher.publishEvent(new DistributorShipmentChanged(
-                            shipment.getShipmentCode(),
-                            shipment.getDistributorEmail(),
-                            now
-                    ));
-                }
-            } catch (Exception ex) {
-                log.warn("Không thể chốt chuyến hàng Distributor sau khi nhập kho lô {}: {}", code, ex.getMessage());
             }
         }
     }

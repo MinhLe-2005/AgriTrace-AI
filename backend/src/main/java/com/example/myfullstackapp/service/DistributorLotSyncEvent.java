@@ -16,6 +16,7 @@ public record DistributorLotSyncEvent(
         Double temperatureC,
         Double humidityPercent,
         String note,
-        String actor
+        String actor,
+        boolean customerDelivery
 ) {
 }

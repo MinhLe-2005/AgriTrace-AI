@@ -25,6 +25,14 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("select distinct o from Order o left join fetch o.items order by o.createdAt desc nulls last, o.id desc")
     List<Order> findAllWithItemsOrderByCreatedAtDesc();
     Optional<Order> findByOrderCode(String orderCode);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from Order o where o.orderCode = :code")
+    Optional<Order> findByOrderCodeForUpdate(@Param("code") String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from Order o where o.payosOrderCode = :code and o.paymentLinkId = :linkId")
+    Optional<Order> findPayosPaymentForUpdate(@Param("code") Long code, @Param("linkId") String linkId);
     List<Order> findByOrderCodeIn(List<String> orderCodes);
     List<Order> findByLotCodeIgnoreCaseOrderByCreatedAtAsc(String lotCode);
     Page<Order> findAllByOrderByCreatedAtDesc(Pageable pageable);
@@ -44,7 +52,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select o from Order o where o.orderCode in :orderCodes")
+    @Query("select o from Order o where o.orderCode in :orderCodes order by o.id")
     List<Order> findAllByOrderCodeInForUpdate(@Param("orderCodes") List<String> orderCodes);
 
     @Query("select count(o) > 0 from Order o where lower(o.userEmail) = lower(:userEmail) and lower(o.voucherUsed) like lower(concat('%', :voucherCode, '%')) and o.status <> 'CANCELLED'")

@@ -1,25 +1,26 @@
 package com.example.myfullstackapp.service;
 
-import com.example.myfullstackapp.entity.FarmerStockMovement;
-import com.example.myfullstackapp.entity.HarvestLot;
-import com.example.myfullstackapp.entity.Product;
-import com.example.myfullstackapp.repository.FarmerStockMovementRepository;
-import com.example.myfullstackapp.repository.HarvestLotRepository;
-import com.example.myfullstackapp.repository.ProductRepository;
+import com.example.myfullstackapp.dto.warehouse.WarehouseOperations.BalanceView;
+import com.example.myfullstackapp.entity.*;
+import com.example.myfullstackapp.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -32,6 +33,22 @@ public class FarmerWarehouseInventoryService {
     private final ProductRepository productRepository;
     private final FarmerStockMovementRepository farmerStockMovementRepository;
     private final FarmerBatchEventStream batchEventStream;
+    private final WarehouseCatalogAvailability catalogAvailability;
+
+    @Autowired(required = false)
+    private StockBalanceRepository stockBalanceRepository;
+
+    @Autowired(required = false)
+    private StockMovementRepository stockMovementRepository;
+
+    @Autowired(required = false)
+    private InventoryService inventory;
+
+    @Autowired(required = false)
+    private WarehouseRepository warehouseRepository;
+
+    @Autowired(required = false)
+    private StorageLocationRepository storageLocationRepository;
 
     public record InventorySummary(
             int totalLotsInWarehouse,
@@ -91,19 +108,23 @@ public class FarmerWarehouseInventoryService {
             Instant occurredAt
     ) {}
 
+    public record LegacyLot(String lotCode, String productName, String reportedQuantity,
+            String unit, String transportStatus) {}
+
     public record FarmerWarehouseInventoryResponse(
             InventorySummary summary,
             List<ProductInventoryItem> products,
             List<LotInventoryItem> lots,
+            List<LegacyLot> legacyLots,
             List<MovementItem> recentMovements
     ) {}
 
     /**
-     * Reads Farmer's warehouse inventory strictly from database harvest lots (agri_harvest_lots)
-     * that have entered warehouse ("Đã nhập kho đích" / "Đã giao kho"), along with their remaining
-     * stock after customer orders (agri_farmer_stock_movements).
+     * Reads Farmer's warehouse inventory from real warehouse tables (wh_stock_balances,
+     * wh_reservations, wh_stock_movements) when present, and falls back to agri_harvest_lots +
+     * agri_farmer_stock_movements for legacy/seed lots without physical warehouse balances.
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public FarmerWarehouseInventoryResponse getInventoryForFarmer(String ownerId, String farmCode) {
         List<HarvestLot> ownerLots = harvestLotRepository.findAllByOrderByCreatedAtDesc();
         if (ownerId != null && !ownerId.isBlank()) {
@@ -119,9 +140,35 @@ public class FarmerWarehouseInventoryService {
                     .toList();
         }
 
-        List<HarvestLot> inWarehouseLots = ownerLots.stream()
-                .filter(FarmerWarehouseInventoryService::isLotInWarehouse)
+        List<String> ownerLotIdStrings = ownerLots.stream()
+                .map(HarvestLot::getId)
+                .filter(Objects::nonNull)
+                .map(id -> Long.toString(id))
                 .toList();
+
+        Map<String, List<StockBalance>> balancesByLotId = new HashMap<>();
+        if (stockBalanceRepository != null && !ownerLotIdStrings.isEmpty()) {
+            for (StockBalance b : stockBalanceRepository.findByLotIdInOrderByExpiryDateAscReceivedAtAsc(ownerLotIdStrings)) {
+                balancesByLotId.computeIfAbsent(b.getLotId(), k -> new ArrayList<>()).add(b);
+            }
+        }
+
+        List<HarvestLot> inWarehouseLots = ownerLots.stream()
+                .filter(l -> isLotInWarehouse(l) || (l.getId() != null && balancesByLotId.containsKey(Long.toString(l.getId()))))
+                .toList();
+
+        Map<UUID, BalanceView> balanceViews = inventory.lotViews(
+                balancesByLotId.values().stream().flatMap(List::stream).toList());
+        Map<UUID, Warehouse> warehouseById = loadWarehouses(balancesByLotId.values().stream()
+                .flatMap(List::stream)
+                .map(StockBalance::getWarehouseId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet()));
+        Map<UUID, StorageLocation> locationById = loadLocations(balancesByLotId.values().stream()
+                .flatMap(List::stream)
+                .map(StockBalance::getLocationId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet()));
 
         List<Product> ownerProducts = productRepository.findAll().stream()
                 .filter(p -> ownerId == null || ownerId.isBlank()
@@ -129,9 +176,12 @@ public class FarmerWarehouseInventoryService {
                 .filter(p -> farmCode == null || farmCode.isBlank()
                         || (p.getFarmCode() != null && p.getFarmCode().equalsIgnoreCase(farmCode.trim())))
                 .toList();
+        catalogAvailability.apply(ownerProducts);
 
+        Map<String, Product> productById = new HashMap<>();
         Map<String, Product> productByNameLower = new LinkedHashMap<>();
         for (Product p : ownerProducts) {
+            if (p.getId() != null) productById.put("SKU:" + p.getId(), p);
             if (p.getName() != null) {
                 productByNameLower.putIfAbsent(p.getName().trim().toLowerCase(Locale.ROOT), p);
             }
@@ -140,81 +190,98 @@ public class FarmerWarehouseInventoryService {
         LocalDate today = LocalDate.now(VN_ZONE);
         List<LotInventoryItem> lotItems = new ArrayList<>();
         Map<String, List<LotInventoryItem>> groupedByProduct = new LinkedHashMap<>();
-        List<Long> inWarehouseLotIds = new ArrayList<>();
+        List<String> realWarehouseLotIds = new ArrayList<>();
+        List<LegacyLot> legacyLots = new ArrayList<>();
+        Map<String, HarvestLot> lotByIdStr = new HashMap<>();
 
         int expiringSoonCount = 0;
         double totalInitialQty = 0.0;
         double totalAvailableQty = 0.0;
-        double totalSoldQty = 0.0;
+        double totalReservedQty = 0.0;
 
         for (HarvestLot lot : inWarehouseLots) {
-            double initialKg = round2(parseOrderQuantity(lot.getQty()).doubleValue());
-            double remainingKg = lot.getRemainingQty() != null
-                    ? round2(Math.max(0.0, lot.getRemainingQty()))
-                    : initialKg;
-            double soldKg = round2(Math.max(0.0, initialKg - remainingKg));
+            String lotIdStr = lot.getId() != null ? Long.toString(lot.getId()) : null;
+            if (lotIdStr != null) {
+                lotByIdStr.put(lotIdStr, lot);
+            }
+            List<StockBalance> realBalances = lotIdStr == null ? List.of() : balancesByLotId.getOrDefault(lotIdStr, List.of());
 
-            LocalDate expiry = parseDate(lot.getExpiryDate());
-            long daysLeft = expiry != null ? ChronoUnit.DAYS.between(today, expiry) : 30L;
+            if (!realBalances.isEmpty()) {
+                realWarehouseLotIds.add(lotIdStr);
+                for (StockBalance b : realBalances) {
+                    BalanceView balance = balanceViews.get(b.getId());
+                    double onHand = balance.quantityKg().doubleValue();
+                    double reserved = balance.reservedKg().doubleValue();
+                    double available = balance.availableKg().doubleValue();
+                    if (onHand == 0 && reserved == 0 && realBalances.stream()
+                            .anyMatch(other -> other.getQuantityKg().signum() > 0)) continue;
+                    LocalDate expiry = b.getExpiryDate() != null ? b.getExpiryDate() : parseDate(lot.getExpiryDate());
+                    long daysLeft = expiry != null ? ChronoUnit.DAYS.between(today, expiry) : 30L;
 
-            String status;
-            if (remainingKg <= 0.001) {
-                status = "OUT_OF_STOCK";
-            } else if (daysLeft < 0) {
-                status = "EXPIRED";
-            } else if (daysLeft <= 5) {
-                status = "EXPIRING_SOON";
-                expiringSoonCount++;
-            } else if (remainingKg < 50.0) {
-                status = "LOW_STOCK";
+                    String status;
+                    if (b.isHeld()) {
+                        status = "HELD";
+                    } else if (daysLeft < 0) {
+                        status = "EXPIRED";
+                    } else if (available <= 0) {
+                        status = "OUT_OF_STOCK";
+                    } else if (daysLeft <= 5) {
+                        status = "EXPIRING_SOON";
+                        expiringSoonCount++;
+                    } else if (available < 50.0) {
+                        status = "LOW_STOCK";
+                    } else {
+                        status = "IN_STOCK";
+                    }
+
+                    totalInitialQty += onHand;
+                    totalAvailableQty += available;
+                    totalReservedQty += reserved;
+
+                    Warehouse wh = b.getWarehouseId() != null ? warehouseById.get(b.getWarehouseId()) : null;
+                    StorageLocation loc = b.getLocationId() != null ? locationById.get(b.getLocationId()) : null;
+                    String warehouseName = wh != null && wh.getName() != null
+                            ? wh.getName()
+                            : (lot.getTransportDestination() != null && !lot.getTransportDestination().isBlank()
+                                    ? lot.getTransportDestination().trim()
+                                    : "Kho phân phối AgriTrace");
+                    String locationCode = loc != null ? loc.getCode() : (lot.getCode() != null ? lot.getCode() : "KHO");
+                    String locationName = loc != null ? loc.getName() : "Vị trí lưu kho";
+
+                    String productName = lot.getProduct() != null ? lot.getProduct().trim() : b.getProductId();
+                    String fCode = lot.getFarmCode() != null ? lot.getFarmCode() : "";
+                    String fName = lot.getFarmName() != null ? lot.getFarmName() : "";
+
+                    LotInventoryItem item = new LotInventoryItem(
+                            b.getId(),
+                            b.getWarehouseId(),
+                            warehouseName,
+                            locationCode,
+                            locationName,
+                            lotIdStr,
+                            lot.getCode(),
+                            productName,
+                            fCode,
+                            fName,
+                            onHand,
+                            reserved,
+                            available,
+                            expiry,
+                            daysLeft,
+                            b.isHeld(),
+                            b.getReceivedAt() != null ? b.getReceivedAt() : Instant.now(),
+                            status
+                    );
+                    lotItems.add(item);
+                    String productKey = lot.getProductId() == null
+                            ? b.getProductId() : "SKU:" + lot.getProductId();
+                    groupedByProduct.computeIfAbsent(productKey, k -> new ArrayList<>()).add(item);
+                }
             } else {
-                status = "IN_STOCK";
+                String reported = lot.getRemainingQty() == null ? lot.getQty() : lot.getRemainingQty().toString();
+                legacyLots.add(new LegacyLot(lot.getCode(), lot.getProduct(), reported,
+                        lot.getUnit(), lot.getTransportStatus()));
             }
-
-            if (lot.getId() != null) {
-                inWarehouseLotIds.add(lot.getId());
-            }
-
-            totalInitialQty += initialKg;
-            totalAvailableQty += remainingKg;
-            totalSoldQty += soldKg;
-
-            String productName = lot.getProduct() != null ? lot.getProduct().trim() : "Nông sản";
-            String fCode = lot.getFarmCode() != null ? lot.getFarmCode() : "";
-            String fName = lot.getFarmName() != null ? lot.getFarmName() : "";
-            String destWarehouse = lot.getTransportDestination() != null && !lot.getTransportDestination().isBlank()
-                    ? lot.getTransportDestination().trim()
-                    : "Kho phân phối AgriTrace";
-            Instant receivedAt = lot.getCreatedAt() != null
-                    ? lot.getCreatedAt().atZone(VN_ZONE).toInstant()
-                    : Instant.now();
-
-            UUID lotUuid = UUID.nameUUIDFromBytes(("HARVEST-LOT-" + lot.getId()).getBytes(StandardCharsets.UTF_8));
-
-            LotInventoryItem item = new LotInventoryItem(
-                    lotUuid,
-                    lotUuid,
-                    destWarehouse,
-                    fCode.isBlank() ? lot.getCode() : fCode,
-                    lot.getTransportStatus() != null ? lot.getTransportStatus() : "Đã nhập kho đích",
-                    lot.getId() != null ? Long.toString(lot.getId()) : lot.getCode(),
-                    lot.getCode(),
-                    productName,
-                    fCode,
-                    fName,
-                    initialKg,
-                    soldKg,
-                    remainingKg,
-                    expiry,
-                    daysLeft,
-                    false,
-                    receivedAt,
-                    status
-            );
-            lotItems.add(item);
-
-            String pKey = productName.toLowerCase(Locale.ROOT);
-            groupedByProduct.computeIfAbsent(pKey, k -> new ArrayList<>()).add(item);
         }
 
         // Sort lots FEFO (earliest expiry date first, nulls last)
@@ -228,15 +295,19 @@ public class FarmerWarehouseInventoryService {
         for (Map.Entry<String, List<LotInventoryItem>> entry : groupedByProduct.entrySet()) {
             List<LotInventoryItem> pLots = entry.getValue();
             String displayName = pLots.get(0).productName();
-            Product matchingProduct = findMatchingProduct(displayName, pLots, ownerProducts, productByNameLower);
+            Product matchingProduct = entry.getKey().startsWith("SKU:")
+                    ? productById.get(entry.getKey())
+                    : findMatchingProduct(displayName, pLots, ownerProducts, productByNameLower);
+            if (matchingProduct != null) displayName = matchingProduct.getName();
             String unit = matchingProduct != null && matchingProduct.getUnit() != null ? matchingProduct.getUnit() : "kg";
             String fCode = pLots.get(0).farmCode();
             String fName = pLots.get(0).farmName();
 
-            double pInitial = round2(pLots.stream().mapToDouble(LotInventoryItem::quantityKg).sum());
-            double pAvail = round2(pLots.stream().mapToDouble(LotInventoryItem::availableKg).sum());
-            double pSold = round2(pLots.stream().mapToDouble(LotInventoryItem::reservedKg).sum());
-            int activeLotCount = (int) pLots.stream().filter(l -> l.availableKg() > 0).count();
+            double pInitial = round3(pLots.stream().mapToDouble(LotInventoryItem::quantityKg).sum());
+            double pAvail = round3(pLots.stream().mapToDouble(LotInventoryItem::availableKg).sum());
+            double pSold = round3(pLots.stream().mapToDouble(LotInventoryItem::reservedKg).sum());
+            int activeLotCount = (int) pLots.stream().filter(l -> l.availableKg() > 0)
+                    .map(LotInventoryItem::lotCode).distinct().count();
             LocalDate nearestExpiry = pLots.stream()
                     .filter(l -> l.availableKg() > 0 && l.expiryDate() != null)
                     .map(LotInventoryItem::expiryDate)
@@ -272,8 +343,35 @@ public class FarmerWarehouseInventoryService {
         productItems.sort(Comparator.comparingDouble(ProductInventoryItem::totalAvailableKg).reversed());
 
         List<MovementItem> movementItems = new ArrayList<>();
-        if (!inWarehouseLotIds.isEmpty()) {
-            for (FarmerStockMovement m : farmerStockMovementRepository.findTop50ByLotIdInOrderByOccurredAtDesc(inWarehouseLotIds)) {
+        Set<UUID> realWarehouseIdsNeeded = new HashSet<>();
+        List<StockMovement> realMovements = List.of();
+        if (stockMovementRepository != null && !realWarehouseLotIds.isEmpty()) {
+            realMovements = stockMovementRepository.findTop50ByLotIdInOrderByOccurredAtDesc(realWarehouseLotIds);
+            for (StockMovement m : realMovements) {
+                if (m.getWarehouseId() != null) realWarehouseIdsNeeded.add(m.getWarehouseId());
+            }
+        }
+        Map<UUID, Warehouse> movementWarehouses = loadWarehouses(realWarehouseIdsNeeded);
+        for (StockMovement m : realMovements) {
+            HarvestLot lot = lotByIdStr.get(m.getLotId());
+            Warehouse wh = m.getWarehouseId() != null ? movementWarehouses.get(m.getWarehouseId()) : null;
+            movementItems.add(new MovementItem(
+                    m.getId(),
+                    m.getType(),
+                    m.getLotId(),
+                    lot != null ? lot.getCode() : m.getLotId(),
+                    lot != null ? lot.getProduct() : "Nông sản",
+                    wh != null ? wh.getName() : "Kho phân phối AgriTrace",
+                    round2(m.getDeltaKg() != null ? m.getDeltaKg().doubleValue() : 0.0),
+                    round2(m.getBalanceAfterKg() != null ? m.getBalanceAfterKg().doubleValue() : 0.0),
+                    m.getActor(),
+                    m.getOccurredAt()
+            ));
+        }
+
+        var inventoryLotIds = inWarehouseLots.stream().map(HarvestLot::getId).filter(Objects::nonNull).toList();
+        if (!inventoryLotIds.isEmpty()) {
+            for (FarmerStockMovement m : farmerStockMovementRepository.findTop50ByLotIdInOrderByOccurredAtDesc(inventoryLotIds)) {
                 movementItems.add(new MovementItem(
                         m.getId(),
                         m.getType(),
@@ -288,132 +386,71 @@ public class FarmerWarehouseInventoryService {
                 ));
             }
         }
-        // Include baseline INBOUND entries from agri_harvest_lots so initial warehouse receipt is visible
-        for (LotInventoryItem lot : lotItems) {
-            if (lot.quantityKg() > 0) {
-                movementItems.add(new MovementItem(
-                        UUID.nameUUIDFromBytes(("INBOUND-" + lot.lotId()).getBytes(StandardCharsets.UTF_8)),
-                        "INBOUND",
-                        lot.lotId(),
-                        lot.lotCode(),
-                        lot.productName(),
-                        lot.warehouseName(),
-                        lot.quantityKg(),
-                        lot.quantityKg(),
-                        lot.locationName(),
-                        lot.receivedAt()
-                ));
-            }
-        }
         movementItems.sort(Comparator.comparing(MovementItem::occurredAt, Comparator.nullsLast(Comparator.reverseOrder())));
         if (movementItems.size() > 50) {
             movementItems = movementItems.subList(0, 50);
         }
 
         InventorySummary summary = new InventorySummary(
-                (int) lotItems.stream().filter(l -> l.availableKg() > 0).count(),
+                (int) lotItems.stream().filter(lot -> lot.quantityKg() > 0).map(LotInventoryItem::lotId).distinct().count(),
                 productItems.size(),
-                round2(totalInitialQty),
-                round2(totalAvailableQty),
-                round2(totalSoldQty),
+                round3(totalInitialQty),
+                round3(totalAvailableQty),
+                round3(totalReservedQty),
                 lowStockCount,
                 expiringSoonCount
         );
 
-        return new FarmerWarehouseInventoryResponse(summary, productItems, lotItems, movementItems);
+        return new FarmerWarehouseInventoryResponse(summary, productItems, lotItems, legacyLots, movementItems);
     }
 
-    /**
-     * Deducts stock directly from in-warehouse HarvestLots (agri_harvest_lots) using FEFO
-     * when a customer places an order, and persists movement history in agri_farmer_stock_movements.
-     */
     @Transactional
-    public Optional<String> deductFromWarehouseOnOrder(
-            String orderCode,
-            String productName,
-            String qtyStr,
-            String customerEmail
-    ) {
-        if (productName == null || productName.isBlank()) return Optional.empty();
-        double remainingToDeduct = parseOrderQuantity(qtyStr).doubleValue();
-        if (remainingToDeduct <= 0) return Optional.empty();
+    public void syncHarvestLotsFromWarehouse(Collection<String> lotIds) {
+        List<Long> ids = lotIds.stream()
+                .filter(id -> id != null && id.matches("[0-9]{1,18}"))
+                .map(Long::valueOf).distinct().sorted().toList();
+        if (ids.isEmpty()) return;
+        var lots = harvestLotRepository.lockByIds(ids);
+        if (lots.isEmpty()) return;
+        var balances = stockBalanceRepository.findByLotIdInOrderByExpiryDateAscReceivedAtAsc(
+                lots.stream().map(lot -> lot.getId().toString()).toList());
+        Map<String, BigDecimal> available = new HashMap<>();
+        inventory.lotViews(balances).values().forEach(row ->
+                available.merge(row.lotId(), row.availableKg(), BigDecimal::add));
+        for (HarvestLot lot : lots) {
+            BigDecimal amount = available.get(lot.getId().toString());
+            if (amount == null || Objects.equals(lot.getRemainingQty(), amount.doubleValue())) continue;
+            lot.setRemainingQty(amount.doubleValue());
+            String note = "Tồn kho khả dụng của lô " + lot.getCode() + ": "
+                    + amount.stripTrailingZeros().toPlainString() + " kg.";
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    batchEventStream.broadcastBatchChanged(lot, "WAREHOUSE_STOCK_SYNC", note, "WAREHOUSE");
+                }
+            });
+        }
+    }
 
-        List<Product> allProducts = productRepository.findAll();
-        Product orderedProduct = allProducts.stream()
-                .filter(p -> p.getName() != null && p.getName().equalsIgnoreCase(productName.trim()))
-                .findFirst()
-                .orElse(null);
-
-        List<HarvestLot> candidates = harvestLotRepository.findAllByOrderByCreatedAtDesc().stream()
-                .filter(FarmerWarehouseInventoryService::isLotInWarehouse)
-                .filter(lot -> matchesLotAndProduct(lot, productName, orderedProduct))
-                .filter(lot -> effectiveRemaining(lot) > 0)
-                .sorted(Comparator
-                        .comparing((HarvestLot l) -> parseDate(l.getExpiryDate()), Comparator.nullsLast(Comparator.naturalOrder()))
-                        .thenComparing(HarvestLot::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+    @Transactional
+    public void syncHarvestLotsForReservations(Collection<StockReservation> reservations) {
+        if (stockBalanceRepository == null || reservations == null || reservations.isEmpty()) return;
+        Set<UUID> balanceIds = reservations.stream()
+                .flatMap(r -> r.getLines().stream())
+                .map(StockReservation.Allocation::getBalanceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (balanceIds.isEmpty()) return;
+        List<String> lotIds = stockBalanceRepository.findAllById(balanceIds).stream()
+                .map(StockBalance::getLotId)
+                .filter(Objects::nonNull)
+                .distinct()
                 .toList();
-
-        if (candidates.isEmpty()) {
-            return Optional.empty();
-        }
-
-        String actor = "Đơn #" + orderCode + (customerEmail != null ? " (" + customerEmail + ")" : "");
-        String firstLotCode = null;
-        Instant now = Instant.now();
-
-        for (HarvestLot lot : candidates) {
-            if (remainingToDeduct <= 0.0001) break;
-
-            double currentRem = effectiveRemaining(lot);
-            if (currentRem <= 0) continue;
-
-            double deduct = round2(Math.min(remainingToDeduct, currentRem));
-            if (deduct <= 0) continue;
-
-            double nextRem = round2(Math.max(0.0, currentRem - deduct));
-            lot.setRemainingQty(nextRem);
-            HarvestLot savedLot = harvestLotRepository.saveAndFlush(lot);
-
-            String destWarehouse = lot.getTransportDestination() != null && !lot.getTransportDestination().isBlank()
-                    ? lot.getTransportDestination().trim()
-                    : "Kho phân phối AgriTrace";
-
-            FarmerStockMovement movement = FarmerStockMovement.builder()
-                    .lotId(savedLot.getId())
-                    .lotCode(savedLot.getCode())
-                    .productName(savedLot.getProduct())
-                    .warehouseName(destWarehouse)
-                    .type("ORDER_SALE")
-                    .deltaKg(-deduct)
-                    .balanceAfterKg(nextRem)
-                    .orderCode(orderCode)
-                    .actor(actor)
-                    .occurredAt(now)
-                    .build();
-            farmerStockMovementRepository.save(movement);
-
-            if (firstLotCode == null) {
-                firstLotCode = savedLot.getCode();
-            }
-            remainingToDeduct = round2(remainingToDeduct - deduct);
-
-            batchEventStream.broadcastBatchChanged(
-                    savedLot,
-                    "WAREHOUSE_ORDER_DEDUCT",
-                    String.format("Đơn #%s đã trừ %s kg từ lô %s (còn %s kg trong kho).",
-                            orderCode,
-                            BigDecimal.valueOf(deduct).stripTrailingZeros().toPlainString(),
-                            savedLot.getCode(),
-                            BigDecimal.valueOf(nextRem).stripTrailingZeros().toPlainString()),
-                    "ORDER"
-            );
-        }
-
-        return Optional.ofNullable(firstLotCode);
+        syncHarvestLotsFromWarehouse(lotIds);
     }
 
     /**
-     * Restores remainingQty on HarvestLots when a customer order is cancelled.
+     * Restores remainingQty on HarvestLots when a legacy-deducted customer order is cancelled.
      */
     @Transactional
     public void restoreToWarehouseOnOrderCancel(String orderCode) {
@@ -427,6 +464,9 @@ public class FarmerWarehouseInventoryService {
             if (restoreQty <= 0) continue;
 
             harvestLotRepository.findByCodeIgnoreCase(sale.getLotCode()).ifPresent(lot -> {
+                harvestLotRepository.lockByIds(List.of(lot.getId()));
+                if (!stockBalanceRepository.findByLotIdInOrderByExpiryDateAscReceivedAtAsc(
+                        List.of(lot.getId().toString())).isEmpty()) return;
                 double currentRem = effectiveRemaining(lot);
                 double nextRem = round2(currentRem + restoreQty);
                 lot.setRemainingQty(nextRem);
@@ -458,6 +498,20 @@ public class FarmerWarehouseInventoryService {
                 );
             });
         }
+    }
+
+    private Map<UUID, Warehouse> loadWarehouses(Set<UUID> ids) {
+        Map<UUID, Warehouse> map = new HashMap<>();
+        if (warehouseRepository == null || ids == null || ids.isEmpty()) return map;
+        warehouseRepository.findAllById(ids).forEach(w -> map.put(w.getId(), w));
+        return map;
+    }
+
+    private Map<UUID, StorageLocation> loadLocations(Set<UUID> ids) {
+        Map<UUID, StorageLocation> map = new HashMap<>();
+        if (storageLocationRepository == null || ids == null || ids.isEmpty()) return map;
+        storageLocationRepository.findAllById(ids).forEach(l -> map.put(l.getId(), l));
+        return map;
     }
 
     private static boolean isLotInWarehouse(HarvestLot lot) {
@@ -503,23 +557,6 @@ public class FarmerWarehouseInventoryService {
         return null;
     }
 
-    private static boolean matchesLotAndProduct(HarvestLot lot, String orderedProductName, Product orderedProduct) {
-        if (lot.getProduct() == null) return false;
-        String target = orderedProductName.trim().toLowerCase(Locale.ROOT);
-        String lotProd = lot.getProduct().trim().toLowerCase(Locale.ROOT);
-        if (lotProd.equals(target) || lotProd.contains(target) || target.contains(lotProd)) {
-            return true;
-        }
-        if (orderedProduct != null && orderedProduct.getBatchCode() != null && lot.getCode() != null) {
-            String bc = orderedProduct.getBatchCode().trim().toUpperCase(Locale.ROOT);
-            String lc = lot.getCode().trim().toUpperCase(Locale.ROOT);
-            if (bc.equals(lc) || bc.contains(lc)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private static LocalDate parseDate(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String text = raw.trim();
@@ -548,6 +585,10 @@ public class FarmerWarehouseInventoryService {
         } catch (Exception e) {
             return BigDecimal.ONE;
         }
+    }
+
+    private static double round3(double value) {
+        return Math.round(value * 1000.0) / 1000.0;
     }
 
     private static double round2(double value) {

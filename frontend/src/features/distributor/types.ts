@@ -1,6 +1,32 @@
 export type ShipmentStatus =
   "PREPARING" | "IN_TRANSIT" | "DELIVERED" | "RECEIVED" | "CANCELLED";
 
+export type OrderWarehousePreparation = {
+  status: "RESERVED" | "PARTIALLY_DISPATCHED" | "DISPATCHED" | "HANDED_OVER";
+  shipmentCodes: string[];
+  totalWarehouses?: number;
+  handedOverWarehouses?: number;
+};
+
+const preparationLabels: Record<OrderWarehousePreparation["status"], string> = {
+  RESERVED: "Đã giữ hàng FEFO",
+  PARTIALLY_DISPATCHED: "Đã xuất kho một phần",
+  DISPATCHED: "Đã xuất kho",
+  HANDED_OVER: "Đã bàn giao",
+};
+
+export function warehousePreparationLabel(preparation?: OrderWarehousePreparation) {
+  if (!preparation) return "Chờ Kho chuẩn bị hàng";
+  const multiWhSuffix =
+    (preparation.totalWarehouses ?? 0) > 1
+      ? ` (${preparation.handedOverWarehouses ?? 0}/${preparation.totalWarehouses} kho)`
+      : "";
+  const label = preparationLabels[preparation.status] + multiWhSuffix;
+  return preparation.shipmentCodes.length
+    ? label + " · " + preparation.shipmentCodes.join(", ")
+    : label;
+}
+
 export type TrackingEvent = {
   id?: string | number;
   location: string;
@@ -32,6 +58,9 @@ export type DistributorShipment = {
   vehicleNumber: string;
   origin: string;
   destination: string;
+  destinationWarehouseId?: string;
+  plannedQuantityKg?: number;
+  receivedQuantityKg?: number;
   productSummary: string;
   lotCode: string;
   temperatureC: number;
@@ -42,6 +71,7 @@ export type DistributorShipment = {
   createdAt?: string;
   trackingEvents: TrackingEvent[];
   receipt?: ShipmentReceipt;
+  warehousePreparation?: Record<string, OrderWarehousePreparation>;
 };
 
 export type CreateShipmentInput = Pick<
@@ -53,6 +83,8 @@ export type CreateShipmentInput = Pick<
   | "vehicleNumber"
   | "origin"
   | "destination"
+  | "destinationWarehouseId"
+  | "plannedQuantityKg"
   | "productSummary"
   | "lotCode"
   | "temperatureC"

@@ -1193,9 +1193,19 @@ function ProductsContent() {
                             <span className="text-stone-400">({p.reviews} đánh giá)</span>
                           </div>
 
-                          <span className="font-mono text-[10px] text-[#166534] font-bold bg-emerald-50/80 px-2 py-0.5 rounded border border-emerald-200">
-                            CÒN {p.stockLeft} {p.unit || "KG"}
-                          </span>
+                          {p.stockLeft <= 0 ? (
+                            <span className="font-mono text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                              HẾT HÀNG (0)
+                            </span>
+                          ) : p.stockSource === "FARM" ? (
+                            <span className="font-mono text-[10px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                              TẠI VƯỜN: {p.stockLeft} {p.unit || "KG"}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[10px] text-[#166534] font-bold bg-emerald-50/80 px-2 py-0.5 rounded border border-emerald-200">
+                              KHO LẠNH: {p.stockLeft} {p.unit || "KG"}
+                            </span>
+                          )}
                         </div>
 
                         {/* Price Section */}
@@ -1423,9 +1433,19 @@ function ProductsContent() {
                       <span className="text-gray-500">
                         ({selectedProduct.reviews || 25} đánh giá của người mua)
                       </span>
-                      <span className="text-emerald-700 font-semibold text-[11px] ml-auto">
-                        ● Còn hàng
-                      </span>
+                      {selectedProduct.stockLeft <= 0 ? (
+                        <span className="text-rose-600 font-semibold text-[11px] ml-auto">
+                          ● Hết hàng
+                        </span>
+                      ) : selectedProduct.stockSource === "FARM" ? (
+                        <span className="text-amber-700 font-semibold text-[11px] ml-auto">
+                          ● Sẵn tại vườn ({selectedProduct.stockLeft} {selectedProduct.unit})
+                        </span>
+                      ) : (
+                        <span className="text-emerald-700 font-semibold text-[11px] ml-auto">
+                          ● Sẵn kho lạnh ({selectedProduct.stockLeft} {selectedProduct.unit})
+                        </span>
+                      )}
                     </div>
                   </div>
 
