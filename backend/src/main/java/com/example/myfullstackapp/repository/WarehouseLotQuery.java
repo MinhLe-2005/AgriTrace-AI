@@ -1,6 +1,7 @@
 package com.example.myfullstackapp.repository;
 
 import com.example.myfullstackapp.dto.warehouse.WarehouseOperations.LotSummary;
+import com.example.myfullstackapp.entity.Warehouse;
 import com.example.myfullstackapp.exception.*;
 
 import lombok.RequiredArgsConstructor;
@@ -20,7 +21,8 @@ import java.util.*;
 public class WarehouseLotQuery {
     private final JdbcTemplate jdbc;
     private static final String SELECT =
-            "select id,product,code,expiry_date,qty,unit,status from agri_harvest_lots";
+            "select id, coalesce('SKU:' || nullif(to_jsonb(l)->>'product_id', ''), product) as product_key,"
+                    + " product, code, expiry_date, qty, unit, status from agri_harvest_lots l";
 
     /** Optional Farmer metadata, read in batches without altering its schema. */
     public Map<String, LocalDate> harvestDates(Collection<String> ids) {
@@ -96,12 +98,12 @@ public class WarehouseLotQuery {
                             var lot =
                                     map(
                                             Long.toString(rs.getLong("id")),
-                                            rs.getString("product"),
+                                            rs.getString("product_key"),
                                             rs.getString("code"),
                                             rs.getString("expiry_date"),
                                             rs.getString("qty"),
                                             rs.getString("unit"),
-                                            rs.getString("status"));
+                                            rs.getString("status"), rs.getString("product"));
                             result.put(lot.id(), lot);
                         },
                         batch.toArray());
@@ -131,12 +133,12 @@ public class WarehouseLotQuery {
                             (rs, n) ->
                                     map(
                                             Long.toString(rs.getLong("id")),
-                                            rs.getString("product"),
+                                            rs.getString("product_key"),
                                             rs.getString("code"),
                                             rs.getString("expiry_date"),
                                             rs.getString("qty"),
                                             rs.getString("unit"),
-                                            rs.getString("status")),
+                                            rs.getString("status"), rs.getString("product")),
                             numericId);
             return rows.stream()
                     .findFirst()
@@ -150,18 +152,25 @@ public class WarehouseLotQuery {
     }
 
     public LotSummary eligibleByCode(String code) {
+        return eligibleByCode(code, null);
+    }
+
+    public LotSummary eligibleByCode(String code, Warehouse warehouse) {
         var matches = jdbc.query(
                 SELECT + " where lower(code)=lower(?) order by id limit 2",
-                (rs, n) -> map(rs.getString("id"), rs.getString("product"), rs.getString("code"),
-                        rs.getString("expiry_date"), rs.getString("qty"), rs.getString("unit"), rs.getString("status")),
+                (rs, n) -> map(rs.getString("id"), rs.getString("product_key"), rs.getString("code"),
+                        rs.getString("expiry_date"), rs.getString("qty"), rs.getString("unit"), rs.getString("status"), rs.getString("product")),
                 code.trim());
         if (matches.isEmpty()) throw new ResourceNotFoundException("Không tìm thấy lô mang mã này.");
-        if (matches.size() > 1) throw new ConflictException("Mã lô bị trùng. Hãy đối chiếu lại với nông trại.");
+        if (matches.size() > 1) throw new ConflictException("Mã lô bị trùng. Hãy đối chiếu với nông trại.");
         var lot = matches.getFirst();
         if (!"APPROVED".equals(lot.status())) throw new ConflictException("Lô chưa được duyệt nhập kho.");
         if (lot.expiryDate().isBefore(com.example.myfullstackapp.service.InventoryService.today()))
             throw new ConflictException("Lô đã hết hạn sử dụng.");
-        return lot;
+        var enriched = enrichWithLogistics(List.of(lot), warehouse).getFirst();
+        if (enriched.remainingReceivableKg() != null && enriched.remainingReceivableKg().signum() == 0)
+            throw new ConflictException("Lô đã được nhập đủ số lượng.");
+        return enriched;
     }
 
     public List<LotSummary> approved() {
@@ -169,44 +178,195 @@ public class WarehouseLotQuery {
     }
 
     /**
-     * Truy vấn các lô đã duyệt xuất kho còn hạn sử dụng.
-     * Nếu có từ khóa {@code q}, lọc trực tiếp bằng SQL theo mã lô hoặc tên sản phẩm trước khi giới hạn 200 dòng.
+     * Tìm các lô đã duyệt, còn hạn và chưa được nhập đủ.
+     * Tìm theo mã lô hoặc tên sản phẩm khi có từ khóa.
      */
     public List<LotSummary> approved(String q) {
+        return approved(q, null);
+    }
+
+    public List<LotSummary> approved(String q, Warehouse warehouse) {
         try {
             String keyword = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
-            String sql;
-            Object[] params;
-            if (keyword.isEmpty()) {
-                sql = SELECT + " where status=? order by id desc limit 200";
-                params = new Object[] {"Đã duyệt xuất kho"};
-            } else {
-                String pattern = "%" + keyword + "%";
-                sql = SELECT + " where status=? and (lower(code) like ? or lower(product) like ?) order by id desc limit 200";
-                params = new Object[] {"Đã duyệt xuất kho", pattern, pattern};
+            String pattern = "%" + keyword + "%";
+            LocalDate today = com.example.myfullstackapp.service.InventoryService.today();
+            List<LotSummary> eligible = new ArrayList<>();
+            long before = Long.MAX_VALUE;
+            while (eligible.size() < 200) {
+                record RawApprovedRow(String id, String productKey, String code, String expiry,
+                        String qty, String unit, String status, String product) {}
+                var rawRows = jdbc.query(SELECT + """
+                         where status=? and id<? and (?='' or lower(code) like ? or lower(product) like ?)
+                         order by id desc limit 200
+                        """, (rs, n) -> new RawApprovedRow(
+                        rs.getString("id"), rs.getString("product_key"), rs.getString("code"),
+                        rs.getString("expiry_date"), rs.getString("qty"), rs.getString("unit"), rs.getString("status"), rs.getString("product")),
+                        "Đã duyệt xuất kho", before, keyword, pattern, pattern);
+                var page = new ArrayList<LotSummary>(rawRows.size());
+                for (var raw : rawRows) {
+                    try {
+                        page.add(map(raw.id(), raw.productKey(), raw.code(), raw.expiry(),
+                                raw.qty(), raw.unit(), raw.status(), raw.product()));
+                    } catch (WarehouseIntegrationException ignoredUnconvertibleLot) {
+                        // Isolate legacy/unconvertible lots so valid lots remain receivable.
+                    }
+                }
+                var candidates = page.stream().filter(lot -> !lot.expiryDate().isBefore(today)).toList();
+                for (var lot : enrichWithLogistics(candidates, warehouse)) {
+                    if (lot.remainingReceivableKg() == null || lot.remainingReceivableKg().signum() > 0)
+                        eligible.add(lot);
+                }
+                if (rawRows.size() < 200) break;
+                before = Long.parseLong(rawRows.getLast().id());
             }
-            LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
-            return jdbc
-                    .query(
-                            sql,
-                            (rs, n) ->
-                                    map(
-                                            Long.toString(rs.getLong("id")),
-                                            rs.getString("product"),
-                                            rs.getString("code"),
-                                            rs.getString("expiry_date"),
-                                            rs.getString("qty"),
-                                            rs.getString("unit"),
-                                            rs.getString("status")),
-                            params)
-                    .stream()
-                    .filter(l -> !l.expiryDate().isBefore(today))
-                    .toList();
+            return eligible.stream().limit(200).toList();
         } catch (DataAccessException ex) {
             throw new WarehouseIntegrationException(
                     "Farmer lot schema is not available. Integrate the Farmer module before"
                             + " receiving stock.");
         }
+    }
+
+    private List<LotSummary> enrichWithLogistics(List<LotSummary> lots, Warehouse warehouse) {
+        if (lots.isEmpty()) return lots;
+        List<String> lotIds = lots.stream().map(LotSummary::id).distinct().toList();
+        List<String> lowerCodes = lots.stream()
+                .map(LotSummary::lotCode)
+                .filter(c -> c != null && !c.isBlank())
+                .map(c -> c.trim().toLowerCase(Locale.ROOT))
+                .distinct()
+                .toList();
+
+        Map<String, BigDecimal> receivedByLotId = new HashMap<>();
+        if (hasTable("wh_stock_movements")) {
+            for (int offset = 0; offset < lotIds.size(); offset += 500) {
+                var batch = lotIds.subList(offset, Math.min(lotIds.size(), offset + 500));
+                jdbc.query(
+                        "select lot_id, coalesce(sum(delta_kg), 0) as received_kg from wh_stock_movements"
+                                + " where type='INBOUND' and lot_id in ("
+                                + String.join(",", Collections.nCopies(batch.size(), "?"))
+                                + ") group by lot_id",
+                        rs -> {
+                            receivedByLotId.put(rs.getString("lot_id"), rs.getBigDecimal("received_kg"));
+                        },
+                        batch.toArray());
+            }
+        }
+
+        Map<String, String> transportStatusByLotId = new HashMap<>();
+        if (hasTable("agri_harvest_lots")) {
+            for (int offset = 0; offset < lotIds.size(); offset += 500) {
+                var batch = lotIds.subList(offset, Math.min(lotIds.size(), offset + 500));
+                jdbc.query(
+                        "select id::text as lot_id, to_jsonb(l)->>'transport_status' as transport_status"
+                                + " from agri_harvest_lots l where id::text in ("
+                                + String.join(",", Collections.nCopies(batch.size(), "?"))
+                                + ")",
+                        rs -> {
+                            String ts = rs.getString("transport_status");
+                            if (ts != null && !ts.isBlank()) {
+                                transportStatusByLotId.put(rs.getString("lot_id"), ts.trim());
+                            }
+                        },
+                        batch.toArray());
+            }
+        }
+
+        record InboundShipment(String code, String status, BigDecimal remainingKg) {}
+        Map<String, InboundShipment> shipmentByLotCode = new HashMap<>();
+        Map<String, BigDecimal> outstandingByLot = new HashMap<>();
+        Map<String, BigDecimal> receivableAtWarehouse = new HashMap<>();
+        Set<String> ambiguous = new HashSet<>();
+        if (!lowerCodes.isEmpty() && hasTable("agri_shipments")) {
+            for (int offset = 0; offset < lowerCodes.size(); offset += 500) {
+                var batch = lowerCodes.subList(offset, Math.min(lowerCodes.size(), offset + 500));
+                var params = new ArrayList<Object>();
+                String matchesWarehouse = "true";
+                if (warehouse != null) {
+                    params.add(warehouse.getId());
+                    params.add(warehouse.getName());
+                    matchesWarehouse = "((to_jsonb(s)->>'destination_warehouse_id')::uuid=?"
+                            + " or (to_jsonb(s)->>'destination_warehouse_id' is null"
+                            + " and lower(trim(s.destination))=lower(trim(?))))";
+                }
+                params.addAll(batch);
+                jdbc.query(
+                        "select lower(lot_code) as lot_key, shipment_code, status,"
+                                + " (to_jsonb(s)->>'planned_quantity_kg')::numeric"
+                                + " - coalesce((to_jsonb(s)->>'received_quantity_kg')::numeric, 0) as remaining_kg,"
+                                + " " + matchesWarehouse + " as matches_warehouse"
+                                + " from agri_shipments s"
+                                + " where lot_code is not null and upper(status) in ('PREPARING','IN_TRANSIT','DELIVERED')"
+                                + " and nullif(trim(order_codes), '') is null"
+                                + " and not exists (select 1 from wh_documents d where d.handover_shipment_id=s.id"
+                                + " and (d.type='OUTBOUND' or (d.type='TRANSFER' and d.status<>'CANCELLED')))"
+                                + " and lower(lot_code) in ("
+                                + String.join(",", Collections.nCopies(batch.size(), "?"))
+                                + ")",
+                        rs -> {
+                            String key = rs.getString("lot_key");
+                            BigDecimal remainingKg = rs.getBigDecimal("remaining_kg");
+                            if (remainingKg != null) outstandingByLot.merge(key, remainingKg, BigDecimal::add);
+                            String status = rs.getString("status");
+                            if (!rs.getBoolean("matches_warehouse") || "PREPARING".equalsIgnoreCase(status)) return;
+                            if (remainingKg != null) receivableAtWarehouse.merge(key, remainingKg, BigDecimal::add);
+                            if (shipmentByLotCode.putIfAbsent(key,
+                                    new InboundShipment(rs.getString("shipment_code"), status, remainingKg)) != null)
+                                ambiguous.add(key);
+                        },
+                        params.toArray());
+            }
+        }
+        ambiguous.forEach(shipmentByLotCode::remove);
+
+        return lots.stream()
+                .map(lot -> {
+                    BigDecimal initialKg = initialKg(lot);
+                    BigDecimal received = receivedByLotId.getOrDefault(lot.id(), BigDecimal.ZERO);
+                    BigDecimal remaining = initialKg == null ? null : initialKg.subtract(received).max(BigDecimal.ZERO);
+                    String transportStatus = transportStatusByLotId.get(lot.id());
+                    String codeKey = lot.lotCode() == null ? null : lot.lotCode().trim().toLowerCase(Locale.ROOT);
+                    InboundShipment shipment = codeKey == null ? null : shipmentByLotCode.get(codeKey);
+                    if (shipment != null && shipment.remainingKg() != null)
+                        remaining = remaining == null ? shipment.remainingKg() : remaining.min(shipment.remainingKg());
+                    else if (warehouse != null && remaining != null && codeKey != null) {
+                        BigDecimal unassigned = remaining.subtract(outstandingByLot.getOrDefault(codeKey, BigDecimal.ZERO))
+                                .max(BigDecimal.ZERO);
+                        remaining = unassigned.add(receivableAtWarehouse.getOrDefault(codeKey, BigDecimal.ZERO));
+                    }
+                    return new LotSummary(
+                            lot.id(),
+                            lot.productId(),
+                            lot.lotCode(),
+                            lot.expiryDate(),
+                            lot.initialQuantity(),
+                            lot.unit(),
+                            lot.status(),
+                            received,
+                            remaining,
+                            transportStatus,
+                            shipment == null ? null : shipment.code(),
+                            shipment == null ? null : shipment.status(), lot.productName());
+                })
+                .toList();
+    }
+
+    private boolean hasTable(String tableName) {
+        try {
+            return Boolean.TRUE.equals(jdbc.queryForObject("select to_regclass(?) is not null", Boolean.class, tableName));
+        } catch (DataAccessException ex) {
+            return false;
+        }
+    }
+
+    public static BigDecimal initialKg(LotSummary lot) {
+        if (lot.initialQuantity() == null || lot.unit() == null) return null;
+        return switch (lot.unit().trim().toUpperCase(Locale.ROOT)) {
+            case "KG" -> lot.initialQuantity();
+            case "T", "TON", "TONNE" -> lot.initialQuantity().multiply(new BigDecimal("1000"));
+            case "G" -> lot.initialQuantity().movePointLeft(3);
+            default -> null;
+        };
     }
 
     static LotSummary map(
@@ -217,6 +377,11 @@ public class WarehouseLotQuery {
             String qty,
             String unit,
             String status) {
+        return map(id, product, code, expiry, qty, unit, status, product);
+    }
+
+    private static LotSummary map(String id, String product, String code, String expiry,
+            String qty, String unit, String status, String productName) {
         LocalDate expiryDate;
         try {
             expiryDate = LocalDate.parse(expiry, DateTimeFormatter.ISO_LOCAL_DATE);
@@ -241,11 +406,19 @@ public class WarehouseLotQuery {
         BigDecimal initial = new BigDecimal(qty.trim());
         if (initial.signum() <= 0 || product == null || product.isBlank())
             throw new WarehouseIntegrationException("Lot quantity and product must be present");
+        String rawUnit = unit == null ? "" : unit.trim().toLowerCase(Locale.ROOT);
+        var packaged = java.util.regex.Pattern
+                .compile("^(?:[\\p{L}]+\\s+)?(\\d+(?:[.,]\\d+)?)\\s*(kg|g|gam|t|ton|tonne|tấn)$")
+                .matcher(rawUnit);
+        if (packaged.matches()) {
+            initial = initial.multiply(new BigDecimal(packaged.group(1).replace(',', '.')));
+            rawUnit = packaged.group(2);
+        }
         String weightUnit =
-                switch (unit == null ? "" : unit.trim().toLowerCase(Locale.ROOT)) {
+                switch (rawUnit) {
                     case "kg" -> "KG";
-                    case "g" -> "G";
-                    case "t", "ton", "tấn" -> "T";
+                    case "g", "gam" -> "G";
+                    case "t", "ton", "tonne", "tấn" -> "T";
                     default ->
                             throw new WarehouseIntegrationException(
                                     "Lot "
@@ -261,6 +434,7 @@ public class WarehouseLotQuery {
                 expiryDate,
                 initial,
                 weightUnit,
-                "Đã duyệt xuất kho".equals(status) ? "APPROVED" : "PENDING");
+                "Đã duyệt xuất kho".equals(status) ? "APPROVED" : "PENDING",
+                null, null, null, null, null, productName);
     }
 }

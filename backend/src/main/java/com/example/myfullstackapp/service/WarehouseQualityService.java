@@ -18,6 +18,7 @@ public class WarehouseQualityService {
     private final InventoryService inventory;
     private final StockBalanceRepository balances;
     private final QualityInspectionRepository inspections;
+    private final FarmerWarehouseInventoryService farmerInventory;
 
     @Transactional
     public InspectionView inspect(UUID warehouseId, InspectionInput input, String actor) {
@@ -25,6 +26,7 @@ public class WarehouseQualityService {
         var balance = inventory.balance(warehouseId, input.balanceId());
         balance.setHeld(input.held());
         balances.saveAndFlush(balance);
+        farmerInventory.syncHarvestLotsFromWarehouse(List.of(balance.getLotId()));
         var inspection = new QualityInspection();
         inspection.setWarehouseId(warehouseId);
         inspection.setBalanceId(balance.getId());

@@ -33,6 +33,7 @@ class DistributorShipmentServiceTest {
     private OrderRepository orders;
     private DistributorNotificationService notifications;
     private DistributorShipmentService service;
+    private com.example.myfullstackapp.repository.WarehouseOrderQuery warehouseOrders;
 
     @BeforeEach
     void setUp() {
@@ -41,9 +42,68 @@ class DistributorShipmentServiceTest {
         receipts = mock(ShipmentReceiptRepository.class);
         orders = mock(OrderRepository.class);
         notifications = mock(DistributorNotificationService.class);
-        service = new DistributorShipmentService(shipments, trackingEvents, receipts, orders, mock(HarvestLotRepository.class), mock(ApplicationEventPublisher.class), notifications);
+        warehouseOrders = mock(com.example.myfullstackapp.repository.WarehouseOrderQuery.class);
+        service = new DistributorShipmentService(shipments, trackingEvents, receipts, orders, mock(HarvestLotRepository.class), mock(ApplicationEventPublisher.class), notifications,
+                warehouseOrders, mock(com.example.myfullstackapp.repository.WarehouseDocumentRepository.class),
+                mock(com.example.myfullstackapp.repository.WarehouseRepository.class),
+                mock(com.example.myfullstackapp.repository.WarehouseLotQuery.class),
+                mock(com.example.myfullstackapp.repository.StockMovementRepository.class));
         when(trackingEvents.findByShipmentIdOrderByEventTimeAsc(any())).thenReturn(List.of());
         when(receipts.findByShipmentId(any())).thenReturn(Optional.empty());
+    }
+
+    @Test
+    void customerShipmentCannotDepartBeforeWarehouseHandover() {
+        var order = Order.builder().id(10L).orderCode("ORDER-10").status("CONFIRMED").paymentMethod("COD").build();
+        var shipment = Shipment.builder().id(1L).shipmentCode("SHIP-1").orderCodes("ORDER-10")
+                .distributorEmail("distributor@example.com").status("PREPARING").build();
+        when(shipments.findByCodeForUpdate("SHIP-1")).thenReturn(Optional.of(shipment));
+        when(orders.findAllByOrderCodeInForUpdate(List.of("ORDER-10"))).thenReturn(List.of(order));
+        var departure = new UpdateShipmentStatusRequest("IN_TRANSIT", "Warehouse", null, null, null, null, null, null, null);
+
+        assertThrows(ConflictException.class,
+                () -> service.updateStatus("SHIP-1", departure, "distributor@example.com", false));
+        assertEquals("CONFIRMED", order.getStatus());
+        assertEquals("PREPARING", shipment.getStatus());
+        verify(trackingEvents, never()).save(any());
+
+        when(warehouseOrders.hasCompleteHandover(10L, 1L)).thenReturn(true);
+        service.updateStatus("SHIP-1", departure, "distributor@example.com", false);
+        assertEquals("SHIPPING", order.getStatus());
+    }
+
+    @Test
+    void deliveringShipmentDoesNotReopenCancelledOrder() {
+        var order = Order.builder().id(10L).orderCode("ORDER-10").status("CANCELLED").build();
+        var shipment = Shipment.builder().id(1L).shipmentCode("SHIP-1").orderCodes("ORDER-10")
+                .distributorEmail("distributor@example.com").status("IN_TRANSIT").build();
+        when(shipments.findByCodeForUpdate("SHIP-1")).thenReturn(Optional.of(shipment));
+        when(orders.findAllByOrderCodeInForUpdate(List.of("ORDER-10"))).thenReturn(List.of(order));
+        service.updateStatus("SHIP-1",
+                new UpdateShipmentStatusRequest("DELIVERED", "Customer", null, null, null, null, null, null, null),
+                "distributor@example.com", false);
+        assertEquals("CANCELLED", order.getStatus());
+        assertEquals("DELIVERED", shipment.getStatus());
+    }
+
+    @Test
+    void recordsWarehouseHandoverThenClosesReceiptOnlyOnce() {
+        Shipment shipment = Shipment.builder().id(1L).shipmentCode("SHIP-1")
+                .distributorEmail("distributor@example.com").status("IN_TRANSIT").build();
+
+        service.recordWarehouseHandover(shipment, "Kho A", "BB-1", List.of("LOT-1"));
+        assertEquals("LOT-1", shipment.getLotCode());
+        assertEquals("IN_TRANSIT", shipment.getStatus());
+        verify(trackingEvents).save(argThat(event -> event.getNote().contains("BB-1")));
+
+        service.recordWarehouseReceipt(shipment, "Kho B", "Đã nhận đủ");
+        service.recordWarehouseReceipt(shipment, "Kho B", "Đã nhận đủ");
+
+        assertEquals("RECEIVED", shipment.getStatus());
+        verify(trackingEvents).save(argThat(event ->
+                "RECEIVED".equals(event.getStatus()) && "Kho B".equals(event.getLocation())));
+        verify(notifications, times(2)).notifyDistributor(eq("distributor@example.com"),
+                eq(DistributorNotificationType.SHIPMENT_UPDATED), anyString(), anyString(), eq("SHIP-1"));
     }
 
     @Test
@@ -51,7 +111,7 @@ class DistributorShipmentServiceTest {
         Shipment shipment = Shipment.builder().id(1L).shipmentCode("SHIP-1").distributorEmail("distributor@example.com")
                 .status("IN_TRANSIT").driverName("Driver").vehicleNumber("51A-123.45").origin("A").destination("B")
                 .productSummary("Produce").build();
-        when(shipments.findByShipmentCodeIgnoreCase("SHIP-1")).thenReturn(Optional.of(shipment));
+        when(shipments.findByCodeForUpdate("SHIP-1")).thenReturn(Optional.of(shipment));
 
         service.addTrackingEvent("SHIP-1", new CreateTrackingEventRequest(
                 "Toll station", 4.1, 82.0, "ON_SCHEDULE", "Cold chain stable", 10.762622, 106.660172, 15.0), "distributor@example.com", false);
@@ -68,7 +128,7 @@ class DistributorShipmentServiceTest {
         Shipment shipment = Shipment.builder().id(1L).shipmentCode("SHIP-1").distributorEmail("distributor@example.com")
                 .status("IN_TRANSIT").driverName("Driver").vehicleNumber("51A-123.45").origin("A").destination("B")
                 .productSummary("Produce").build();
-        when(shipments.findByShipmentCodeIgnoreCase("SHIP-1")).thenReturn(Optional.of(shipment));
+        when(shipments.findByCodeForUpdate("SHIP-1")).thenReturn(Optional.of(shipment));
 
         assertThrows(IllegalArgumentException.class, () -> service.updateStatus("SHIP-1",
                 new UpdateShipmentStatusRequest("IN_TRANSIT", "Toll station", 4.1, null, "Position ping", null, null, null, null),
@@ -85,7 +145,7 @@ class DistributorShipmentServiceTest {
                 .location("GPS: 10.762622, 106.660172").temperatureC(4.5).latitude(10.762622).longitude(106.660172)
                 .accuracyMeters(15.0).status("IN_TRANSIT").note("Vị trí GPS trực tiếp từ thiết bị tài xế.")
                 .eventTime(Instant.now().minusSeconds(10)).build();
-        when(shipments.findByShipmentCodeIgnoreCase("SHIP-1")).thenReturn(Optional.of(shipment));
+        when(shipments.findByCodeForUpdate("SHIP-1")).thenReturn(Optional.of(shipment));
         when(trackingEvents.findFirstByShipmentIdAndLatitudeIsNotNullAndLongitudeIsNotNullOrderByEventTimeDesc(1L))
                 .thenReturn(Optional.of(previousGps));
         when(trackingEvents.findByShipmentIdOrderByEventTimeAsc(1L)).thenReturn(List.of(previousGps));
@@ -134,7 +194,7 @@ class DistributorShipmentServiceTest {
         Shipment shipment = Shipment.builder().id(1L).shipmentCode("SHIP-1").distributorEmail("distributor@example.com")
                 .status("PREPARING").driverName("Driver").vehicleNumber("51A-123.45").origin("A").destination("B")
                 .productSummary("Produce").build();
-        when(shipments.findByShipmentCodeIgnoreCase("SHIP-1")).thenReturn(Optional.of(shipment));
+        when(shipments.findByCodeForUpdate("SHIP-1")).thenReturn(Optional.of(shipment));
 
         service.updateStatus("SHIP-1", new UpdateShipmentStatusRequest(
                 "IN_TRANSIT", "Warehouse", 4.0, null, null, null, null, null, null),
@@ -142,5 +202,50 @@ class DistributorShipmentServiceTest {
 
         verify(notifications).notifyAdmins(DistributorNotificationType.STATUS_UPDATED,
                 "Distributor đã cập nhật trạng thái", "Chuyến SHIP-1 đã chuyển sang trạng thái IN_TRANSIT.", "SHIP-1");
+    }
+
+    @Test
+    void supportsMultiWarehouseSplitShipmentsWithoutPrematurelyCompletingOrder() {
+        Order order = Order.builder()
+                .id(77L)
+                .orderCode("ORD-SPLIT")
+                .status("SHIPPING")
+                .distributorEmail("distributor@example.com")
+                .shipmentCode("SHIP-DONG")
+                .build();
+        when(shipments.findByShipmentCodeIgnoreCase(any())).thenReturn(Optional.empty());
+        when(orders.findAllByOrderCodeInForUpdate(List.of("ORD-SPLIT"))).thenReturn(List.of(order));
+        when(shipments.existsLegacyShipmentForOrderCode("ORD-SPLIT")).thenReturn(true);
+        when(shipments.countActiveShipmentsForOrderCode("ORD-SPLIT")).thenReturn(1);
+        when(warehouseOrders.countReservedWarehouses(77L)).thenReturn(2);
+        when(shipments.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        CreateShipmentRequest secondReq = new CreateShipmentRequest("SHIP-TAY", List.of("ORD-SPLIT"), "Driver 2",
+                "0901112222", "51C-888.99", "Kho Tây", "Customer", "Produce part 2", null, 4.0, null, null, null);
+        var created = service.create(secondReq, "distributor@example.com", false);
+        assertEquals("SHIP-TAY", created.shipmentCode());
+        assertEquals("SHIP-DONG", order.getShipmentCode());
+
+        // Delivering SHIP-DONG keeps order in SHIPPING while Kho Tây portion is still pending
+        Shipment shipDong = Shipment.builder().id(1L).shipmentCode("SHIP-DONG").orderCodes("ORD-SPLIT")
+                .distributorEmail("distributor@example.com").status("IN_TRANSIT").build();
+        when(shipments.findByCodeForUpdate("SHIP-DONG")).thenReturn(Optional.of(shipDong));
+        when(warehouseOrders.hasUndeliveredWarehousePortions(77L, 1L)).thenReturn(true);
+
+        service.updateStatus("SHIP-DONG",
+                new UpdateShipmentStatusRequest("DELIVERED", "Customer", 4.0, null, null, null, null, null, null),
+                "distributor@example.com", false);
+        assertEquals("SHIPPING", order.getStatus());
+
+        // Delivering SHIP-TAY completes the entire order
+        Shipment shipTay = Shipment.builder().id(2L).shipmentCode("SHIP-TAY").orderCodes("ORD-SPLIT")
+                .distributorEmail("distributor@example.com").status("IN_TRANSIT").build();
+        when(shipments.findByCodeForUpdate("SHIP-TAY")).thenReturn(Optional.of(shipTay));
+        when(warehouseOrders.hasUndeliveredWarehousePortions(77L, 2L)).thenReturn(false);
+
+        service.updateStatus("SHIP-TAY",
+                new UpdateShipmentStatusRequest("DELIVERED", "Customer", 4.0, null, null, null, null, null, null),
+                "distributor@example.com", false);
+        assertEquals("DELIVERED", order.getStatus());
     }
 }

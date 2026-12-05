@@ -28,6 +28,11 @@ public class StockReservationController {
     private final StockReservationService reservations;
     private final WarehouseWeightService weights;
 
+    @GetMapping("/eligible-orders/expired-paid")
+    public ApiResponse<List<EligibleOrder>> expiredPaidOrders(@PathVariable UUID warehouseId) {
+        return ApiResponse.ok("Paid orders awaiting stock", reservations.expiredPaidOrders(warehouseId));
+    }
+
     @GetMapping("/eligible-orders/lookup")
     public ApiResponse<EligibleOrder> lookupOrder(
             @PathVariable UUID warehouseId, @RequestParam @NotBlank @Size(max = 64) String reference) {

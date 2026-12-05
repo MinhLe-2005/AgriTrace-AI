@@ -36,7 +36,13 @@ public final class WarehouseOperations {
             UUID reservationId,
             @Size(max = 500) String note,
             @NotEmpty @Size(max = 100) List<@Valid LineInput> lines,
-            Boolean inTransit) {
+            Boolean inTransit,
+            @Size(max = 64) String shipmentCode) {
+        public DocumentInput(UUID targetWarehouseId, UUID reservationId, String note,
+                List<@Valid LineInput> lines, Boolean inTransit) {
+            this(targetWarehouseId, reservationId, note, lines, inTransit, null);
+        }
+
         public DocumentInput(
                 UUID targetWarehouseId,
                 UUID reservationId,
@@ -172,6 +178,12 @@ public final class WarehouseOperations {
         public HandoverInput(String reference) { this(reference, null); }
     }
 
+    public record QuickOutboundHandoverInput(
+            @NotNull UUID reservationId,
+            @Size(max = 150) String reference,
+            @Size(max = 64) String shipmentCode,
+            @Size(max = 500) String note) {}
+
     public record RuleInput(
             @Min(0) @Max(365) int expiryWarningDays,
             @Min(1) @Max(3650) int staleDays,
@@ -226,5 +238,22 @@ public final class WarehouseOperations {
             LocalDate expiryDate,
             BigDecimal initialQuantity,
             String unit,
-            String status) {}
+            String status,
+            BigDecimal receivedKg,
+            BigDecimal remainingReceivableKg,
+            String transportStatus,
+            String shipmentCode,
+            String shipmentStatus,
+            String productName) {
+        public LotSummary(
+                String id,
+                String productId,
+                String lotCode,
+                LocalDate expiryDate,
+                BigDecimal initialQuantity,
+                String unit,
+                String status) {
+            this(id, productId, lotCode, expiryDate, initialQuantity, unit, status, null, null, null, null, null, productId);
+        }
+    }
 }

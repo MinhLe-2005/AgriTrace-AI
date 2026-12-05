@@ -37,6 +37,11 @@ export function WarehouseOrderReservation({
     enabled: !!searched,
     retry: false,
   });
+  const expiredPaid = useQuery({
+    queryKey: ["warehouse", warehouseId, "expired-paid-orders"],
+    queryFn: () => warehouseService.expiredPaidOrders(warehouseId),
+    retry: false,
+  });
   const matched = searched === reference.trim() && !!searched;
 
   function search(event: FormEvent) {
@@ -54,6 +59,22 @@ export function WarehouseOrderReservation({
         if (!busy) close();
       }}
     >
+      {(expiredPaid.data ?? []).length > 0 && (
+        <div className="mb-3 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+          <p className="text-sm font-semibold text-amber-900">Đơn đã thanh toán cần giữ lại hàng</p>
+          <div className="flex flex-wrap gap-2">
+            {expiredPaid.data?.map((entry) => (
+              <Button key={entry.id} type="button" size="sm" variant="secondary" disabled={busy}
+                onClick={() => { setReference(entry.orderCode); setSearched(entry.orderCode); }}>
+                {entry.orderCode}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {expiredPaid.isError && (
+        <p role="alert" className="mb-3 text-sm text-rose-700">Không tải được danh sách đơn cần giữ lại hàng.</p>
+      )}
       <form className="flex items-end gap-2" onSubmit={search}>
         <label className="block flex-1 space-y-1 text-sm">
           <span className="font-medium">Mã đơn hoặc ID</span>
@@ -68,7 +89,7 @@ export function WarehouseOrderReservation({
               required
               maxLength={64}
               className="pl-9 font-mono-code"
-              placeholder="VD: AGRI-1234 hoặc DEMO-..."
+              placeholder="Mã đơn"
               value={reference}
               disabled={busy}
               onChange={(event) => setReference(event.target.value)}

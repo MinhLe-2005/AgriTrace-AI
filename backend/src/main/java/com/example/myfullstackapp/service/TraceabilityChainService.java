@@ -74,6 +74,7 @@ public class TraceabilityChainService {
                 if (shipment == null) continue;
                 var tracking = events.getOrDefault(shipment.getId(), List.of()).stream()
                         .filter(e -> e.getEventTime() != null && !e.getEventTime().isBefore(dispatch.handedOverAt()))
+                        .filter(e -> !DistributorShipmentService.isSampleGps(e.getNote()))
                         .map(e -> new TrackingEventInfo(e.getTemperatureC(), e.getHumidityPercent(), e.getStatus(),
                                 e.getEventTime())).toList();
                 var arrival = delivered.getOrDefault(shipment.getId(), shipment.getActualArrival());

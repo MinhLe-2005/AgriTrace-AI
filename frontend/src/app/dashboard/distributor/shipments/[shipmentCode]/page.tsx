@@ -276,56 +276,6 @@ export default function ShipmentDetailPage() {
     );
   }
 
-  async function simulateGps() {
-    if (!shipment) return;
-    let current = shipment;
-    if (current.status === "PREPARING") {
-      try {
-        const updated = await distributorService.updateShipmentStatus(
-          current.shipmentCode,
-          {
-            location: current.origin || "Điểm xuất phát",
-            temperatureC: current.temperatureC,
-            status: "IN_TRANSIT",
-            note: "Xe xuất phát và phát định vị GPS.",
-          }
-        );
-        applyShipment(updated, "Đã chuyển sang trạng thái Đang vận chuyển.");
-        current = updated;
-      } catch (error) {
-        toast.error(`Không thể chuyển trạng thái: ${getApiErrorMessage(error)}`);
-        return;
-      }
-    }
-    const sampleLat = 11.940419;
-    const sampleLng = 108.458313;
-    const nextPosition: GpsPosition = {
-      latitude: sampleLat,
-      longitude: sampleLng,
-      accuracyMeters: 10,
-      observedAt: new Date().toISOString(),
-    };
-    setGpsPosition(nextPosition);
-    try {
-      const updated = await distributorService.addTrackingEvent(
-        current.shipmentCode,
-        {
-          location: gpsLocationLabel(nextPosition),
-          latitude: sampleLat,
-          longitude: sampleLng,
-          accuracyMeters: 10,
-          temperatureC: current.temperatureC,
-          status: current.status,
-          note: "Tọa độ GPS mẫu phục vụ kiểm thử vị trí.",
-        }
-      );
-      setShipment(updated);
-      toast.success("Đã ghi nhận tọa độ GPS mẫu thành công!");
-    } catch (error) {
-      toast.error(`Không thể gửi tọa độ: ${getApiErrorMessage(error)}`);
-    }
-  }
-
   const events = useMemo(
     () =>
       [...(shipment?.trackingEvents ?? [])].sort(
@@ -335,7 +285,7 @@ export default function ShipmentDetailPage() {
     [shipment]
   );
   const latestRecordedGps = useMemo(() => {
-    const event = events.find(isGpsPosition);
+    const event = events.filter((item) => !item.note?.toLowerCase().includes("gps mẫu")).find(isGpsPosition);
     return event
       ? {
           latitude: event.latitude,
@@ -592,17 +542,6 @@ export default function ShipmentDetailPage() {
                     Chuyến hàng đã hoàn tất hành trình.
                   </p>
                 )}
-                {!gpsTracking &&
-                  (shipment.status === "PREPARING" ||
-                    shipment.status === "IN_TRANSIT") && (
-                    <button
-                      type="button"
-                      onClick={simulateGps}
-                      className="text-center text-[11px] text-amber-700 hover:underline"
-                    >
-                      Thử gửi tọa độ GPS mẫu
-                    </button>
-                  )}
                 {displayedGps && (
                   <a
                     href={googleMapsUrl(displayedGps)}

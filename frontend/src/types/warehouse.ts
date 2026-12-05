@@ -30,11 +30,17 @@ export type LocationInput = Pick<
 export interface LotSummary {
   id: string;
   productId: string;
+  productName?: string;
   lotCode: string;
   expiryDate: string;
   initialQuantity: number;
   unit: string;
   status: string;
+  receivedKg?: number;
+  remainingReceivableKg?: number;
+  transportStatus?: string;
+  shipmentCode?: string;
+  shipmentStatus?: "IN_TRANSIT" | "DELIVERED";
 }
 export interface Balance {
   id: string;
@@ -91,6 +97,7 @@ export interface WarehouseDocument {
 }
 export interface DocumentInput {
   inTransit?: boolean;
+  shipmentCode?: string;
   note: string;
   targetWarehouseId?: string | null;
   reservationId?: string | null;

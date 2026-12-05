@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, ChevronRight, Package, Home, ArrowRight, ShieldCheck, Sparkles, Clock } from "lucide-react";
+import { CheckCircle2, Package, Home, ShieldCheck, Sparkles, Clock } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -10,9 +10,10 @@ import { paymentService } from "@/services/payment.service";
 function SuccessContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const orderCode = searchParams.get("orderCode") || searchParams.get("code") || "AGRI-SUCCESS";
+  const orderCode = searchParams.get("orderCode") || searchParams.get("code") || "";
   const [order, setOrder] = useState<ApiOrder | null>(null);
   const [loading, setLoading] = useState(true);
+  const [verified, setVerified] = useState(false);
   const [countdown, setCountdown] = useState(5);
 
   const targetUrl =
@@ -25,21 +26,16 @@ function SuccessContent() {
       setLoading(false);
       return;
     }
-    // Auto mark as PAID if returning from payOS success url
-    paymentService.simulatePaymentSuccess(orderCode).catch(() => {});
-
-    catalogService
-      .getOrderByCode(
-        orderCode,
-        typeof window !== "undefined"
-          ? sessionStorage.getItem(`agri-order-phone:${orderCode}`) ?? undefined
-          : undefined
-      )
-      .then((found) => {
-        if (found) setOrder(found);
+    let cancelled = false;
+    const phone = sessionStorage.getItem(`agri-order-phone:${orderCode}`) ?? undefined;
+    Promise.allSettled([paymentService.checkPaymentStatus(orderCode), catalogService.getOrderByCode(orderCode, phone)])
+      .then(([payment, detail]) => {
+        if (cancelled) return;
+        setVerified(payment.status === "fulfilled" && payment.value.status === "PAID");
+        if (detail.status === "fulfilled") setOrder(detail.value);
         setLoading(false);
-      })
-      .catch(() => setLoading(false));
+      });
+    return () => { cancelled = true; };
   }, [orderCode]);
 
   // Auto redirect countdown to order details
@@ -62,18 +58,18 @@ function SuccessContent() {
     <div className="min-h-screen bg-[#FBF9F5] text-[#16261E] flex items-center justify-center p-4 py-12">
       <div className="max-w-lg w-full bento-card p-6 sm:p-8 text-center space-y-6">
         <div className="w-20 h-20 bg-[#16261E] text-amber-300 rounded-3xl mx-auto flex items-center justify-center shadow-inner animate-bounce">
-          <CheckCircle2 size={44} className="stroke-[2.5]" />
+          {verified ? <CheckCircle2 size={44} /> : <Clock size={44} />}
         </div>
 
         <div className="space-y-2">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-[#166534] font-mono text-[11px] font-bold border border-emerald-200">
-            <Sparkles size={13} /> THANH TOÁN CHUYỂN KHOẢN VIETQR THÀNH CÔNG
+            <Sparkles size={13} /> {verified ? "VIETQR ĐÃ XÁC NHẬN" : "THANH TOÁN VIETQR"}
           </span>
           <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#16261E] tracking-tight">
-            Đặt Hàng Thành Công!
+            {verified ? "Đã thanh toán" : "Chờ xác nhận thanh toán"}
           </h1>
           <p className="text-sm text-stone-600">
-            Giao dịch chuyển khoản qua mã QR Napas 247 đã được hệ thống xác nhận an toàn.
+            {verified ? "payOS đã xác nhận tiền chuyển khoản." : "Trạng thái sẽ cập nhật sau khi payOS xác nhận giao dịch."}
           </p>
         </div>
 
@@ -89,7 +85,7 @@ function SuccessContent() {
           <div className="flex justify-between items-center py-1 border-b border-gray-200/60">
             <span className="text-gray-500">Trạng thái:</span>
             <span className="px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800">
-              ĐÃ THANH TOÁN (PAID)
+              {loading ? "Đang kiểm tra" : verified ? "Đã thanh toán" : "Chưa xác nhận"}
             </span>
           </div>
           {order && (
@@ -104,7 +100,7 @@ function SuccessContent() {
 
         <div className="p-3 bg-emerald-50/50 rounded-2xl border border-emerald-100 text-emerald-800 text-xs flex items-center gap-2">
           <ShieldCheck size={20} className="shrink-0 text-emerald-600" />
-          <span>Nông sản tươi của bạn đang được đóng gói và chuẩn bị bàn giao cho đối tác vận chuyển lạnh.</span>
+          <span>{verified ? "Bạn có thể theo dõi tiến độ chuẩn bị hàng trong chi tiết đơn." : "Xem chi tiết đơn để theo dõi tình trạng chuyển khoản."}</span>
         </div>
 
         {/* Auto Redirect Countdown Notice */}

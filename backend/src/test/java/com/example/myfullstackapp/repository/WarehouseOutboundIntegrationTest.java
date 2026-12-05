@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.example.myfullstackapp.dto.warehouse.*;
 import com.example.myfullstackapp.dto.warehouse.WarehouseOperations.*;
 import com.example.myfullstackapp.entity.*;
+import com.example.myfullstackapp.entity.Order;
 import com.example.myfullstackapp.entity.WarehouseDocument.Type;
 import com.example.myfullstackapp.exception.*;
 import com.example.myfullstackapp.mapper.*;
@@ -31,6 +32,7 @@ import java.util.concurrent.*;
 @ActiveProfiles("warehouse-test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
+    WarehousePostgresSupport.Collaborators.class,
     WarehouseService.class,
     StorageLocationService.class,
     CapacityValidationService.class,
@@ -69,11 +71,40 @@ class WarehouseOutboundIntegrationTest {
     @Autowired
     private WarehouseWeightService weights;
     @Autowired
+    private WarehouseOrderQuery warehouseOrders;
+    @Autowired
     private JdbcTemplate jdbc;
     @Autowired private BatchWarehouseTraceQuery trace;
     @Autowired private ShipmentRepository shipments;
     @Autowired private WarehouseLotQuery lotLookup;
     private UUID warehouseId, locationId;
+
+    @Test
+    void checkoutReservesPackagedWeightAndCancellationReturnsAvailability() {
+        order(2L, "3 500 g");
+        var order = Order.builder().id(2L).orderCode("ORDER-2").build();
+        assertEquals("LOT-1", reservations.reserveNewOrder(order).orElseThrow());
+        var reserved = reservations.list(warehouseId, 0).getFirst();
+        assertEquals(0, new BigDecimal("1.500").compareTo(reserved.lines().getFirst().quantityKg()));
+        assertEquals(0, new BigDecimal("98.500").compareTo(inventory.getBalances(warehouseId).getFirst().availableKg()));
+        assertEquals("RESERVED", warehouseOrders.preparation(List.of("ORDER-2")).get("ORDER-2").status().name());
+
+        reservations.releaseForClosedOrder(2L);
+        assertEquals(0, new BigDecimal("100").compareTo(inventory.getBalances(warehouseId).getFirst().availableKg()));
+        assertTrue(warehouseOrders.preparation(List.of("ORDER-2")).isEmpty());
+    }
+
+    @Test
+    void paidOrderWithExpiredHoldIsVisibleUntilStockIsReservedAgain() {
+        order(2L, "20 kg");
+        jdbc.update("update agri_orders set status='PAID' where id=2");
+        reservations.reserveNewOrder(Order.builder().id(2L).orderCode("ORDER-2").status("PAID").build());
+        jdbc.update("update wh_reservations set expires_at=current_timestamp - interval '1 minute' where order_id=2");
+        assertEquals("ORDER-2", reservations.expiredPaidOrders(warehouseId).getFirst().orderCode());
+
+        reservations.create(warehouseId, request(2L, "20"), "staff");
+        assertTrue(reservations.expiredPaidOrders(warehouseId).isEmpty());
+    }
 
     @BeforeEach
     void setUp() {

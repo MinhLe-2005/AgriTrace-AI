@@ -89,6 +89,7 @@ export function WarehouseDocumentEditor({
   const [scanned, setScanned] = useState<LotSummary[]>([]);
   const [readingLot, setReadingLot] = useState(false);
   const [target, setTarget] = useState("");
+  const [shipmentCode, setShipmentCode] = useState("");
   const [lotSearch, setLotSearch] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [fefoSuggestion, setFefoSuggestion] = useState<Allocation[] | null>(
@@ -122,7 +123,7 @@ export function WarehouseDocumentEditor({
       [...scanned, ...(lotQuery.data ?? [])].map((l) => [l.id, l])
     ).values(),
   ];
-  const lots =
+  const lots: Pick<LotSummary, "id" | "productId" | "productName" | "lotCode" | "expiryDate">[] =
     type === "INBOUND"
       ? inboundLots
       : [
@@ -141,7 +142,7 @@ export function WarehouseDocumentEditor({
   const matchingLotIds = new Set(
     lots
       .filter((lot) =>
-        searchable(`${lot.productId} ${lot.lotCode}`).includes(
+        searchable(`${lot.productName ?? ""} ${lot.productId} ${lot.lotCode}`).includes(
           searchable(lotSearch)
         )
       )
@@ -248,6 +249,21 @@ export function WarehouseDocumentEditor({
       return;
     }
 
+    if (type === "INBOUND") {
+      const quantityByLot = new Map<string, number>();
+      for (const line of lines) {
+        const lotId = line.lotId.trim();
+        quantityByLot.set(lotId, (quantityByLot.get(lotId) ?? 0) + Math.round(line.quantityKg * 1000));
+      }
+      for (const lot of inboundLots) {
+        if (lot.remainingReceivableKg == null) continue;
+        if ((quantityByLot.get(lot.id) ?? 0) > Math.round(lot.remainingReceivableKg * 1000)) {
+          setFormError(`Lô ${lot.lotCode} chỉ còn ${lot.remainingReceivableKg.toLocaleString("vi-VN")} kg có thể nhập.`);
+          return;
+        }
+      }
+    }
+
     if (type === "OUTBOUND") {
       if (!note) {
         setFormError(
@@ -305,6 +321,14 @@ export function WarehouseDocumentEditor({
       }
     }
 
+    const inboundIds = new Set(lines.map((line) => line.lotId.trim()));
+    if (type === "INBOUND" && shipmentCode.trim() && inboundIds.size !== 1) {
+      setFormError("Phiếu nhập theo chuyến phải chứa đúng một lô thu hoạch.");
+      return;
+    }
+    const inboundShipmentCode = type === "INBOUND" && inboundIds.size === 1
+      ? shipmentCode.trim() || inboundLots.find((lot) => inboundIds.has(lot.id))?.shipmentCode
+      : undefined;
     if (
       await run(
         () =>
@@ -312,6 +336,7 @@ export function WarehouseDocumentEditor({
             note,
             targetWarehouseId: type === "TRANSFER" ? target : null,
             inTransit: type === "TRANSFER",
+            shipmentCode: type === "TRANSFER" ? shipmentCode.trim() || undefined : inboundShipmentCode,
             lines: lines.map((l) => ({ ...l, lotId: l.lotId.trim() })),
           }),
         "Đã lưu phiếu nháp. Xác nhận trong Chứng từ để ghi nhận tồn kho."
@@ -432,6 +457,20 @@ export function WarehouseDocumentEditor({
                   </option>
                 ))}
             </Select>
+          </label>
+        )}
+
+        {(type === "TRANSFER" || type === "INBOUND") && (
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium">
+              {type === "TRANSFER" ? "Mã chuyến chuyển kho (nếu có)" : "Mã chuyến nhập (khi nhận theo chuyến)"}
+            </span>
+            <Input
+              value={shipmentCode}
+              maxLength={64}
+              disabled={busy || checkingFefo}
+              onChange={(event) => setShipmentCode(event.target.value)}
+            />
           </label>
         )}
 
@@ -594,7 +633,7 @@ export function WarehouseDocumentEditor({
                       )
                       .map((l) => (
                         <option key={l.id} value={l.id}>
-                          {l.productId} · {l.lotCode} · HSD{" "}
+                          {l.productName ?? l.productId} · {l.lotCode} · HSD{" "}
                           {expiryLabel(l.expiryDate)}
                         </option>
                       ))}
@@ -603,7 +642,7 @@ export function WarehouseDocumentEditor({
                   {selectedLot && (
                     <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
                       <p className="font-semibold text-foreground">
-                        {selectedLot.productId}
+                        {selectedLot.productName ?? selectedLot.productId}
                       </p>
                       <dl className="grid grid-cols-2 gap-2 text-xs">
                         <div>
@@ -626,6 +665,26 @@ export function WarehouseDocumentEditor({
                             <dd className="font-medium">
                               {sourceLot.initialQuantity.toLocaleString("vi-VN")}{" "}
                               {sourceLot.unit.toLowerCase()}
+                            </dd>
+                          </div>
+                        )}
+                        {sourceLot?.remainingReceivableKg != null && (
+                          <>
+                            <div>
+                              <dt className="text-muted-foreground">Đã nhập</dt>
+                              <dd>{(sourceLot.receivedKg ?? 0).toLocaleString("vi-VN")} kg</dd>
+                            </div>
+                            <div>
+                              <dt className="text-muted-foreground">Còn có thể nhập</dt>
+                              <dd className="font-semibold">{sourceLot.remainingReceivableKg.toLocaleString("vi-VN")} kg</dd>
+                            </div>
+                          </>
+                        )}
+                        {sourceLot?.shipmentCode && (
+                          <div className="col-span-2">
+                            <dt className="text-muted-foreground">Chuyến vận chuyển</dt>
+                            <dd className="font-semibold">
+                              {sourceLot.shipmentCode} · {sourceLot.shipmentStatus === "DELIVERED" ? "Đã đến điểm giao" : "Đang vận chuyển"}
                             </dd>
                           </div>
                         )}

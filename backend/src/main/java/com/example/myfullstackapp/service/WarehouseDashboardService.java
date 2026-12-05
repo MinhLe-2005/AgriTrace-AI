@@ -58,6 +58,7 @@ public class WarehouseDashboardService {
                         .count(),
                 alerts.findByWarehouseIdOrderByUpdatedAtDesc(id).stream()
                         .filter(a -> !"RESOLVED".equals(a.getStatus()))
+                        .filter(a -> a.getMessage() == null || !a.getMessage().startsWith("[GIẢ LẬP] "))
                         .count(),
                 documents.countByWarehouseIdAndStatus(id, WarehouseDocument.Status.DRAFT),
                 from,

@@ -18,7 +18,7 @@ public class Order {
     /** Các trạng thái admin có thể chuyển tới (không lưu DB, chỉ trả về trong JSON). */
     @Transient
     public java.util.List<String> getAllowedNextStatuses() {
-        return OrderStatusRules.nextStatuses(status);
+        return OrderStatusRules.nextStatuses(status).stream().filter(next -> !"SHIPPING".equals(next)).toList();
     }
 
 

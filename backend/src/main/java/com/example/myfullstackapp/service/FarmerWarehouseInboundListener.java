@@ -54,11 +54,12 @@ public class FarmerWarehouseInboundListener {
                     continue;
                 }
                 HarvestLot lot = lotOpt.get();
-                lot.setTransportStatus("Đã nhập kho đích");
+                boolean complete = event.fullyReceivedLotCodes().contains(code);
+                lot.setTransportStatus(complete ? "Đã nhập kho đích" : "Đã nhập một phần");
                 lot.setTransportDestination(warehouseName);
                 HarvestLot saved = harvestLotRepository.save(lot);
 
-                appendInboundTimeline(saved, warehouseName, staffName);
+                appendInboundTimeline(saved, warehouseName, staffName, complete);
                 batchEventStream.broadcastBatchChanged(
                         saved,
                         "WAREHOUSE_INBOUND",
@@ -71,7 +72,7 @@ public class FarmerWarehouseInboundListener {
         }
     }
 
-    private void appendInboundTimeline(HarvestLot lot, String warehouseName, String staffName) {
+    private void appendInboundTimeline(HarvestLot lot, String warehouseName, String staffName, boolean complete) {
         TraceabilityRecord record = traceabilityRecordRepository
                 .findByBatchCodeIgnoreCase(lot.getCode())
                 .orElseGet(() -> TraceabilityRecord.builder()
@@ -98,10 +99,10 @@ public class FarmerWarehouseInboundListener {
         Map<String, String> entry = new LinkedHashMap<>();
         entry.put("stage", "Nhập kho đích");
         entry.put("time", LocalDateTime.now().format(TS_FMT));
-        entry.put("badge", "Đã nhập kho đích");
+        entry.put("badge", complete ? "Đã nhập kho đích" : "Đã nhập một phần");
         entry.put("note", String.format(
-                "Thủ kho %s đã xác nhận nhập kho thực tế tại %s. Tồn kho sẵn sàng điều phối theo chuẩn FEFO.",
-                staffName, warehouseName
+                "Thủ kho %s đã xác nhận %s tại %s.",
+                staffName, complete ? "nhập đủ lô" : "nhập một phần lô", warehouseName
         ));
         int existingIdx = -1;
         for (int i = 0; i < timeline.size(); i++) {

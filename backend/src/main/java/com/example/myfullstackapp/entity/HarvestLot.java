@@ -25,6 +25,9 @@ public class HarvestLot {
     private String product;
 
     @Column(length = 64)
+    private String productId;
+
+    @Column(length = 64)
     private String plantingDate;
 
     @Column(nullable = false, length = 64)

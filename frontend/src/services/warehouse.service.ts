@@ -37,6 +37,7 @@ const path = (id: string) => "/warehouses/" + id;
 
 export const warehouseService = {
   all: () => get<Warehouse[]>("/warehouses"),
+  destinations: () => get<Pick<Warehouse, "id" | "name" | "location">[]>("/warehouses/destinations"),
   save: (input: WarehouseInput, id?: string) =>
     id
       ? put<Warehouse>(path(id), input)
@@ -119,6 +120,15 @@ export const warehouseService = {
       path(id) + "/documents/" + documentId + "/handover",
       { reference, shipmentCode }
     ),
+  quickOutboundHandover: (
+    id: string,
+    input: {
+      reservationId: string;
+      reference?: string;
+      shipmentCode?: string;
+      note?: string;
+    }
+  ) => post<WarehouseDocument>(path(id) + "/documents/OUTBOUND/quick-handover", input),
   fefo: (id: string, productId: string, quantityKg: number) =>
     post<Allocation[]>(path(id) + "/fefo", { productId, quantityKg }),
   reserve: (
@@ -140,6 +150,8 @@ export const warehouseService = {
     get<EligibleWarehouseOrder>(path(id) + "/eligible-orders/lookup", {
       reference,
     }),
+  expiredPaidOrders: (id: string) =>
+    get<EligibleWarehouseOrder[]>(path(id) + "/eligible-orders/expired-paid"),
   findReservation: (id: string, reservationId: string) =>
     get<Reservation>(path(id) + "/reservations/" + reservationId),
   release: (id: string, reservationId: string) =>

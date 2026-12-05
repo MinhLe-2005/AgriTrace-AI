@@ -88,7 +88,10 @@ class WarehousePerformanceQueryTest {
         WarehouseOrderQuery orders = mock(WarehouseOrderQuery.class);
 
         StockReservationService service =
-                new StockReservationService(inventory, fefo, reservations, orders);
+                new StockReservationService(inventory, fefo, reservations, orders,
+                        mock(com.example.myfullstackapp.repository.StockBalanceRepository.class),
+                        mock(FarmerWarehouseInventoryService.class),
+                        mock(org.springframework.context.ApplicationEventPublisher.class));
 
         UUID warehouseId = UUID.randomUUID();
         UUID balanceId1 = UUID.randomUUID();
@@ -185,7 +188,10 @@ class WarehousePerformanceQueryTest {
         WarehouseOrderQuery orders = mock(WarehouseOrderQuery.class);
 
         StockReservationService service =
-                new StockReservationService(inventory, fefo, reservations, orders);
+                new StockReservationService(inventory, fefo, reservations, orders,
+                        mock(com.example.myfullstackapp.repository.StockBalanceRepository.class),
+                        mock(FarmerWarehouseInventoryService.class),
+                        mock(org.springframework.context.ApplicationEventPublisher.class));
 
         UUID warehouseId = UUID.randomUUID();
         UUID balanceId = UUID.randomUUID();

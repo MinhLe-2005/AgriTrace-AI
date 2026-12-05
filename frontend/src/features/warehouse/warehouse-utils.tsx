@@ -46,6 +46,7 @@ export const ALERT_TYPE_LABELS: Record<string, string> = {
   QUALITY_HOLD: "Chất lượng",
   LEDGER_MISMATCH: "Lệch sổ cái",
   STALE_DRAFT: "Phiếu nháp treo",
+  LOGISTICS_DISCREPANCY: "Lệch chứng từ vận chuyển",
   STALE_RESERVATION: "Giữ hàng treo",
   LOW_STOCK: "Tồn thấp",
   SENSOR_OFFLINE: "Mất tín hiệu",

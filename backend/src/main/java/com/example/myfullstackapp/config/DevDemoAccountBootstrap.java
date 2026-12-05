@@ -9,6 +9,7 @@ import com.example.myfullstackapp.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,7 @@ import java.util.Set;
  */
 @Component
 @Profile("dev")
+@ConditionalOnProperty(name = "app.demo.accounts", havingValue = "true")
 @RequiredArgsConstructor
 public class DevDemoAccountBootstrap implements ApplicationRunner {
     private static final String DEMO_PASSWORD = "123456";

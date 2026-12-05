@@ -71,6 +71,16 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
 
     List<StockBalance> findByLotIdInOrderByExpiryDateAscReceivedAtAsc(Collection<String> lotIds);
 
+    interface ProductWarehouse {
+        String getProductId();
+        UUID getWarehouseId();
+    }
+
+    @Query("select distinct b.productId as productId, b.warehouseId as warehouseId from StockBalance b where b.productId in :products")
+    List<ProductWarehouse> warehousesForProducts(@Param("products") Collection<String> products);
+
+    List<StockBalance> findByProductIdIn(Collection<String> productIds);
+
     List<StockBalance> findByQuantityKgGreaterThanOrderByExpiryDateAscReceivedAtAsc(BigDecimal minQty);
 
     Optional<StockBalance> findByWarehouseIdAndLocationIdAndLotId(

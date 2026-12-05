@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @ActiveProfiles("warehouse-test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
+    WarehousePostgresSupport.Collaborators.class,
     WarehouseService.class,
     StorageLocationService.class,
     CapacityValidationService.class,
@@ -153,6 +154,10 @@ class WarehouseMonitoringIntegrationTest {
                 warehouseId, new DeviceInput("DEMO sensor", locationId, true), "staff");
     }
 
+    private DeviceSecret realSensor() {
+        return monitoring.createDevice(warehouseId, new DeviceInput("Sensor", locationId, false), "staff");
+    }
+
     private RuleInput temperatureRule(int minutes, int recovery) {
         return new RuleInput(
                 "Nóng kéo dài",
@@ -175,7 +180,7 @@ class WarehouseMonitoringIntegrationTest {
                         time,
                         new BigDecimal(temp),
                         new BigDecimal("85"),
-                        true));
+                        sensor.device().simulated()));
     }
 
     private void seed(DeviceSecret sensor, Instant time, String temp) {
@@ -634,7 +639,7 @@ class WarehouseMonitoringIntegrationTest {
     void telegramOutboxRetriesWithoutDuplicatingAlertsOrRewritingStock() {
         properties.setTelegramBotToken("test-placeholder");
         monitoring.settings(warehouseId, new SettingsInput(120, true, "-10012345"));
-        var sensor = sensor();
+        var sensor = realSensor();
         monitoring.saveRule(warehouseId, null, temperatureRule(0, 0), "manager");
         ingest(sensor, UUID.randomUUID(), now.get(), "12");
         evaluator.evaluateWarehouse(warehouseId);
@@ -660,7 +665,7 @@ class WarehouseMonitoringIntegrationTest {
     void disabledNotificationsCancelQueuedDelivery() {
         properties.setTelegramBotToken("test-placeholder");
         monitoring.settings(warehouseId, new SettingsInput(120, true, "-10012345"));
-        var sensor = sensor();
+        var sensor = realSensor();
         monitoring.saveRule(warehouseId, null, temperatureRule(0, 0), "manager");
         ingest(sensor, UUID.randomUUID(), now.get(), "12");
         UUID id = notifications.list(warehouseId, 0).getFirst().id();

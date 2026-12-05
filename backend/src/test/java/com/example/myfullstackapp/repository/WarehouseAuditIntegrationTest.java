@@ -30,6 +30,7 @@ import java.util.concurrent.*;
 @ActiveProfiles("warehouse-test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
+    WarehousePostgresSupport.Collaborators.class,
     WarehouseService.class,
     StorageLocationService.class,
     CapacityValidationService.class,

@@ -40,7 +40,11 @@ public class InventoryService {
         var ids = new TreeSet<UUID>();
         ids.add(source);
         if (target != null) ids.add(target);
-        for (UUID id : ids)
+        lockWarehouses(ids);
+    }
+
+    public void lockWarehouses(Collection<UUID> ids) {
+        for (UUID id : new TreeSet<>(ids))
             warehouses
                     .findByIdForUpdate(id)
                     .orElseThrow(() -> new ResourceNotFoundException("Warehouse not found"));
@@ -93,6 +97,15 @@ public class InventoryService {
                         warehouseId, BigDecimal.ZERO),
                 exceptReservation,
                 new HashMap<>());
+    }
+
+    public Map<UUID, BalanceView> lotViews(Collection<StockBalance> rows) {
+        Map<UUID, BalanceView> result = new HashMap<>();
+        var byWarehouse = rows.stream().collect(java.util.stream.Collectors.groupingBy(StockBalance::getWarehouseId));
+        byWarehouse.forEach((warehouseId, balances) ->
+                project(warehouseId, balances, null, new HashMap<>())
+                        .forEach(view -> result.put(view.id(), view)));
+        return result;
     }
 
     public Map<UUID, StockBalance> balancesById(UUID warehouseId, Collection<UUID> ids) {

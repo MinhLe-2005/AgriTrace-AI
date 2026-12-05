@@ -164,7 +164,8 @@ class InboundReceiptControllerTest {
 
     @Test
     void farmerContractFailureReturns503() throws Exception {
-        when(lots.approved(isNull()))
+        when(inventory.requireWarehouse(any())).thenReturn(warehouse());
+        when(lots.approved(isNull(), any()))
                 .thenThrow(new WarehouseIntegrationException("Farmer integration unavailable"));
         mvc.perform(get(base + "/eligible-lots").with(user("admin").roles("ADMIN")))
                 .andExpect(status().isServiceUnavailable())
@@ -173,6 +174,7 @@ class InboundReceiptControllerTest {
 
     @Test
     void eligibleLotsByCodeAndSearchQuery() throws Exception {
+        when(inventory.requireWarehouse(any())).thenReturn(warehouse());
         var lot =
                 new LotSummary(
                         "12",
@@ -182,8 +184,8 @@ class InboundReceiptControllerTest {
                         new java.math.BigDecimal("120.000"),
                         "KG",
                         "APPROVED");
-        when(lots.eligibleByCode("LOT-XC-01")).thenReturn(lot);
-        when(lots.approved("XC")).thenReturn(java.util.List.of(lot));
+        when(lots.eligibleByCode(eq("LOT-XC-01"), any())).thenReturn(lot);
+        when(lots.approved(eq("XC"), any())).thenReturn(java.util.List.of(lot));
 
         mvc.perform(
                         get(base + "/eligible-lots/by-code")
@@ -210,6 +212,12 @@ class InboundReceiptControllerTest {
                                 .param("code", "LOT-XC-01")
                                 .with(user("customer").roles("CUSTOMER")))
                 .andExpect(status().isForbidden());
+    }
+
+    private com.example.myfullstackapp.entity.Warehouse warehouse() {
+        var warehouse = new com.example.myfullstackapp.entity.Warehouse();
+        warehouse.setName("Kho thử");
+        return warehouse;
     }
 
     @Test

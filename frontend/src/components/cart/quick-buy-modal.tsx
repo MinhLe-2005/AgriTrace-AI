@@ -392,6 +392,7 @@ export function QuickBuyModal({
             name: product.name,
             origin: product.farm || product.origin || "Đà Lạt, Lâm Đồng",
             cert: product.cert || "VietGAP",
+            productId: product.id,
             qty: `${qty} ${product.unit}`,
             price: product.price * qty,
             image: product.image,
@@ -400,7 +401,8 @@ export function QuickBuyModal({
       };
 
       const res = await catalogService.createOrder(orderPayload);
-      const generatedOrderCode = res.orderCode || `AGRI-${Math.floor(1000 + Math.random() * 9000)}`;
+      const generatedOrderCode = res.orderCode;
+      try { sessionStorage.setItem(`agri-order-phone:${generatedOrderCode}`, receiverPhone); } catch { /* guest lookup is optional */ }
       setCompletedOrderCode(generatedOrderCode);
 
       if (voucherText) {
@@ -432,22 +434,7 @@ export function QuickBuyModal({
           setShowPayosQr(true);
           return;
         } catch {
-          // Robust fallback VietQR Napas 24/7 if backend PayOS credentials aren't bound in local env
-          const fallbackPayosData: PaymentLinkResponse = {
-            orderCode: generatedOrderCode,
-            amount: total,
-            checkoutUrl: "",
-            qrCode: `https://img.vietqr.io/image/MB-0389926888-compact2.png?amount=${total}&addInfo=${encodeURIComponent(generatedOrderCode)}&accountName=AGRITRACE%20VIETNAM`,
-            paymentLinkId: generatedOrderCode,
-            status: "PENDING",
-            accountNumber: "0389926888",
-            accountName: "AGRITRACE VIETNAM CORP",
-            bankName: "MB Bank (Napas 24/7)",
-            bin: "970422",
-            description: generatedOrderCode,
-          };
-          setPayosData(fallbackPayosData);
-          setShowPayosQr(true);
+          toast.error("Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
           return;
         }
       }
@@ -477,7 +464,11 @@ export function QuickBuyModal({
     if (!completedOrderCode) return;
     setIsCheckingPayment(true);
     try {
-      await paymentService.simulatePaymentSuccess(completedOrderCode);
+      const { status } = await paymentService.checkPaymentStatus(completedOrderCode);
+      if (status !== "PAID") {
+        toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
+        return;
+      }
       addNotification({
         id: `notif-paid-${completedOrderCode}`,
         title: `✅ Đã thanh toán VietQR đơn #${completedOrderCode}`,
@@ -908,7 +899,10 @@ export function QuickBuyModal({
                       <span className="font-mono font-black text-emerald-900">{payosData.accountNumber}</span>
                       <button
                         type="button"
-                        onClick={() => handleCopyTransferContent(payosData.accountNumber)}
+                        disabled={!payosData.accountNumber}
+                        onClick={() => {
+                          if (payosData.accountNumber) handleCopyTransferContent(payosData.accountNumber);
+                        }}
                         className="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-gray-800 transition-colors"
                         title="Sao chép số tài khoản"
                       >

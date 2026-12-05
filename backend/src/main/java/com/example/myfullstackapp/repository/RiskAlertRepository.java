@@ -13,5 +13,8 @@ public interface RiskAlertRepository extends JpaRepository<RiskAlert, UUID> {
 
     Optional<RiskAlert> findByWarehouseIdAndFingerprint(UUID warehouseId, String fingerprint);
 
+    List<RiskAlert> findByWarehouseIdAndFingerprintStartingWithAndStatusNot(
+            UUID warehouseId, String prefix, String status);
+
     Optional<RiskAlert> findByIdAndWarehouseId(UUID id, UUID warehouseId);
 }

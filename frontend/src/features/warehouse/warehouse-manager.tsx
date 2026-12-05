@@ -276,6 +276,12 @@ export function WarehouseManager() {
     enabled: enabled && tab === "Chứng từ & FEFO" && docView === "fefo",
     retry: false,
   });
+  const expiredPaidOrders = useQuery({
+    queryKey: ["warehouse", id, "expired-paid-orders"],
+    queryFn: () => service.expiredPaidOrders(id),
+    enabled: enabled && tab === "Chứng từ & FEFO" && docView === "fefo",
+    retry: false,
+  });
   const activeShipments = useQuery({
     queryKey: ["warehouse", "active-shipments"],
     queryFn: () => distributorService.getShipments(),
@@ -1201,7 +1207,9 @@ export function WarehouseManager() {
                               : {}),
                           },
                         ]
-                      : []),
+                      : d.type === "TRANSFER" && d.inTransit && !d.shipmentCode
+                        ? [{ name: "shipmentCode", label: "Mã chuyến chuyển kho", optional: true }]
+                        : []),
                   ],
                   submit: (data) =>
                     service.handover(
@@ -1236,6 +1244,12 @@ export function WarehouseManager() {
           )}
           {tab === "Chứng từ & FEFO" && docView === "fefo" && (
             <>
+              {!!expiredPaidOrders.data?.length && (
+                <button type="button" onClick={() => setReserving(true)}
+                  className="w-fit rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+                  {expiredPaidOrders.data.length} đơn đã thanh toán cần giữ lại hàng
+                </button>
+              )}
               <p className="text-sm text-slate-600">
                 Hạn dùng được tính đến hết ngày ghi trên lô theo giờ Việt Nam.
                 Hàng bị giữ chất lượng vẫn cần được mở giữ trước khi xuất.
@@ -1353,9 +1367,51 @@ export function WarehouseManager() {
                     <td>
                       {(r.status === "ACTIVE" ||
                         r.status === "PARTIALLY_CONSUMED") && (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <Button
                             size="sm"
+                            disabled={busy}
+                            onClick={() => {
+                              const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
+                              const defaultRef = "BB-" + (r.orderCode || r.orderId);
+                              setAction({
+                                title: "Xuất & Bàn giao ngay cho đơn " + orderLabel,
+                                fields: [
+                                  {
+                                    name: "reference",
+                                    label: "Mã biên bản bàn giao",
+                                    value: defaultRef,
+                                  },
+                                  {
+                                    name: "shipmentCode",
+                                    label: "Mã chuyến giao (tùy chọn)",
+                                    placeholder: "Để trống để gắn theo chuyến của đơn",
+                                    optional: true,
+                                    ...(shipmentOptions.length > 0
+                                      ? {
+                                          options: [
+                                            { value: "", label: "— Tự động theo chuyến của đơn / gắn sau —" },
+                                            ...shipmentOptions,
+                                          ],
+                                        }
+                                      : {}),
+                                  },
+                                ],
+                                submit: (data) =>
+                                  service.quickOutboundHandover(id, {
+                                    reservationId: r.id,
+                                    reference: str(data, "reference") || defaultRef,
+                                    shipmentCode: str(data, "shipmentCode") || undefined,
+                                    note: "Xuất nhanh & bàn giao cho đơn " + orderLabel,
+                                  }),
+                              });
+                            }}
+                          >
+                            Xuất & Bàn giao ngay
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
                             disabled={busy}
                             onClick={() => {
                               const pendingLines = r.lines.filter(

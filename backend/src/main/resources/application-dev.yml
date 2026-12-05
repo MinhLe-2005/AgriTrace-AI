@@ -36,6 +36,6 @@ logging:
     com.example.myfullstackapp: DEBUG
 app:
   demo:
-    trace-samples: true
+    trace-samples: false
   jwt:
     secret: "dev-secret-key-must-be-at-least-32-characters-long-123456"

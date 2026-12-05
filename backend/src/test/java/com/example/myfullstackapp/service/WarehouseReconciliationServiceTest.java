@@ -40,12 +40,15 @@ class WarehouseReconciliationServiceTest {
                         alerts,
                         actions,
                         events,
-                        clock);
+                        clock,
+                        mock(FarmerWarehouseInventoryService.class));
 
         UUID warehouseId = UUID.randomUUID();
 
         // Case 1: Ledger != Balance, 2 stale drafts, 1 stale reservation
-        when(reservations.expirePastDue(any())).thenReturn(1);
+        when(reservations.findByWarehouseIdAndStatusAndExpiresAtLessThanEqual(
+                eq(warehouseId), eq(StockReservation.Status.ACTIVE), any()))
+                .thenReturn(List.of(new StockReservation()));
         when(movements.sumAllDeltaByWarehouse(warehouseId)).thenReturn(new BigDecimal("100.000"));
         when(balances.sumQuantityByWarehouse(warehouseId)).thenReturn(new BigDecimal("95.000"));
         when(documents.countByWarehouseIdAndStatusAndCreatedAtBefore(
@@ -74,7 +77,8 @@ class WarehouseReconciliationServiceTest {
         openMismatch.setFingerprint("EOD_LEDGER_MISMATCH:" + warehouseId);
         openMismatch.setType("LEDGER_MISMATCH");
         openMismatch.setStatus("OPEN");
-        when(reservations.expirePastDue(any())).thenReturn(0);
+        when(reservations.findByWarehouseIdAndStatusAndExpiresAtLessThanEqual(
+                eq(warehouseId), eq(StockReservation.Status.ACTIVE), any())).thenReturn(List.of());
         when(movements.sumAllDeltaByWarehouse(warehouseId)).thenReturn(new BigDecimal("100.000"));
         when(balances.sumQuantityByWarehouse(warehouseId)).thenReturn(new BigDecimal("100.000"));
         when(documents.countByWarehouseIdAndStatusAndCreatedAtBefore(

@@ -1,28 +1,86 @@
 "use client";
 
 import {
+  AlertTriangle,
   Award,
   Calendar,
   CheckCircle2,
   ExternalLink,
   Leaf,
   MapPin,
-  Package,
   QrCode,
   ShieldCheck,
   ShoppingBag,
   Sprout,
   Thermometer,
   Truck,
-  Warehouse,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
+import { api } from "@/lib/api";
 import { resolveProductImageByCodeOrName } from "@/lib/qr-url";
-import { catalogService, type ApiProduct, type ApiTraceability } from "@/services/catalog.service";
-import { farmerService, type ApiHarvestLot } from "@/services/farmer.service";
+import { catalogService, type ApiProduct } from "@/services/catalog.service";
+import { farmerService, type ApiFarmingLog } from "@/services/farmer.service";
+
+type LedgerChain = {
+  batchCode: string;
+  productName: string | null;
+  source: string;
+  farm: {
+    name: string | null;
+    location: string | null;
+    certification: string | null;
+    cultivation: string | null;
+  };
+  harvest: {
+    harvestDate: string | null;
+    expiryDate: string | null;
+    qualityResult?: string | null;
+  };
+  warehouse: {
+    stops: {
+      warehouseId: string;
+      warehouseName: string;
+      location: string | null;
+      receivedAt: string;
+      targetTemperatureC: number | null;
+      quantityKg: number;
+      measurement: {
+        temperatureC: number;
+        humidityPercent: number;
+        recordedAt: string;
+        simulated: boolean;
+      } | null;
+    }[];
+  };
+  shipments: {
+    shipmentCode: string;
+    status: string;
+    quantityKg: number;
+    dispatchTime: string | null;
+    estimatedArrival: string | null;
+    actualArrival: string | null;
+    trackingEvents: {
+      temperatureC: number | null;
+      humidityPercent: number | null;
+      status: string;
+      timestamp: string;
+    }[];
+  }[];
+  delivery: {
+    receivedAt: string | null;
+  } | null;
+  timeline: {
+    stage: string;
+    title: string;
+    description: string | null;
+    location: string | null;
+    temperatureC: number | null;
+    timestamp: string | null;
+  }[];
+};
 
 interface QrProductInfo {
   batchCode: string;
@@ -130,32 +188,33 @@ function QrLandingContent() {
   const rawCode = Array.isArray(params?.code) ? params.code[0] : params?.code || "XL-2026-08";
   const cleanCode = decodeURIComponent(rawCode).trim().toUpperCase().replace(/^AGRITRACE-/, "");
 
-  const [liveTrace, setLiveTrace] = useState<ApiTraceability | null>(null);
-  const [liveBatch, setLiveBatch] = useState<ApiHarvestLot | null>(null);
+  const [liveChain, setLiveChain] = useState<LedgerChain | null>(null);
+  const [liveLogs, setLiveLogs] = useState<ApiFarmingLog[]>([]);
   const [liveProduct, setLiveProduct] = useState<ApiProduct | null>(null);
+  const [loadingChain, setLoadingChain] = useState(true);
+
+  const hasIgnoredUrlOverrides = ["name", "cert", "farm", "loc", "hd", "exp", "qty", "temp"].some((k) =>
+    searchParams.has(k)
+  );
 
   useEffect(() => {
     let cancelled = false;
+    setLoadingChain(true);
     async function loadLiveInfo() {
       try {
-        const [traceRes, batchRes, prodList] = await Promise.all([
-          catalogService.getTraceabilityByBatch(cleanCode).catch(() => null),
-          farmerService
-            .getBatches()
-            .then((list) => list.find((b) => b.code.toUpperCase() === cleanCode) || null)
+        const [chainRes, logsRes, prodList] = await Promise.all([
+          api
+            .get<LedgerChain>("/traceability/" + encodeURIComponent(cleanCode) + "/chain")
+            .then((r) => r.data)
             .catch(() => null),
+          farmerService.getLogs({ batchCode: cleanCode }).catch(() => [] as ApiFarmingLog[]),
           catalogService.getProducts().catch(() => [] as ApiProduct[]),
         ]);
         if (cancelled) return;
-        if (traceRes) setLiveTrace(traceRes);
-        if (batchRes) setLiveBatch(batchRes);
+        setLiveChain(chainRes);
+        setLiveLogs(logsRes || []);
         if (prodList && prodList.length > 0) {
-          const targetName = (
-            searchParams.get("name") ||
-            traceRes?.productName ||
-            batchRes?.product ||
-            ""
-          ).toLowerCase();
+          const targetName = (chainRes?.productName || "").toLowerCase();
           const matched =
             prodList.find((p) => p.batchCode?.toUpperCase() === cleanCode) ||
             (targetName
@@ -165,31 +224,31 @@ function QrLandingContent() {
                     targetName.includes(p.name.toLowerCase())
                 )
               : null);
-          if (matched) setLiveProduct(matched);
+          setLiveProduct(matched || null);
         }
-      } catch {
-        // fallback to URL snapshot & preset dictionary
+      } finally {
+        if (!cancelled) setLoadingChain(false);
       }
     }
     loadLiveInfo();
     return () => {
       cancelled = true;
     };
-  }, [cleanCode, searchParams]);
+  }, [cleanCode]);
 
-  const preset =
+  const directPreset =
     FALLBACK_CATALOG[cleanCode] ||
     FALLBACK_CATALOG[cleanCode.replace(/^LOT-/, "")] ||
-    Object.entries(FALLBACK_CATALOG).find(([k]) => cleanCode.includes(k))?.[1] ||
-    {};
+    null;
+  const preset = directPreset || {};
+  const isLedgerVerified = Boolean(liveChain);
+  const isDemoPreset = !isLedgerVerified && Boolean(directPreset);
 
   const productName =
-    searchParams.get("name") ||
-    liveTrace?.productName ||
-    liveBatch?.product ||
+    liveChain?.productName ||
     liveProduct?.name ||
     preset.productName ||
-    `Nông Sản Sạch #${cleanCode}`;
+    `Lô tra cứu #${cleanCode}`;
 
   const image =
     (liveProduct?.image && liveProduct.image.startsWith("/") ? liveProduct.image : null) ||
@@ -199,111 +258,110 @@ function QrLandingContent() {
   const priceText =
     liveProduct?.price
       ? `${liveProduct.price.toLocaleString("vi-VN")} đ / ${liveProduct.unit || "kg"}`
-      : preset.priceText || "Niêm yết theo mùa vụ chuẩn VietGAP";
+      : preset.priceText || (isLedgerVerified ? "Phân phối chuỗi lạnh AgriTrace" : "Chưa có niêm yết");
 
   const cert =
-    searchParams.get("cert") ||
-    liveTrace?.certType ||
-    liveBatch?.cert ||
+    liveChain?.farm?.certification ||
     liveProduct?.cert ||
     preset.cert ||
-    "VietGAP Quốc Gia";
+    (isLedgerVerified ? "VietGAP" : "Chưa xác thực");
 
   const farmName =
-    searchParams.get("farm") ||
-    liveTrace?.farmName ||
-    liveBatch?.farmName ||
+    liveChain?.farm?.name ||
     liveProduct?.farm ||
     preset.farmName ||
-    "Nông Trại Xanh Đà Lạt (Mã: NT-DL-01)";
+    (isLedgerVerified ? "Nông trại đối tác AgriTrace" : "Chưa tìm thấy hồ sơ nông trại");
 
   const location =
-    searchParams.get("loc") ||
-    liveTrace?.location ||
+    liveChain?.farm?.location ||
     liveProduct?.origin ||
     preset.location ||
-    "Xã Xuân Thọ, TP. Đà Lạt, Tỉnh Lâm Đồng";
+    (isLedgerVerified ? "Vùng trồng đã đăng ký" : "Chưa ghi nhận trên sổ cái");
 
   const harvestDate =
-    searchParams.get("hd") ||
-    liveTrace?.harvestDate ||
-    liveBatch?.harvestDate ||
+    liveChain?.harvest?.harvestDate ||
     liveProduct?.harvest ||
     preset.harvestDate ||
-    "Thu hoạch tươi trong ngày (05:30 Sáng)";
+    "Chưa ghi nhận";
 
   const expiryDate =
-    searchParams.get("exp") ||
-    liveBatch?.expiryDate ||
+    liveChain?.harvest?.expiryDate ||
     preset.expiryDate ||
-    "7 ngày kể từ ngày thu hoạch (Chuỗi lạnh)";
+    (isLedgerVerified ? "Quản lý FEFO tại kho lạnh" : "Chưa ghi nhận");
 
+  const totalWarehouseKg = (liveChain?.warehouse?.stops || []).reduce(
+    (sum, stop) => sum + (Number(stop.quantityKg) || 0),
+    0
+  );
   const qtyText =
-    searchParams.get("qty") ||
-    (liveBatch?.qty ? `${liveBatch.qty} ${liveBatch.unit || "kg"}` : null) ||
-    preset.qtyText ||
-    "500 kg";
+    totalWarehouseKg > 0
+      ? `${Number(totalWarehouseKg.toFixed(3))} kg (tại ${liveChain?.warehouse?.stops.length} điểm kho)`
+      : preset.qtyText || (isLedgerVerified ? "Theo sổ cái kho lạnh" : "—");
 
-  const storageTemp =
-    searchParams.get("temp") ||
-    liveTrace?.tempAvg ||
-    liveProduct?.temperature ||
-    preset.storageTemp ||
-    "2°C - 6°C (Chuỗi lạnh khép kín)";
+  const latestStopWithSensor = (liveChain?.warehouse?.stops || []).find((s) => s.measurement != null);
+  const storageTemp = latestStopWithSensor?.measurement
+    ? `${latestStopWithSensor.measurement.temperatureC.toFixed(1)}°C • Độ ẩm ${latestStopWithSensor.measurement.humidityPercent.toFixed(0)}%`
+    : liveChain?.warehouse?.stops?.[0]?.targetTemperatureC != null
+      ? `Chuẩn kho ${liveChain.warehouse.stops[0].targetTemperatureC}°C`
+      : liveProduct?.temperature || preset.storageTemp || "Chuỗi lạnh 2°C - 6°C";
 
   const cultivation =
-    liveBatch?.cultivation ||
+    liveChain?.farm?.cultivation ||
     liveProduct?.cultivation ||
     preset.cultivation ||
-    `Canh tác an toàn sinh học theo tiêu chuẩn ${cert}`;
+    (isLedgerVerified ? `Canh tác chuẩn ${cert}` : "Chưa có nhật ký canh tác xác thực");
 
   const labResult =
-    liveTrace?.labResult ||
+    liveChain?.harvest?.qualityResult ||
     preset.labResult ||
-    "Âm tính 100% dư lượng thuốc BVTV & Kim loại nặng (ISO/IEC 17025)";
+    (isLedgerVerified
+      ? "Đã qua kiểm định chất lượng đầu vào & đối chiếu hạn dùng FEFO tại Kho lạnh AgriTrace"
+      : "Mã lô này chưa có chứng thư kiểm định trên sổ cái AgriTrace.");
 
   const inspector =
-    liveTrace?.inspector ||
     preset.inspector ||
-    "Trung tâm Kỹ thuật Tiêu chuẩn Đo lường Chất lượng (Quatest)";
+    (isLedgerVerified ? "Hệ thống Kiểm định KCS & Kho lạnh AgriTrace" : "Chưa có đơn vị xác nhận");
 
   let parsedTimeline: { stage: string; time: string; note: string; badge?: string }[] = [];
-  if (liveTrace?.timelineJson) {
-    try {
-      const arr = JSON.parse(liveTrace.timelineJson);
-      if (Array.isArray(arr) && arr.length > 0) {
-        parsedTimeline = arr;
-      }
-    } catch {
-      parsedTimeline = [];
-    }
+  if (liveChain?.timeline && liveChain.timeline.length > 0) {
+    parsedTimeline = liveChain.timeline.map((step) => ({
+      stage: step.title || step.stage,
+      time: step.timestamp
+        ? new Date(step.timestamp).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })
+        : harvestDate,
+      badge:
+        step.temperatureC != null
+          ? `${step.temperatureC.toFixed(1)}°C`
+          : step.location || step.stage,
+      note: step.description || `Ghi nhận tại ${step.location || "hệ thống sổ cái AgriTrace"}.`,
+    }));
+  }
+  if (liveLogs.length > 0) {
+    const logSteps = liveLogs.slice(0, 5).map((log) => ({
+      stage: `Nhật ký nông trại: ${log.stage}`,
+      time: log.date || log.time || harvestDate,
+      badge: log.operator || "Nông hộ ghi nhận",
+      note:
+        [log.action, log.notes || log.note, log.materialsUsed ? `Vật tư: ${log.materialsUsed}` : ""]
+          .filter(Boolean)
+          .join(" — ") || "Cập nhật nhật ký canh tác thực tế.",
+    }));
+    parsedTimeline = [...logSteps, ...parsedTimeline];
   }
 
-  if (parsedTimeline.length === 0) {
+  if (parsedTimeline.length === 0 && isDemoPreset) {
     parsedTimeline = [
       {
-        stage: "Thu hoạch tại nông trại",
+        stage: "Thu hoạch mẫu demo",
         time: harvestDate,
-        badge: "Đã thu hoạch",
-        note: `Thu hái lô #${cleanCode} (${qtyText}) tại ${farmName} theo tiêu chuẩn ${cert}.`,
-      },
-      {
-        stage: "Kiểm nghiệm an toàn KCS",
-        time: harvestDate,
-        badge: "Đạt chuẩn 100%",
-        note: `${labResult} — Đơn vị: ${inspector}.`,
+        badge: "Dữ liệu mẫu",
+        note: `Bản ghi minh họa lô #${cleanCode} (${qtyText}) tại ${farmName}.`,
       },
       {
         stage: "Bảo quản kho lạnh FEFO",
         time: harvestDate,
         badge: storageTemp,
-        note: `Đóng gói màng thở vi lỗ và bảo quản lạnh ở ${storageTemp}, hạn dùng: ${expiryDate}.`,
-      },
-      {
-        stage: "Vận chuyển chuỗi lạnh & Phân phối",
-        time: "Đang lưu hành",
-        badge: "Đã xác thực QR",
-        note: "Vận chuyển bằng xe lạnh chuyên dụng có cảm biến IoT giám sát nhiệt độ tới tay người tiêu dùng.",
+        note: `Bảo quản lạnh ở ${storageTemp}, hạn dùng: ${expiryDate}.`,
       },
     ];
   }
@@ -329,11 +387,36 @@ function QrLandingContent() {
             </div>
           </div>
 
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
-            <CheckCircle2 size={13} className="text-emerald-400" />
-            <span>ĐÃ XÁC THỰC</span>
-          </span>
+          {loadingChain ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-stone-500/20 border border-stone-400/40 text-stone-200 text-[11px] font-bold">
+              <span>ĐANG ĐỐI SOÁT...</span>
+            </span>
+          ) : isLedgerVerified ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold">
+              <CheckCircle2 size={13} className="text-emerald-400" />
+              <span>ĐÃ XÁC THỰC SỔ CÁI</span>
+            </span>
+          ) : isDemoPreset ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-bold">
+              <AlertTriangle size={13} className="text-amber-300" />
+              <span>MẪU DEMO</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[11px] font-bold">
+              <AlertTriangle size={13} className="text-rose-300" />
+              <span>CHƯA XÁC THỰC</span>
+            </span>
+          )}
         </header>
+
+        {hasIgnoredUrlOverrides && (
+          <div className="bg-amber-50 border-b border-amber-200 px-5 py-2.5 text-[11px] text-amber-900 font-semibold flex items-center gap-2">
+            <AlertTriangle size={14} className="text-amber-700 shrink-0" />
+            <span>
+              Chống giả mạo QR: Đã bỏ qua các tham số ghi đè trên URL và chỉ hiển thị dữ liệu gốc từ Sổ cái AgriTrace.
+            </span>
+          </div>
+        )}
 
         {/* 2. Product Hero Photo & Core Identity */}
         <div className="relative h-60 sm:h-68 w-full bg-stone-100 overflow-hidden">
@@ -443,28 +526,34 @@ function QrLandingContent() {
             </h2>
 
             <div className="space-y-2.5 relative before:absolute before:left-3.5 before:top-3 before:bottom-3 before:w-0.5 before:bg-emerald-200">
-              {parsedTimeline.map((step, idx) => (
-                <div key={idx} className="relative pl-9">
-                  <span className="absolute left-1.5 top-2.5 w-4 h-4 rounded-full bg-[#166534] text-white font-mono text-[9px] font-bold flex items-center justify-center ring-4 ring-white">
-                    {idx + 1}
-                  </span>
-                  <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#E4DFD5] space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <strong className="text-[#16261E] font-bold">{step.stage}</strong>
-                      {step.badge && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#166534] font-bold text-[10px]">
-                          {step.badge}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[10px] text-stone-500 font-mono flex items-center gap-1">
-                      <Calendar size={10} />
-                      <span>{step.time}</span>
-                    </div>
-                    <p className="text-stone-700 leading-relaxed">{step.note}</p>
-                  </div>
+              {parsedTimeline.length === 0 ? (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 font-medium">
+                  Chưa tìm thấy sự kiện thu hoạch, nhập kho hoặc vận chuyển nào cho mã lô #{cleanCode} trên sổ cái.
                 </div>
-              ))}
+              ) : (
+                parsedTimeline.map((step, idx) => (
+                  <div key={idx} className="relative pl-9">
+                    <span className="absolute left-1.5 top-2.5 w-4 h-4 rounded-full bg-[#166534] text-white font-mono text-[9px] font-bold flex items-center justify-center ring-4 ring-white">
+                      {idx + 1}
+                    </span>
+                    <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#E4DFD5] space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-[#16261E] font-bold">{step.stage}</strong>
+                        {step.badge && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-[#166534] font-bold text-[10px]">
+                            {step.badge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-stone-500 font-mono flex items-center gap-1">
+                        <Calendar size={10} />
+                        <span>{step.time}</span>
+                      </div>
+                      <p className="text-stone-700 leading-relaxed">{step.note}</p>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 

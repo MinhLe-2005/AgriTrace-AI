@@ -25,6 +25,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class WarehouseReconciliationService {
     private static final long STALE_HOURS = 24L;
+    private static final String LOGISTICS_PREFIX = "EOD_LOGISTICS:";
 
     public record ReconciliationReport(
             UUID warehouseId,
@@ -44,6 +45,7 @@ public class WarehouseReconciliationService {
     private final AlertActionRepository actions;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final FarmerWarehouseInventoryService farmerInventory;
 
     @Transactional
     public ReconciliationReport reconcileWarehouse(UUID warehouseId) {
@@ -51,7 +53,14 @@ public class WarehouseReconciliationService {
         Instant now = clock.instant();
         Instant cutoff = now.minus(STALE_HOURS, ChronoUnit.HOURS);
 
-        int expiredReservations = reservations.expirePastDue(now);
+        var expired = reservations.findByWarehouseIdAndStatusAndExpiresAtLessThanEqual(
+                warehouseId, StockReservation.Status.ACTIVE, now);
+        int expiredReservations = expired.size();
+        if (expiredReservations > 0) {
+            expired.forEach(reservation -> reservation.setStatus(StockReservation.Status.EXPIRED));
+            reservations.saveAllAndFlush(expired);
+            farmerInventory.syncHarvestLotsForReservations(expired);
+        }
         BigDecimal ledgerKg = movements.sumAllDeltaByWarehouse(warehouseId);
         BigDecimal balanceKg = balances.sumQuantityByWarehouse(warehouseId);
         BigDecimal diffKg = ledgerKg.subtract(balanceKg);
@@ -115,6 +124,33 @@ public class WarehouseReconciliationService {
                 dirtyAlerts,
                 newActions,
                 openedEvents);
+
+        Map<String, String> discrepancies = new TreeMap<>();
+        for (var issue : documents.logisticsDiscrepancies(warehouseId, cutoff)) {
+            String reference = issue.getReference();
+            String message = switch (issue.getKind()) {
+                case "TRANSFER_NO_SHIPMENT" -> "Phiếu chuyển kho " + reference + " đang đi nhưng thiếu mã chuyến.";
+                case "TRANSFER_OVERDUE" -> "Phiếu chuyển kho " + reference + " chưa nhận đủ sau 24 giờ.";
+                case "SHIPMENT_NO_HANDOVER" -> "Chuyến giao khách " + reference + " thiếu bàn giao từ kho.";
+                case "INBOUND_RECEIPT_OVERDUE" -> "Chuyến nhập " + reference + " đã đến kho quá 24 giờ mà chưa nhận đủ.";
+                case "WAREHOUSE_DESTINATION_MISMATCH" -> "Điểm đến chuyến " + reference + " khác kho nhận trên chứng từ.";
+                default -> throw new IllegalStateException("Unknown logistics discrepancy " + issue.getKind());
+            };
+            discrepancies.put(LOGISTICS_PREFIX + issue.getKind() + ":" + reference, message);
+        }
+        for (var entry : discrepancies.entrySet()) {
+            syncAlert(warehouseId, entry.getKey(), "LOGISTICS_DISCREPANCY", "MEDIUM", true,
+                    entry.getValue(), now, dirtyAlerts, newActions, openedEvents);
+        }
+        for (var alert : alerts.findByWarehouseIdAndFingerprintStartingWithAndStatusNot(
+                warehouseId, LOGISTICS_PREFIX, "RESOLVED")) {
+            if (!discrepancies.containsKey(alert.getFingerprint())) {
+                alert.setStatus("RESOLVED");
+                alert.setUpdatedAt(now);
+                dirtyAlerts.add(alert);
+                newActions.add(action(alert.getId(), "RESOLVED", "Chứng từ và vận chuyển đã khớp."));
+            }
+        }
 
         if (!dirtyAlerts.isEmpty()) alerts.saveAllAndFlush(dirtyAlerts);
         if (!newActions.isEmpty()) actions.saveAll(newActions);

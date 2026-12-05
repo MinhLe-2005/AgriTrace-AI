@@ -171,7 +171,7 @@ function ReadingChart({
     <div className="space-y-3 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
       <div className="flex items-center justify-between border-b pb-2">
         <h4 className="text-sm font-semibold text-slate-800">
-          Biểu đồ cảm biến theo thời gian
+          {points[0].simulated ? "Biểu đồ cảm biến giả lập" : "Biểu đồ từ thiết bị thật"}
         </h4>
         <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
           <button
@@ -737,6 +737,7 @@ export function WarehouseMonitoringPanel({
               {devices.data?.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
+                  {d.simulated ? " (giả lập)" : " (thiết bị thật)"}
                   {d.active ? "" : " (đã ngừng)"}
                 </option>
               ))}

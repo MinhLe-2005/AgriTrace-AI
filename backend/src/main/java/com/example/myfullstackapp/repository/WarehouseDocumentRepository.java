@@ -43,6 +43,56 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
 
     Optional<WarehouseDocument> findByIdAndWarehouseId(UUID id, UUID warehouseId);
 
+    boolean existsByHandoverShipmentIdAndTypeAndStatusNot(
+            Long shipmentId, WarehouseDocument.Type type, WarehouseDocument.Status status);
+
+    interface LogisticsDiscrepancy {
+        String getReference();
+
+        String getKind();
+    }
+
+    @Query(value = """
+            select 'TRANSFER_NO_SHIPMENT' as kind, cast(d.id as text) as reference
+            from wh_documents d
+            where d.warehouse_id=:warehouseId and d.type='TRANSFER' and d.status='IN_TRANSIT'
+              and d.handover_shipment_id is null
+            union all
+            select 'TRANSFER_OVERDUE', cast(d.id as text)
+            from wh_documents d
+            where d.target_warehouse_id=:warehouseId and d.type='TRANSFER' and d.status='IN_TRANSIT'
+              and d.confirmed_at<:cutoff
+            union all
+            select 'SHIPMENT_NO_HANDOVER', s.shipment_code
+            from agri_shipments s
+            where s.status in ('IN_TRANSIT','DELIVERED','RECEIVED')
+              and exists (
+                  select 1 from agri_orders o join wh_reservations r on r.order_id=o.id
+                  where o.shipment_code=s.shipment_code and r.warehouse_id=:warehouseId
+                    and not exists (
+                        select 1 from wh_reservations related join wh_documents d on d.reservation_id=related.id
+                        where related.order_id=o.id and d.warehouse_id=r.warehouse_id
+                          and d.type='OUTBOUND' and d.status='HANDED_OVER' and d.handover_shipment_id=s.id
+                    )
+              )
+            union all
+            select 'INBOUND_RECEIPT_OVERDUE', s.shipment_code
+            from agri_shipments s
+            where s.destination_warehouse_id=:warehouseId and s.status='DELIVERED'
+              and s.planned_quantity_kg>s.received_quantity_kg and s.actual_arrival<:cutoff
+            union all
+            select 'WAREHOUSE_DESTINATION_MISMATCH', s.shipment_code
+            from wh_documents d
+            join agri_shipments s on s.id=d.handover_shipment_id
+            join warehouses w on w.id=case when d.type='INBOUND' then d.warehouse_id else d.target_warehouse_id end
+            where d.type in ('INBOUND','TRANSFER') and d.status in ('CONFIRMED','IN_TRANSIT','RECEIVED')
+              and w.id=:warehouseId
+              and (s.destination_warehouse_id<>w.id
+                   or (s.destination_warehouse_id is null and lower(trim(s.destination))<>lower(trim(w.name))))
+            """, nativeQuery = true)
+    List<LogisticsDiscrepancy> logisticsDiscrepancies(
+            @Param("warehouseId") UUID warehouseId, @Param("cutoff") java.time.Instant cutoff);
+
     @Query(
             "select d from WarehouseDocument d left join fetch d.handoverShipment where d.id=:id and (d.warehouseId=:warehouseId or"
                 + " (d.targetWarehouseId=:warehouseId and d.type=:type))")

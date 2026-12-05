@@ -265,9 +265,9 @@ export function WarehouseDocumentsTab({
                       Bàn giao
                     </Button>
                   )}
-                {d.type === "OUTBOUND" &&
+                {((d.type === "OUTBOUND" && d.status === "HANDED_OVER") ||
+                  (d.type === "TRANSFER" && d.status === "IN_TRANSIT")) &&
                   d.warehouseId === warehouseId &&
-                  d.status === "HANDED_OVER" &&
                   d.handoverReference &&
                   !d.shipmentCode && (
                     <Button
@@ -277,7 +277,7 @@ export function WarehouseDocumentsTab({
                       disabled={busy}
                       onClick={() => onAttachShipment(d)}
                     >
-                      Gắn chuyến giao
+                      Gắn chuyến
                     </Button>
                   )}
                 <Button
