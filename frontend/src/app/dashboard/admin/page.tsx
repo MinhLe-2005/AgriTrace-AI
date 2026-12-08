@@ -1116,10 +1116,9 @@ function AdminPortalContent() {
   } satisfies Record<AdminTab, { title: string; description: string; icon: typeof Shield; tone: "forest" | "ocean" | "violet" | "amber" | "teal" | "indigo"; meta: string }>;
   const pageHeader = headerByTab[activeTab];
 
-  const pendingDisputesBadge = useMemo(
-    () => orders.filter((o) => o.refundStatus === "PENDING").length,
-    [orders]
-  );
+  const pendingSupportCount = useMemo(() => {
+    return orders.filter((o) => o.refundStatus === "PENDING" || o.adminSupportRequested).length;
+  }, [orders]);
 
   const tabNavItems = [
     { key: "verifications" as const, label: "Duyệt Hồ Sơ Vị Trí", icon: Shield, badge: pendingRequests.length },
@@ -1128,7 +1127,7 @@ function AdminPortalContent() {
     { key: "batches" as const, label: "Duyệt Lô Xuất Kho", icon: Package, badge: pendingBatchesCount },
     { key: "certs" as const, label: "Duyệt Chứng Nhận", icon: Award, badge: pendingCertsCount },
     { key: "orders" as const, label: "Đơn Hàng", icon: ShoppingBag, badge: orders.length },
-    { key: "messages" as const, label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, badge: pendingDisputesBadge },
+    { key: "messages" as const, label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, badge: pendingSupportCount },
     { key: "vouchers" as const, label: "Voucher", icon: Ticket, badge: vouchers.length },
     { key: "loyalty" as const, label: "Hội Viên AgriClub", icon: Crown, badge: members.length },
     { key: "events" as const, label: "Sự Kiện & Mùa Vụ", icon: CalendarDays, badge: campaigns.length },
@@ -1678,6 +1677,11 @@ function AdminPortalContent() {
                           <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold", statusPill.cls)}>
                             {statusPill.label}
                           </span>
+                          {status === "PENDING" && farm.verificationNote?.includes("[Cập nhật hồ sơ]") && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-900 border border-blue-200">
+                              Chỉnh sửa thông tin — Duyệt lại hồ sơ
+                            </span>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs bg-gray-50/80 p-3 rounded-xl border border-gray-100">
@@ -3937,7 +3941,7 @@ function AdminPortalContent() {
       {/* ========================================================= */}
       {activeTab === "messages" && (
         <AdminMessagesPanel
-          initialOrderCode={orderParam}
+          initialOrderCode={orderParam || undefined}
           onDisputeResolved={fetchOrders}
         />
       )}

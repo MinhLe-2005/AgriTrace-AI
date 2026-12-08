@@ -36,6 +36,7 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, useEffect, Suspense } from "react";
 import { catalogService } from "@/services/catalog.service";
+import { loyaltyService } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
@@ -114,19 +115,47 @@ function CartContent() {
   };
 
   // Payment method (Step 3) - Default payOS as recommended
-  const [paymentMethod, setPaymentMethod] = useState<"payos" | "vnpay" | "momo" | "cod" | "bank">("payos");
+  const [paymentMethod, setPaymentMethod] = useState<"payos" | "cod" | "bank">("payos");
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [showPayosModal, setShowPayosModal] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(1800); // 30 minutes = 1800s
+  const subtotal = getSubtotal();
   const [usedVoucherCodes, setUsedVoucherCodes] = useState<string[]>([]);
+  const [walletVouchers, setWalletVouchers] = useState<VoucherOption[]>(availableVouchers);
+  const [pointsMultiplier, setPointsMultiplier] = useState<number>(1.0);
 
   useEffect(() => {
-    catalogService
-      .getUsedVouchers(user?.email || "customer@gmail.com")
-      .then((used) => setUsedVoucherCodes(used))
-      .catch(() => {});
-  }, [user?.email]);
+    const email = user?.email || "customer@gmail.com";
+    Promise.all([
+      catalogService.getUsedVouchers(email).catch(() => []),
+      catalogService.getWalletVouchers(user?.email).catch(() => []),
+      catalogService.getVouchers(user?.email).catch(() => []),
+      loyaltyService.getLoyaltyMe(user?.email).catch(() => null),
+    ]).then(([used, wallet, activeVouchers, loyalty]) => {
+      setUsedVoucherCodes(used || []);
+      if (loyalty?.pointsMultiplier) {
+        setPointsMultiplier(loyalty.pointsMultiplier);
+      }
+      const map = new Map<string, VoucherOption>();
+      availableVouchers.forEach((v) => map.set(v.code.toUpperCase(), v));
+      [...(wallet || []), ...(activeVouchers || [])].forEach((av) => {
+        const cleanCode = av.code.toUpperCase();
+        const isShip = cleanCode.includes("SHIP");
+        const numDiscount = Number(String(av.discount || "").replace(/[^0-9]/g, "")) || (isShip ? 25000 : 10000);
+        const pctDiscount = String(av.discount || "").includes("%") ? Math.round((subtotal * numDiscount) / 100) : numDiscount;
+        const minNum = Number(String(av.minOrder || "0").replace(/[^0-9]/g, "")) || 0;
+        map.set(cleanCode, {
+          code: cleanCode,
+          title: av.ownerEmail ? `${av.title} (Voucher của bạn)` : av.title,
+          discount: pctDiscount,
+          type: isShip ? "freeship" : "discount",
+          minOrder: minNum,
+        });
+      });
+      setWalletVouchers(Array.from(map.values()));
+    });
+  }, [user?.email, subtotal]);
 
   useEffect(() => {
     if (!showPayosModal) return;
@@ -196,13 +225,12 @@ function CartContent() {
     return () => clearInterval(interval);
   }, [showPayosModal, completedOrderId, clearCart, router, addNotification]);
 
-  const subtotal = getSubtotal();
   const baseShippingFee = items.length > 0 ? 25000 : 0;
   const isFreeship = !!selectedFreeshipVoucher;
   const voucherDiscount = (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0) + (isFreeship ? baseShippingFee : 0);
   const shippingFee = isFreeship ? 0 : baseShippingFee;
   const total = Math.max(0, subtotal + (isFreeship ? 0 : baseShippingFee) - (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0));
-  const pointsEarned = Math.max(10, Math.round(total / 5000));
+  const pointsEarned = total > 0 ? Math.max(1, Math.round(Math.floor(total / 10000) * pointsMultiplier)) : 0;
 
   async function handleSelectVoucher(v: VoucherOption) {
     if (v.type === "freeship" && selectedFreeshipVoucher?.code === v.code) {
@@ -337,8 +365,9 @@ function CartContent() {
         discount: voucherDiscount,
         total,
         pointsAwarded: pointsEarned,
-        lotCode: items[0]?.batchCode || "XL-2026-08",
+        lotCode: items.length && items.every(item => item.batchCode === items[0].batchCode) ? items[0].batchCode || undefined : undefined,
         items: items.map((it) => ({
+          productId: it.id,
           name: it.name,
           origin: it.farm,
           cert: it.cert,
@@ -388,23 +417,18 @@ function CartContent() {
           setShowPayosModal(true);
           return;
         } catch {
-          const fallbackPayosData: PaymentLinkResponse = {
-            orderCode: code,
-            amount: total,
-            checkoutUrl: "",
-            qrCode: `https://img.vietqr.io/image/MB-0389926888-compact2.png?amount=${total}&addInfo=${encodeURIComponent(code)}&accountName=AGRITRACE%20VIETNAM`,
-            paymentLinkId: code,
-            status: "PENDING",
-            accountNumber: "0389926888",
-            accountName: "AGRITRACE VIETNAM CORP",
-            bankName: "MB Bank (Napas 24/7)",
-            bin: "970422",
-            description: code,
-          };
-          setPayosData(fallbackPayosData);
-          setShowPayosModal(true);
+          toast.error("Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
+          clearCart();
+          router.push(`/dashboard/customer?tab=orders&order=${code}`);
           return;
         }
+      }
+
+      if (paymentMethod === "bank") {
+        clearCart();
+        toast.info("Đơn đã được lưu và đang chờ đối soát chuyển khoản.");
+        router.push(`/dashboard/customer?tab=orders&order=${code}`);
+        return;
       }
 
       addNotification({
@@ -427,7 +451,11 @@ function CartContent() {
     setIsProcessingPayment(true);
     try {
       if (completedOrderId) {
-        await paymentService.simulatePaymentSuccess(completedOrderId);
+        const { status } = await paymentService.checkPaymentStatus(completedOrderId);
+        if (status !== "PAID") {
+          toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
+          return;
+        }
       }
       addNotification({
         id: `notif-paid-${completedOrderId}`,
@@ -694,8 +722,8 @@ function CartContent() {
                     Mã ưu đãi áp dụng:
                   </span>
 
-                  <div className="space-y-1.5">
-                    {availableVouchers.map((v) => {
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {walletVouchers.map((v) => {
                       const isUsed = usedVoucherCodes.includes(v.code.toUpperCase());
                       const isChosen =
                         (v.type === "freeship" && selectedFreeshipVoucher?.code === v.code) ||
@@ -1069,18 +1097,6 @@ function CartContent() {
                       badge: "Khuyên dùng • Tự động",
                     },
                     {
-                      key: "vnpay",
-                      title: "Cổng Thanh Toán VNPay QR",
-                      desc: "Quét mã QR qua ứng dụng Ví VNPAY",
-                      badge: "Ví điện tử",
-                    },
-                    {
-                      key: "momo",
-                      title: "Ví Điện Tử MoMo",
-                      desc: "Thanh toán an toàn, tích lũy điểm thưởng MoMo",
-                      badge: "Ví điện tử",
-                    },
-                    {
                       key: "cod",
                       title: "Thanh Toán Khi Nhận Hàng (COD)",
                       desc: "Kiểm tra độ tươi ngon của nông sản rồi mới trả tiền",
@@ -1097,7 +1113,7 @@ function CartContent() {
                     return (
                       <div
                         key={pm.key}
-                        onClick={() => setPaymentMethod(pm.key as "payos" | "vnpay" | "momo" | "cod" | "bank")}
+                        onClick={() => setPaymentMethod(pm.key as "payos" | "cod" | "bank")}
                         className={cn(
                           "p-4 rounded-2xl border cursor-pointer transition-all space-y-1 relative",
                           isSelected
@@ -1347,7 +1363,7 @@ function CartContent() {
                   className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Sparkles size={15} />
-                  {isProcessingPayment ? "Đang xác thực giao dịch..." : "Đã Quét Mã & Thanh Toán Thành Công"}
+                  {isProcessingPayment ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
                 </button>
                 <div className="flex gap-2">
                   {payosData.checkoutUrl && (

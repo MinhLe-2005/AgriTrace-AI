@@ -30,11 +30,17 @@ export type LocationInput = Pick<
 export interface LotSummary {
   id: string;
   productId: string;
+  productName?: string;
   lotCode: string;
   expiryDate: string;
   initialQuantity: number;
   unit: string;
   status: string;
+  receivedKg?: number;
+  remainingReceivableKg?: number;
+  transportStatus?: string;
+  shipmentCode?: string;
+  shipmentStatus?: "IN_TRANSIT" | "DELIVERED";
 }
 export interface Balance {
   id: string;
@@ -77,6 +83,7 @@ export interface WarehouseDocument {
   inTransit?: boolean;
   note?: string;
   handoverReference?: string;
+  shipmentCode?: string;
   createdBy: string;
   confirmedBy?: string;
   createdAt: string;
@@ -90,6 +97,7 @@ export interface WarehouseDocument {
 }
 export interface DocumentInput {
   inTransit?: boolean;
+  shipmentCode?: string;
   note: string;
   targetWarehouseId?: string | null;
   reservationId?: string | null;
@@ -105,11 +113,23 @@ export interface Allocation {
   dispatchedKg?: number;
 }
 export interface Reservation {
+  orderCode?: string;
   id: string;
   orderId: number;
   status: string;
   expiresAt: string;
   lines: Allocation[];
+}
+export interface EligibleWarehouseOrder {
+  id: number;
+  orderCode: string;
+  status: string;
+  lines: {
+    productId: string;
+    demandKg: number | null;
+    remainingKg: number | null;
+    issue: string | null;
+  }[];
 }
 export interface Inspection {
   id: string;

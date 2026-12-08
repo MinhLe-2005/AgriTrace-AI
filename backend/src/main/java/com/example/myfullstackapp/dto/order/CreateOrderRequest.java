@@ -1,6 +1,8 @@
 package com.example.myfullstackapp.dto.order;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.Valid;
 import lombok.*;
 
 import java.util.List;
@@ -31,14 +33,18 @@ public class CreateOrderRequest {
     private Long total;
     private Integer pointsAwarded;
     private String lotCode;
-    private List<OrderItemDto> items;
+    @NotEmpty
+    private List<@Valid OrderItemDto> items;
 
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
     @Builder
     public static class OrderItemDto {
+        @NotBlank
         private String name;
+        @jakarta.validation.constraints.Size(max = 64)
+        private String productId;
         private String origin;
         private String cert;
         private String qty;

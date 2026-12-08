@@ -4,18 +4,48 @@ import type {
   CreateShipmentInput,
   DistributorDashboardStats,
   DistributorShipment,
+  OrderWarehousePreparation,
   ShipmentReceipt,
   ShipmentStatus,
   TrackingEvent,
 } from "@/features/distributor/types";
+import type { ApiOrder } from "@/services/catalog.service";
 
 type ApiPayload<T> = ApiResponse<T> | T;
+type OrderPage = {
+  content: ApiOrder[];
+  totalPages: number;
+  warehousePreparation: Record<string, OrderWarehousePreparation>;
+};
 
 function payload<T>(value: ApiPayload<T>) {
   return unpack(value);
 }
 
 export const distributorService = {
+  async getOrders() {
+    const getPage = async (page: number) => {
+      const { data } = await api.get<ApiPayload<OrderPage>>("/distributor/orders", {
+        params: { page, size: 100 },
+      });
+      return payload(data);
+    };
+    const first = await getPage(0);
+    const pages = [first];
+    for (let page = 1; page < first.totalPages; page++) {
+      pages.push(await getPage(page));
+    }
+    return {
+      orders: pages.flatMap((page) => page.content),
+      warehousePreparation: Object.assign({}, ...pages.map((page) => page.warehousePreparation)) as Record<string, OrderWarehousePreparation>,
+    };
+  },
+
+  async getOrder(code: string) {
+    const { data } = await api.get<ApiPayload<ApiOrder>>(`/distributor/orders/${encodeURIComponent(code)}`);
+    return payload(data);
+  },
+
   async getDashboard(): Promise<DistributorDashboardStats> {
     const { data } = await api.get<ApiPayload<DistributorDashboardStats>>("/distributor/dashboard");
     return payload(data);

@@ -5,13 +5,13 @@ export type PaymentLinkResponse = {
   orderCode: string;
   amount: number;
   checkoutUrl: string;
-  qrCode: string;
+  qrCode?: string;
   paymentLinkId: string;
   status: string;
-  accountNumber: string;
-  accountName: string;
-  bankName: string;
-  bin: string;
+  accountNumber?: string;
+  accountName?: string;
+  bankName?: string;
+  bin?: string;
   description: string;
 };
 
@@ -21,24 +21,26 @@ function payload<T>(value: ApiPayload<T>): T {
   return unpack(value);
 }
 
+function receiverPhone(orderCode: string) {
+  return typeof window === "undefined" ? undefined
+    : window.sessionStorage.getItem(`agri-order-phone:${orderCode}`) ?? undefined;
+}
+
 export const paymentService = {
   async createPayOSPaymentLink(orderCode: string, returnUrl?: string, cancelUrl?: string): Promise<PaymentLinkResponse> {
     const { data } = await api.post<ApiPayload<PaymentLinkResponse>>("/payment/payos/create-payment-link", {
       orderCode,
+      phone: receiverPhone(orderCode),
       returnUrl,
       cancelUrl,
     });
     return payload(data);
   },
 
-  async simulatePaymentSuccess(orderCode: string): Promise<unknown> {
-    const { data } = await api.post<ApiPayload<unknown>>(`/payment/payos/simulate-success/${encodeURIComponent(orderCode)}`);
-    return payload(data);
-  },
-
   async checkPaymentStatus(orderCode: string): Promise<{ orderCode: string; status: string }> {
     const { data } = await api.get<ApiPayload<{ orderCode: string; status: string }>>(
-      `/payment/payos/check-status/${encodeURIComponent(orderCode)}`
+      `/payment/payos/check-status/${encodeURIComponent(orderCode)}`,
+      { params: { phone: receiverPhone(orderCode) } }
     );
     return payload(data);
   },

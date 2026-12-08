@@ -80,4 +80,15 @@ public class OutboundReceiptController {
         return ApiResponse.ok(
                 "Handover recorded", documents.handover(warehouseId, id, input, actor.getName()));
     }
+
+    @PostMapping("/OUTBOUND/quick-handover")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<DocumentView> quickOutboundHandover(
+            @PathVariable UUID warehouseId,
+            @Valid @RequestBody QuickOutboundHandoverInput input,
+            Principal actor) {
+        return ApiResponse.ok(
+                "Outbound confirmed and handed over",
+                documents.quickOutboundHandover(warehouseId, input, actor.getName()));
+    }
 }

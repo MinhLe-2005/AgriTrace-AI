@@ -61,9 +61,8 @@ public class WarehouseMonitoringAlerts {
                             ? "Phát hiện điều kiện cảnh báo"
                             : reopen ? "Điều kiện xuất hiện lại" : "Mức cảnh báo tăng",
                     "SYSTEM");
-            events.publishEvent(
-                    new AlertOpened(
-                            UUID.randomUUID(), warehouseId, alert.getId(), severity, message));
+            if (!message.startsWith("[GIẢ LẬP] "))
+                events.publishEvent(new AlertOpened(UUID.randomUUID(), warehouseId, alert.getId(), severity, message));
         }
         if (changed) events.publishEvent(new Changed(warehouseId, "ALERTS"));
     }

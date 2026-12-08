@@ -27,7 +27,7 @@ public class WarehouseDashboardService {
         if (from.isAfter(to) || to.isAfter(from.plusYears(1)))
             throw new IllegalArgumentException("Date range must be ordered and at most one year");
         var warehouse = inventory.requireWarehouse(id);
-        var stock = inventory.getBalances(id);
+        var stock = inventory.nonZeroViews(id, null);
         int expiryWarningDays = risk.rule(id).expiryWarningDays();
         var zone = ZoneId.of("Asia/Ho_Chi_Minh");
         var start = from.atStartOfDay(zone).toInstant();
@@ -58,6 +58,7 @@ public class WarehouseDashboardService {
                         .count(),
                 alerts.findByWarehouseIdOrderByUpdatedAtDesc(id).stream()
                         .filter(a -> !"RESOLVED".equals(a.getStatus()))
+                        .filter(a -> a.getMessage() == null || !a.getMessage().startsWith("[GIẢ LẬP] "))
                         .count(),
                 documents.countByWarehouseIdAndStatus(id, WarehouseDocument.Status.DRAFT),
                 from,

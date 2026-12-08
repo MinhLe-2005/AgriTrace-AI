@@ -25,6 +25,9 @@ public class HarvestLot {
     private String product;
 
     @Column(length = 64)
+    private String productId;
+
+    @Column(length = 64)
     private String plantingDate;
 
     @Column(nullable = false, length = 64)
@@ -35,6 +38,9 @@ public class HarvestLot {
 
     @Column(nullable = false, length = 32)
     private String qty;
+
+    @Column(name = "remaining_qty")
+    private Double remainingQty;
 
     @Column(length = 32)
     @Builder.Default

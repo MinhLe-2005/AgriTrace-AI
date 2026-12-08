@@ -1,0 +1,90 @@
+package com.example.myfullstackapp.service;
+
+import com.example.myfullstackapp.config.AppProperties;
+import com.example.myfullstackapp.dto.payment.PayOSWebhookRequest;
+import com.example.myfullstackapp.entity.Order;
+import com.example.myfullstackapp.repository.OrderRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class PayOSServiceTest {
+    private static final String CHECKSUM = "test-fixture-checksum";
+    private static final String LINK = "test-payment-link";
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final OrderRepository orders = mock(OrderRepository.class);
+    private final LoyaltyService loyalty = mock(LoyaltyService.class);
+    private final PayOSService service = new PayOSService(configuration(), orders, loyalty, mapper);
+
+    @Test
+    void unsignedOrModifiedWebhookCannotReadOrChangeOrders() throws Exception {
+        var event = payment(40_000);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) event.getData()).put("amount", 50_000);
+        assertThrows(IllegalArgumentException.class, () -> service.processWebhook(event));
+        event.setSignature(null);
+        assertThrows(IllegalArgumentException.class, () -> service.processWebhook(event));
+        verifyNoInteractions(orders, loyalty);
+    }
+
+    @Test
+    void exactSignedPaymentAwardsPointsOnceAcrossRetries() throws Exception {
+        var order = pending();
+        when(orders.findPayosPaymentForUpdate(170_000L, LINK)).thenReturn(Optional.of(order));
+        var event = payment(50_000);
+
+        assertTrue(service.processWebhook(event));
+        assertTrue(service.processWebhook(event));
+
+        assertEquals("PAID", order.getStatus());
+        assertEquals("bank-reference", order.getPaymentRef());
+        verify(loyalty).awardOrderPoints("fixture@example.invalid", 50_000L, "ORDER-17", 5);
+        verifyNoMoreInteractions(loyalty);
+    }
+
+    @Test
+    void partialPaymentAndCancelledOrderDoNotChangeStatus() throws Exception {
+        var order = pending();
+        when(orders.findPayosPaymentForUpdate(170_000L, LINK)).thenReturn(Optional.of(order));
+        assertFalse(service.processWebhook(payment(20_000)));
+        assertEquals("PENDING_PAYMENT", order.getStatus());
+        order.setStatus("CANCELLED");
+        assertFalse(service.processWebhook(payment(50_000)));
+        assertEquals("CANCELLED", order.getStatus());
+        verifyNoInteractions(loyalty);
+    }
+
+    private AppProperties configuration() {
+        var properties = new AppProperties();
+        properties.getPayos().setChecksumKey(CHECKSUM);
+        return properties;
+    }
+
+    private Order pending() {
+        return Order.builder().id(17L).orderCode("ORDER-17").userEmail("fixture@example.invalid")
+                .total(50_000L).pointsAwarded(5).status("PENDING_PAYMENT").paymentMethod("PAYOS")
+                .payosOrderCode(170_000L).paymentLinkId(LINK).build();
+    }
+
+    private PayOSWebhookRequest payment(long amount) throws Exception {
+        var event = new PayOSWebhookRequest();
+        event.setCode("00");
+        event.setSuccess(true);
+        event.setData(mapper.createObjectNode().put("reference", "bank-reference")
+                .put("orderCode", 170_000L).put("currency", "VND").put("code", "00")
+                .put("paymentLinkId", LINK).put("amount", amount).putNull("optional"));
+        String signed = "amount=" + amount + "&code=00&currency=VND&optional=&orderCode=170000"
+                + "&paymentLinkId=" + LINK + "&reference=bank-reference";
+        var mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(CHECKSUM.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        event.setSignature(HexFormat.of().formatHex(mac.doFinal(signed.getBytes(StandardCharsets.UTF_8))));
+        return event;
+    }
+}
