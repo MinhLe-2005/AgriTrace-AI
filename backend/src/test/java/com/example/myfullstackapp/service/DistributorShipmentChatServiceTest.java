@@ -2,10 +2,13 @@ package com.example.myfullstackapp.service;
 
 import com.example.myfullstackapp.dto.distributor.CreateDistributorChatMessageRequest;
 import com.example.myfullstackapp.entity.DistributorNotificationType;
+import com.example.myfullstackapp.entity.DistributorShipmentMessage;
+import com.example.myfullstackapp.entity.DistributorShipmentMessageRead;
 import com.example.myfullstackapp.entity.Shipment;
 import com.example.myfullstackapp.entity.User;
 import com.example.myfullstackapp.event.DistributorShipmentMessageCreated;
 import com.example.myfullstackapp.repository.DistributorShipmentMessageRepository;
+import com.example.myfullstackapp.repository.DistributorShipmentMessageReadRepository;
 import com.example.myfullstackapp.repository.ShipmentRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -13,10 +16,19 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.util.Optional;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.Mockito.*;
 
 class DistributorShipmentChatServiceTest {
@@ -24,10 +36,11 @@ class DistributorShipmentChatServiceTest {
     void adminMessageIsPersistedAndNotifiesAssignedDistributor() {
         ShipmentRepository shipments = mock(ShipmentRepository.class);
         DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
         UserRepository users = mock(UserRepository.class);
         DistributorNotificationService notifications = mock(DistributorNotificationService.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, users, notifications, events);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users, notifications, events);
         Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
         User admin = User.builder().email("admin@example.com").fullName("Admin").build();
         when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
@@ -39,6 +52,7 @@ class DistributorShipmentChatServiceTest {
         assertEquals("ADMIN", response.senderRole());
         verify(notifications).notifyDistributor("driver@example.com", DistributorNotificationType.NEW_MESSAGE,
                 "Admin vừa nhắn tin", "Chuyến SHIP-10: Giao gấp trước 5h", "SHIP-10");
+        verify(reads).saveAll(anyList());
         verify(events).publishEvent(any(DistributorShipmentMessageCreated.class));
     }
 
@@ -46,11 +60,63 @@ class DistributorShipmentChatServiceTest {
     void rejectsChatAccessForDifferentDistributor() {
         ShipmentRepository shipments = mock(ShipmentRepository.class);
         DistributorShipmentChatService service = new DistributorShipmentChatService(shipments,
-                mock(DistributorShipmentMessageRepository.class), mock(UserRepository.class),
+                mock(DistributorShipmentMessageRepository.class), mock(DistributorShipmentMessageReadRepository.class), mock(UserRepository.class),
                 mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
         when(shipments.findByShipmentCodeIgnoreCase("SHIP-10"))
                 .thenReturn(Optional.of(Shipment.builder().shipmentCode("SHIP-10").distributorEmail("owner@example.com").build()));
 
         assertThrows(AccessDeniedException.class, () -> service.history("SHIP-10", "other@example.com", false));
+    }
+
+    @Test
+    void distributorMessageCreatesOneUnreadReceiptPerAdminRecipient() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users,
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        User distributor = User.builder().email("driver@example.com").fullName("Driver").build();
+        User firstAdmin = User.builder().email("admin.one@example.com").fullName("Admin One").build();
+        User secondAdmin = User.builder().email("admin.two@example.com").fullName("Admin Two").build();
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(users.findByEmailIgnoreCase("driver@example.com")).thenReturn(Optional.of(distributor));
+        when(users.findActiveUsersWithRoleForUpdate(any())).thenReturn(List.of(firstAdmin, secondAdmin));
+        when(messages.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.send("SHIP-10", new CreateDistributorChatMessageRequest("Xe đã xuất phát"), "driver@example.com", false);
+
+        ArgumentCaptor<List<DistributorShipmentMessageRead>> receipts = ArgumentCaptor.forClass(List.class);
+        verify(reads).saveAll(receipts.capture());
+        assertEquals(2, receipts.getValue().size());
+        assertEquals(Set.of("admin.one@example.com", "admin.two@example.com"), receipts.getValue().stream()
+                .map(receipt -> receipt.getId().getRecipientEmail()).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(receipts.getValue().stream().allMatch(receipt -> receipt.getReadAt() == null));
+    }
+
+    @Test
+    void openingHistoryMarksOnlyTheCurrentRecipientsReceiptAsRead() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads,
+                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        DistributorShipmentMessage message = DistributorShipmentMessage.builder()
+                .id(UUID.randomUUID()).shipmentCode("SHIP-10").senderEmail("driver@example.com")
+                .senderName("Driver").senderRole(com.example.myfullstackapp.entity.DistributorMessageSenderRole.DISTRIBUTOR)
+                .senderId(UUID.randomUUID()).content("Đã đến kho").build();
+        DistributorShipmentMessageRead receipt = DistributorShipmentMessageRead.unread(message, "admin@example.com");
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(messages.findByShipmentCodeIgnoreCaseOrderBySentAtAsc("SHIP-10")).thenReturn(List.of(message));
+        when(reads.findForRecipientAndMessageIds(eq(List.of(message.getId())), eq("admin@example.com")))
+                .thenReturn(List.of(receipt));
+
+        var history = service.history("SHIP-10", "admin@example.com", true);
+
+        assertNotNull(receipt.getReadAt());
+        assertFalse(message.isRead());
+        assertEquals(true, history.getFirst().read());
     }
 }

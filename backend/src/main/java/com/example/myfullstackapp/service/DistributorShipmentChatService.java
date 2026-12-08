@@ -5,12 +5,14 @@ import com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse
 import com.example.myfullstackapp.entity.DistributorMessageSenderRole;
 import com.example.myfullstackapp.entity.DistributorNotificationType;
 import com.example.myfullstackapp.entity.DistributorShipmentMessage;
+import com.example.myfullstackapp.entity.DistributorShipmentMessageRead;
 import com.example.myfullstackapp.entity.RoleName;
 import com.example.myfullstackapp.entity.Shipment;
 import com.example.myfullstackapp.entity.User;
 import com.example.myfullstackapp.event.DistributorShipmentMessageCreated;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.DistributorShipmentMessageRepository;
+import com.example.myfullstackapp.repository.DistributorShipmentMessageReadRepository;
 import com.example.myfullstackapp.repository.ShipmentRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +24,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.time.Instant;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /** Authorization and persistence for the shipment-specific Admin ↔ Distributor thread. */
 @Service
@@ -30,6 +37,7 @@ import java.util.Set;
 public class DistributorShipmentChatService {
     private final ShipmentRepository shipmentRepository;
     private final DistributorShipmentMessageRepository messageRepository;
+    private final DistributorShipmentMessageReadRepository messageReadRepository;
     private final UserRepository userRepository;
     private final DistributorNotificationService notificationService;
     private final ApplicationEventPublisher events;
@@ -39,11 +47,23 @@ public class DistributorShipmentChatService {
         assertCanAccess(shipmentCode, actorEmail, isAdmin);
         String actor = normalize(actorEmail);
         List<DistributorShipmentMessage> messages = messageRepository.findByShipmentCodeIgnoreCaseOrderBySentAtAsc(shipmentCode);
-        messages.stream()
+        List<UUID> incomingMessageIds = messages.stream()
                 .filter(message -> !actor.equalsIgnoreCase(message.getSenderEmail()))
-                .filter(message -> !message.isRead())
-                .forEach(message -> message.setRead(true));
-        return messages.stream().map(this::toResponse).toList();
+                .map(DistributorShipmentMessage::getId)
+                .toList();
+        Map<UUID, DistributorShipmentMessageRead> receipts = incomingMessageIds.isEmpty()
+                ? Map.of()
+                : messageReadRepository.findForRecipientAndMessageIds(incomingMessageIds, actor).stream()
+                .collect(Collectors.toMap(receipt -> receipt.getId().getMessageId(), Function.identity()));
+        Instant readAt = Instant.now();
+        receipts.values().stream()
+                .filter(receipt -> receipt.getReadAt() == null)
+                .forEach(receipt -> receipt.setReadAt(readAt));
+        Set<UUID> readMessageIds = receipts.values().stream()
+                .filter(receipt -> receipt.getReadAt() != null)
+                .map(receipt -> receipt.getId().getMessageId())
+                .collect(Collectors.toSet());
+        return messages.stream().map(message -> toResponse(message, actor, readMessageIds)).toList();
     }
 
     @Transactional
@@ -66,6 +86,9 @@ public class DistributorShipmentChatService {
                 .build());
 
         List<String> recipients = recipientEmails(shipment, isAdmin);
+        messageReadRepository.saveAll(recipients.stream()
+                .map(recipient -> DistributorShipmentMessageRead.unread(saved, recipient))
+                .toList());
         String notificationContent = "Chuyến " + shipment.getShipmentCode() + ": " + preview(content);
         if (isAdmin) {
             notificationService.notifyDistributor(shipment.getDistributorEmail(), DistributorNotificationType.NEW_MESSAGE,
@@ -74,7 +97,7 @@ public class DistributorShipmentChatService {
             notificationService.notifyAdmins(DistributorNotificationType.NEW_MESSAGE,
                     "Distributor vừa nhắn tin", notificationContent, shipment.getShipmentCode());
         }
-        DistributorChatMessageResponse response = toResponse(saved);
+        DistributorChatMessageResponse response = toResponse(saved, normalize(actorEmail), Set.of());
         events.publishEvent(new DistributorShipmentMessageCreated(response, recipients));
         return response;
     }
@@ -98,9 +121,12 @@ public class DistributorShipmentChatService {
         return List.copyOf(adminEmails);
     }
 
-    private DistributorChatMessageResponse toResponse(DistributorShipmentMessage message) {
+    private DistributorChatMessageResponse toResponse(DistributorShipmentMessage message, String actorEmail,
+                                                      Set<UUID> readMessageIds) {
+        boolean readByActor = normalize(message.getSenderEmail()).equals(actorEmail)
+                || readMessageIds.contains(message.getId());
         return new DistributorChatMessageResponse(message.getId(), message.getShipmentCode(), message.getSenderEmail(),
-                message.getSenderName(), message.getSenderRole().name(), message.getContent(), message.isRead(), message.getSentAt());
+                message.getSenderName(), message.getSenderRole().name(), message.getContent(), readByActor, message.getSentAt());
     }
 
     private String preview(String value) {
