@@ -1,6 +1,8 @@
 package com.example.myfullstackapp.service;
 
 import com.example.myfullstackapp.dto.distributor.CreateDistributorChatMessageRequest;
+import com.example.myfullstackapp.dto.distributor.DistributorChatInboxResponse;
+import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesReadRequest;
 import com.example.myfullstackapp.entity.DistributorNotificationType;
 import com.example.myfullstackapp.entity.DistributorShipmentMessage;
 import com.example.myfullstackapp.entity.DistributorShipmentMessageRead;
@@ -19,6 +21,7 @@ import java.util.Optional;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -117,6 +120,71 @@ class DistributorShipmentChatServiceTest {
 
         assertNotNull(receipt.getReadAt());
         assertFalse(message.isRead());
-        assertEquals(true, history.getFirst().read());
+        assertTrue(history.getFirst().readByMe());
+    }
+
+    @Test
+    void inboxSearchAndUnreadFilterUseOnlyTheActorsShipmentConversations() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads,
+                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+        Shipment first = Shipment.builder().shipmentCode("SHIP-1").orderCodes("ORD-1").status("ASSIGNED")
+                .distributorEmail("driver@example.com").driverName("Driver").origin("Kho A").destination("Điểm A").build();
+        Shipment second = Shipment.builder().shipmentCode("SHIP-2").orderCodes("ORD-2,ORD-3").status("IN_TRANSIT")
+                .distributorEmail("driver@example.com").driverName("Driver").origin("Kho B").destination("Điểm B").build();
+        DistributorShipmentMessage latest = DistributorShipmentMessage.builder().id(UUID.randomUUID())
+                .shipmentCode("SHIP-2").senderId(UUID.randomUUID()).senderEmail("admin@example.com")
+                .senderName("Admin").senderRole(com.example.myfullstackapp.entity.DistributorMessageSenderRole.ADMIN)
+                .content("Cập nhật lộ trình").sentAt(Instant.now()).build();
+        when(shipments.findByDistributorEmailIgnoreCaseOrderByCreatedAtDesc("driver@example.com"))
+                .thenReturn(List.of(first, second));
+        when(messages.findNewestFirstByShipmentCodes(any())).thenReturn(List.of(latest));
+        when(reads.countUnreadByShipmentCodes(eq("driver@example.com"), any())).thenReturn(List.of(
+                new DistributorShipmentMessageReadRepository.ShipmentUnreadCount() {
+                    @Override public String getShipmentCode() { return "SHIP-2"; }
+                    @Override public long getUnreadCount() { return 2L; }
+                }
+        ));
+
+        List<DistributorChatInboxResponse> inbox = service.inbox("driver@example.com", false, "ord-2", true);
+
+        assertEquals(1, inbox.size());
+        assertEquals("SHIP-2", inbox.getFirst().shipmentCode());
+        assertEquals(2L, inbox.getFirst().unreadCount());
+        assertEquals("Cập nhật lộ trình", inbox.getFirst().lastMessage());
+    }
+
+    @Test
+    void explicitReadEndpointOnlyMarksTheRequestedIncomingMessage() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads,
+                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        DistributorShipmentMessage first = incomingMessage("SHIP-10", "admin@example.com");
+        DistributorShipmentMessage second = incomingMessage("SHIP-10", "admin@example.com");
+        DistributorShipmentMessageRead receipt = DistributorShipmentMessageRead.unread(second, "driver@example.com");
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(messages.findByShipmentCodeIgnoreCaseOrderBySentAtAsc("SHIP-10")).thenReturn(List.of(first, second));
+        when(reads.findForRecipientAndMessageIds(eq(List.of(second.getId())), eq("driver@example.com")))
+                .thenReturn(List.of(receipt));
+
+        long marked = service.markRead("SHIP-10", new MarkDistributorChatMessagesReadRequest(List.of(second.getId())),
+                "driver@example.com", false);
+
+        assertEquals(1L, marked);
+        assertNotNull(receipt.getReadAt());
+        assertFalse(first.isRead());
+        assertFalse(second.isRead());
+    }
+
+    private DistributorShipmentMessage incomingMessage(String shipmentCode, String senderEmail) {
+        return DistributorShipmentMessage.builder().id(UUID.randomUUID()).shipmentCode(shipmentCode)
+                .senderId(UUID.randomUUID()).senderEmail(senderEmail).senderName("Admin")
+                .senderRole(com.example.myfullstackapp.entity.DistributorMessageSenderRole.ADMIN)
+                .content("Tin nhắn").build();
     }
 }

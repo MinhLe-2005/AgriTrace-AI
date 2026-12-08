@@ -14,6 +14,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.mockito.ArgumentCaptor;
 
 class DistributorShipmentChatStreamTest {
     @Test
@@ -27,5 +30,12 @@ class DistributorShipmentChatStreamTest {
         verify(template).convertAndSendToUser(eq("driver@example.com"), eq("/queue/distributor/chat/SHIP-10"), any());
         verify(template).convertAndSendToUser(eq("admin@example.com"), eq("/queue/distributor/chat/SHIP-10"), any());
         verify(template, times(2)).convertAndSendToUser(any(), any(), any());
+
+        ArgumentCaptor<DistributorChatMessageResponse> recipientPayload = ArgumentCaptor.forClass(DistributorChatMessageResponse.class);
+        ArgumentCaptor<DistributorChatMessageResponse> senderPayload = ArgumentCaptor.forClass(DistributorChatMessageResponse.class);
+        verify(template).convertAndSendToUser(eq("driver@example.com"), eq("/queue/distributor/chat/SHIP-10"), recipientPayload.capture());
+        verify(template).convertAndSendToUser(eq("admin@example.com"), eq("/queue/distributor/chat/SHIP-10"), senderPayload.capture());
+        assertFalse(recipientPayload.getValue().readByMe());
+        assertTrue(senderPayload.getValue().readByMe());
     }
 }
