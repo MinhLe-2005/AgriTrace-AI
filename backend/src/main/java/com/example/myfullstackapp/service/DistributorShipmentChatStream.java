@@ -17,8 +17,15 @@ public class DistributorShipmentChatStream {
     public void messageCreated(DistributorShipmentMessageCreated event) {
         String destination = "/queue/distributor/chat/" + event.message().shipmentCode();
         event.recipientEmails().stream().distinct().forEach(recipient ->
-                messagingTemplate.convertAndSendToUser(recipient, destination, event.message()));
+                messagingTemplate.convertAndSendToUser(recipient, destination, responseFor(event.message(), false)));
         // Echo to the author so another tab logged into the same account stays in sync.
-        messagingTemplate.convertAndSendToUser(event.message().senderEmail(), destination, event.message());
+        messagingTemplate.convertAndSendToUser(event.message().senderEmail(), destination, responseFor(event.message(), true));
+    }
+
+    private com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse responseFor(
+            com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse message, boolean readByMe) {
+        return new com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse(
+                message.id(), message.shipmentCode(), message.senderEmail(), message.senderName(), message.senderRole(),
+                message.content(), readByMe, message.sentAt());
     }
 }

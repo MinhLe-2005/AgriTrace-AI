@@ -3,6 +3,7 @@ package com.example.myfullstackapp.controller;
 import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.distributor.CreateDistributorChatMessageRequest;
 import com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse;
+import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesReadRequest;
 import com.example.myfullstackapp.service.DistributorShipmentChatService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,14 @@ public class DistributorShipmentChatController {
                                                                  @Valid @RequestBody CreateDistributorChatMessageRequest request,
                                                                  Authentication authentication) {
         return ApiResponse.ok("Shipment message sent", chatService.send(shipmentCode, request, actor(authentication), isAdmin(authentication)));
+    }
+
+    @PatchMapping("/read")
+    public ApiResponse<Long> markRead(@PathVariable String shipmentCode,
+                                      @RequestBody(required = false) MarkDistributorChatMessagesReadRequest request,
+                                      Authentication authentication) {
+        return ApiResponse.ok("Shipment messages marked as read",
+                chatService.markRead(shipmentCode, request, actor(authentication), isAdmin(authentication)));
     }
 
     @MessageMapping("/distributor/shipments/{shipmentCode}/chat")

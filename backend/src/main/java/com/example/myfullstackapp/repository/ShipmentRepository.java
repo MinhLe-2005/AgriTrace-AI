@@ -51,6 +51,14 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Long> {
     List<Shipment> findByDistributorEmailIgnoreCaseAndStatusOrderByCreatedAtDesc(String distributorEmail, String status);
     List<Shipment> findByLotCodeIgnoreCaseOrderByCreatedAtAsc(String lotCode);
 
+    @Query("""
+            select shipment from Shipment shipment
+            where shipment.distributorEmail is not null
+              and trim(shipment.distributorEmail) <> ''
+            order by shipment.createdAt desc
+            """)
+    List<Shipment> findAssignedShipmentsOrderByCreatedAtDesc();
+
     @Query("select s from Shipment s where lower(s.shipmentCode) in :shipmentCodes order by s.createdAt asc")
     List<Shipment> findByShipmentCodeIgnoreCaseIn(@Param("shipmentCodes") Collection<String> shipmentCodes);
 
