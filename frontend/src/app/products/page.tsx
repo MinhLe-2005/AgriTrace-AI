@@ -183,6 +183,8 @@ function ProductsContent() {
   const displayedReviews = useMemo(() => {
     if (!selectedProduct) return [];
     if (productReviews && productReviews.length > 0) return productReviews;
+    const productImage = selectedProduct.image?.trim();
+    const photoNote = productImage ? ` [Ảnh thực tế: ${productImage}]` : "";
 
     return [
       {
@@ -192,7 +194,7 @@ function ProductsContent() {
         userEmail: "customer@gmail.com",
         userName: "Quang Minh Lê",
         rating: 5,
-        comment: `[Đồng kiểm: Rau giòn tươi nguyên vẹn · Thùng lạnh 4.2°C đạt chuẩn · Tài xế thân thiện & đúng hẹn] Nông sản giao tới đóng thùng giữ nhiệt rất tốt, rau củ tươi giòn chuẩn VietGAP, cuống mới hái! [Ảnh thực tế: ${selectedProduct.image}]`,
+        comment: `[Đồng kiểm: Rau giòn tươi nguyên vẹn · Thùng lạnh 4.2°C đạt chuẩn · Tài xế thân thiện & đúng hẹn] Nông sản giao tới đóng thùng giữ nhiệt rất tốt, rau củ tươi giòn chuẩn VietGAP, cuống mới hái!${photoNote}`,
         likesCount: 3,
         reply: "Dạ Nông Trại xin chân thành cảm ơn anh Quang Minh đã tin tưởng và đồng hành cùng nông sản tươi của vườn! Chúc anh và gia đình có những bữa ăn thơm ngon, trọn vẹn dinh dưỡng.",
         replyAuthor: selectedProduct.farm || "Đại diện Nhà Vườn",
@@ -1344,6 +1346,9 @@ function ProductsContent() {
           onClick={() => setSelectedProduct(null)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedProduct.name}
             className="bg-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-emerald-100 animate-scale-up flex flex-col max-h-[90vh]"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1659,7 +1664,8 @@ function ProductsContent() {
                 <div className="space-y-4">
                   {displayedReviews.map((rev, idx) => {
                     const photoMatch = rev.comment?.match(/\[Ảnh thực tế: ([^\]]+)\]/);
-                    const photoUrl = photoMatch ? photoMatch[1] : null;
+                    const photoSrc = photoMatch?.[1].trim() ?? "";
+                    const photoUrl = /^(\/(?!\/)|https?:\/\/|data:image\/)/i.test(photoSrc) ? photoSrc : null;
                     const cleanComment = rev.comment ? rev.comment.replace(/\[Ảnh thực tế: [^\]]+\]/g, "").trim() : "";
                     const criteriaMatch = cleanComment.match(/^\[Đồng kiểm: ([^\]]+)\]/);
                     const criteriaStr = criteriaMatch ? criteriaMatch[1] : null;
@@ -1742,6 +1748,7 @@ function ProductsContent() {
                               <Image
                                 src={photoUrl}
                                 alt="Ảnh đánh giá"
+                                unoptimized
                                 fill
                                 className="object-cover group-hover:scale-105 transition-transform"
                               />
@@ -2174,6 +2181,7 @@ function ProductsContent() {
               <Image
                 src={lightboxImage.url}
                 alt={lightboxImage.title || "Ảnh đồng kiểm"}
+                unoptimized
                 fill
                 className="object-contain"
               />

@@ -136,7 +136,7 @@ public class LoyaltyController {
         return getMyLoyalty(targetEmail, authentication);
     }
 
-    /** Email đích = email của token hoặc email truyền vào (cho phép demo/OAuth session). */
+    /** Email đích lấy từ JWT, admin được chọn một hội viên khác. */
     private String resolveEmail(String requestedEmail, Authentication authentication) {
         if (authentication != null && authentication.isAuthenticated()
                 && !(authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken)) {
@@ -150,10 +150,8 @@ public class LoyaltyController {
             }
             return own;
         }
-        if (requestedEmail != null && !requestedEmail.isBlank()) {
-            return requestedEmail.trim();
-        }
-        return "customer@gmail.com";
+        throw new org.springframework.security.authentication.AuthenticationCredentialsNotFoundException(
+                "Vui lòng đăng nhập để tiếp tục");
     }
 
     @GetMapping("/admin/members")

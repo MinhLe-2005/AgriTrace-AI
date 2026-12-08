@@ -27,8 +27,9 @@ public class ContentService {
     // ───────────── Campaigns ─────────────
 
     @Transactional(readOnly = true)
-    public List<Campaign> listCampaigns() {
-        return campaignRepository.findAllByOrderByCreatedAtDesc();
+    public List<Campaign> listCampaigns(boolean includeInactive) {
+        return includeInactive ? campaignRepository.findAllByOrderByCreatedAtDesc()
+                : campaignRepository.findByActiveTrueOrderByCreatedAtDesc();
     }
 
     @Transactional

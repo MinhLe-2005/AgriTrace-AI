@@ -456,7 +456,7 @@ function AdminPortalContent() {
 
   // ── Member 4: Events & Seasonal Campaigns Store ──
   const {
-    campaigns,
+    adminCampaigns: campaigns,
     blogPosts,
     addCampaign,
     updateCampaign,
@@ -467,15 +467,15 @@ function AdminPortalContent() {
     updateBlogPost,
     toggleBlogPost,
     deleteBlogPost,
-    loadCampaigns,
+    loadAdminCampaigns,
     loadBlogPosts,
   } = useCampaignStore();
 
   useEffect(() => {
     // Admin luôn tải bản mới nhất, kể cả bài viết đang ẩn
-    loadCampaigns(true);
+    loadAdminCampaigns();
     loadBlogPosts(true);
-  }, [loadCampaigns, loadBlogPosts]);
+  }, [loadAdminCampaigns, loadBlogPosts]);
 
   const [eventSearch, setEventSearch] = useState("");
   const [eventFilter, setEventFilter] = useState<"all" | "active" | "upcoming" | "expired">("all");
