@@ -2,6 +2,7 @@
 
 import { Client, type IMessage, type StompSubscription } from "@stomp/stompjs";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 
 const HEARTBEAT_MS = 10_000;
@@ -16,6 +17,13 @@ export type DistributorChatMessage = {
   content: string;
   readByMe: boolean;
   sentAt: string;
+  clientMessageId?: string | null;
+};
+
+export type DistributorChatError = {
+  code: string;
+  message: string;
+  retryAfterSeconds?: number | null;
 };
 
 export type DistributorChatConnectionStatus =
@@ -30,10 +38,12 @@ type ConnectionSnapshot = {
 };
 
 type MessageHandler = (message: DistributorChatMessage) => void;
+type ErrorHandler = (error: DistributorChatError) => void;
 
 type UseDistributorChatSocketOptions = {
   shipmentCode?: string | null;
   onMessageReceived?: MessageHandler;
+  onError?: ErrorHandler;
   enabled?: boolean;
 };
 
@@ -44,18 +54,30 @@ function distributorWebSocketUrl() {
 }
 
 function cleanShipmentCode(value: string | null | undefined) {
-  return value?.trim() ?? "";
+  return value?.trim().toUpperCase() ?? "";
 }
 
 function destinationFor(shipmentCode: string) {
   return `/user/queue/distributor/chat/${cleanShipmentCode(shipmentCode)}`;
 }
 
+const ERROR_DESTINATION = "/user/queue/distributor/chat/errors";
+
 function parseMessage(frame: IMessage): DistributorChatMessage | null {
   try {
     const raw = JSON.parse(frame.body) as { data?: DistributorChatMessage } | DistributorChatMessage;
     if ("data" in raw && raw.data) return raw.data;
     return raw as DistributorChatMessage;
+  } catch {
+    return null;
+  }
+}
+
+function parseError(frame: IMessage): DistributorChatError | null {
+  try {
+    const raw = JSON.parse(frame.body) as { data?: DistributorChatError } | DistributorChatError;
+    if ("data" in raw && raw.data) return raw.data;
+    return raw as DistributorChatError;
   } catch {
     return null;
   }
@@ -69,12 +91,15 @@ function parseMessage(frame: IMessage): DistributorChatMessage | null {
 class DistributorChatSocketManager {
   private client: Client | null = null;
   private accessToken: string | undefined;
+  private refreshedForToken: string | undefined;
   private consumers = 0;
   private generation = 0;
   private snapshot: ConnectionSnapshot = { status: "disconnected", error: null };
   private readonly stateListeners = new Set<(next: ConnectionSnapshot) => void>();
+  private readonly errorListeners = new Set<ErrorHandler>();
   private readonly handlers = new Map<string, Map<symbol, MessageHandler>>();
   private readonly stompSubscriptions = new Map<string, StompSubscription>();
+  private errorSubscription: StompSubscription | null = null;
 
   acquire(accessToken: string | undefined) {
     this.consumers += 1;
@@ -90,6 +115,7 @@ class DistributorChatSocketManager {
   setAccessToken(accessToken: string | undefined) {
     if (this.accessToken === accessToken) return;
     this.accessToken = accessToken;
+    this.refreshedForToken = undefined;
     this.deactivate(accessToken ? "connecting" : "disconnected");
     if (accessToken && this.consumers > 0) this.connect();
   }
@@ -98,6 +124,13 @@ class DistributorChatSocketManager {
     this.stateListeners.add(listener);
     listener(this.snapshot);
     return () => this.stateListeners.delete(listener);
+  }
+
+  subscribeErrors(listener: ErrorHandler) {
+    this.errorListeners.add(listener);
+    return () => {
+      this.errorListeners.delete(listener);
+    };
   }
 
   subscribe(shipmentCode: string, handler: MessageHandler) {
@@ -121,9 +154,9 @@ class DistributorChatSocketManager {
     };
   }
 
-  publish(shipmentCode: string, payload: { content: string; clientMessageId?: string }) {
+  publish(shipmentCode: string, payload: { content: string; clientMessageId: string }) {
     const code = cleanShipmentCode(shipmentCode);
-    if (!code || !this.client?.connected) return false;
+    if (!code || !payload.clientMessageId || !this.client?.connected) return false;
     try {
       this.client.publish({
         destination: `/app/distributor/shipments/${code}/chat`,
@@ -151,14 +184,20 @@ class DistributorChatSocketManager {
       onConnect: () => {
         if (!this.isCurrent(client, generation)) return;
         this.setSnapshot({ status: "connected", error: null });
+        this.ensureErrorSubscription();
         this.handlers.forEach((_, destination) => this.ensureStompSubscription(destination));
       },
       onStompError: () => {
         if (!this.isCurrent(client, generation)) return;
         this.setSnapshot({ status: "reconnecting", error: "Máy chủ từ chối kết nối chat. Đang thử lại." });
+        if (token && this.refreshedForToken !== token) {
+          this.refreshedForToken = token;
+          void api.get("/users/me").catch(() => undefined);
+        }
       },
       onWebSocketClose: () => {
         if (!this.isCurrent(client, generation)) return;
+        this.errorSubscription = null;
         this.stompSubscriptions.clear();
         this.setSnapshot({
           status: this.accessToken ? "reconnecting" : "disconnected",
@@ -176,12 +215,23 @@ class DistributorChatSocketManager {
 
   private deactivate(nextStatus: DistributorChatConnectionStatus) {
     this.generation += 1;
+    this.errorSubscription?.unsubscribe();
+    this.errorSubscription = null;
     this.stompSubscriptions.forEach((subscription) => subscription.unsubscribe());
     this.stompSubscriptions.clear();
     const client = this.client;
     this.client = null;
     if (client?.active) void client.deactivate();
     this.setSnapshot({ status: nextStatus, error: null });
+  }
+
+  private ensureErrorSubscription() {
+    if (!this.client?.connected || this.errorSubscription) return;
+    this.errorSubscription = this.client.subscribe(ERROR_DESTINATION, (frame) => {
+      const chatError = parseError(frame);
+      if (!chatError) return;
+      this.errorListeners.forEach((listener) => listener(chatError));
+    });
   }
 
   private ensureStompSubscription(destination: string) {
@@ -219,22 +269,26 @@ if (typeof window !== "undefined") {
 export function useDistributorChatSocket({
   shipmentCode,
   onMessageReceived,
+  onError,
   enabled = true,
 }: UseDistributorChatSocketOptions = {}) {
-  const accessToken = useAuthStore((state) => state.accessToken);
   const onMessageRef = useRef(onMessageReceived);
+  const onErrorRef = useRef(onError);
   const ownedSubscriptionsRef = useRef(new Map<string, Set<() => void>>());
   const [connection, setConnection] = useState<ConnectionSnapshot>({ status: "disconnected", error: null });
   onMessageRef.current = onMessageReceived;
+  onErrorRef.current = onError;
 
   useEffect(() => {
-    socketManager.acquire(accessToken);
+    socketManager.acquire(useAuthStore.getState().accessToken);
     const stopListening = socketManager.subscribeState(setConnection);
+    const stopErrorListening = socketManager.subscribeErrors((chatError) => onErrorRef.current?.(chatError));
     return () => {
       stopListening();
+      stopErrorListening();
       socketManager.release();
     };
-  }, [accessToken]);
+  }, []);
 
   const unsubscribe = useCallback((code: string) => {
     const cleanCode = cleanShipmentCode(code);
@@ -266,16 +320,16 @@ export function useDistributorChatSocket({
     return subscribe(shipmentCode, (message) => onMessageRef.current?.(message));
   }, [enabled, shipmentCode, subscribe]);
 
-  useEffect(
-    () => () => {
-      ownedSubscriptionsRef.current.forEach((cleanups) => cleanups.forEach((cleanup) => cleanup()));
-      ownedSubscriptionsRef.current.clear();
-    },
-    []
-  );
+  useEffect(() => {
+    const ownedSubscriptions = ownedSubscriptionsRef.current;
+    return () => {
+      ownedSubscriptions.forEach((cleanups) => cleanups.forEach((cleanup) => cleanup()));
+      ownedSubscriptions.clear();
+    };
+  }, []);
 
   const publish = useCallback(
-    (code: string, payload: { content: string; clientMessageId?: string }) => socketManager.publish(code, payload),
+    (code: string, payload: { content: string; clientMessageId: string }) => socketManager.publish(code, payload),
     []
   );
 
