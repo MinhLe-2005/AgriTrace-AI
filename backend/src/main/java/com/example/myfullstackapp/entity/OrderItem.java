@@ -25,6 +25,17 @@ public class OrderItem {
     @Column(nullable = false, length = 255)
     private String name;
 
+    @Column(length = 64)
+    private String productId;
+
+    @JsonIgnore
+    @Column(length = 255)
+    private String legacyStockName;
+
+    @JsonIgnore
+    @Column(length = 32)
+    private String orderedUnit;
+
     @Column(length = 128)
     private String origin;
 
@@ -39,4 +50,7 @@ public class OrderItem {
 
     @Column(columnDefinition = "TEXT")
     private String image;
+
+    @Column(name = "lot_codes", length = 500)
+    private String lotCodes;
 }

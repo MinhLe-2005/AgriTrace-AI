@@ -3,14 +3,20 @@ package com.example.myfullstackapp.controller;
 import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.distributor.CreateDistributorChatMessageRequest;
 import com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse;
+import com.example.myfullstackapp.dto.distributor.DistributorChatErrorResponse;
 import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesReadRequest;
+import com.example.myfullstackapp.exception.DistributorChatRateLimitException;
+import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.service.DistributorShipmentChatService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
+import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
+import org.springframework.messaging.simp.annotation.SendToUser;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -67,11 +73,29 @@ public class DistributorShipmentChatController {
         String actor = actor(authentication);
         try {
             return chatService.send(shipmentCode, request, actor, isAdmin(authentication));
+        } catch (DataIntegrityViolationException exception) {
+            if (request.clientMessageId() == null) throw exception;
+            DistributorChatMessageResponse existing = chatService.findExistingByClientMessageId(
+                    shipmentCode, request.clientMessageId(), actor, isAdmin(authentication));
+            if (existing != null) return existing;
+            throw exception;
         } catch (RuntimeException exception) {
             log.warn("distributor_chat_send_failed transport={} actor={} shipment={} failure={}", transport, actor,
                     shipmentCode == null ? "" : shipmentCode.trim(), exception.getClass().getSimpleName());
             throw exception;
         }
+    }
+
+    @MessageExceptionHandler(DistributorChatRateLimitException.class)
+    @SendToUser(value = "/queue/distributor/chat/errors", broadcast = false)
+    public DistributorChatErrorResponse rateLimit(DistributorChatRateLimitException exception) {
+        return new DistributorChatErrorResponse("CHAT_RATE_LIMITED", exception.getMessage(), exception.getRetryAfterSeconds());
+    }
+
+    @MessageExceptionHandler({AccessDeniedException.class, IllegalArgumentException.class, ConflictException.class})
+    @SendToUser(value = "/queue/distributor/chat/errors", broadcast = false)
+    public DistributorChatErrorResponse rejected(RuntimeException exception) {
+        return new DistributorChatErrorResponse("CHAT_SEND_REJECTED", "Không thể gửi tin nhắn này.", null);
     }
 
     private String actor(Authentication authentication) {

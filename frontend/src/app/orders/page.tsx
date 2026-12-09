@@ -16,7 +16,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
-import { catalogService, type ApiOrder } from "@/services/catalog.service";
+import { catalogService, type ApiOrder, type OrderJourney } from "@/services/catalog.service";
 
 function OrdersLookupContent() {
   const router = useRouter();
@@ -27,6 +27,7 @@ function OrdersLookupContent() {
   const [orderCodeInput, setOrderCodeInput] = useState(initialCode);
   const [isSearching, setIsSearching] = useState(false);
   const [searchedOrder, setSearchedOrder] = useState<ApiOrder | null>(null);
+  const [journey, setJourney] = useState<OrderJourney | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [phoneInput, setPhoneInput] = useState("");
 
@@ -53,15 +54,20 @@ function OrdersLookupContent() {
     setIsSearching(true);
     setSearchError(null);
     setSearchedOrder(null);
+    setJourney(null);
 
     try {
       const cleanQ = q.replace(/^#/, "");
       const phone = phoneInput.trim() || undefined;
       const code = cleanQ.startsWith("AGRI-") ? cleanQ : `AGRI-${cleanQ}`;
-      const found = await catalogService.getOrderByCode(code, phone);
+      const [found, journeyData] = await Promise.all([
+        catalogService.getOrderByCode(code, phone),
+        catalogService.getOrderJourney(code, phone),
+      ]);
 
       if (found) {
         setSearchedOrder(found);
+        setJourney(journeyData);
       } else {
         setSearchError(`Không tìm thấy đơn hàng "${q}" khớp với số điện thoại đã nhập. Vui lòng kiểm tra lại.`);
       }
@@ -73,31 +79,31 @@ function OrdersLookupContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f8faf8] py-10 px-4 sm:px-6">
+    <div className="min-h-screen bg-[#FBF9F5] text-[#16261E] py-10 px-4 sm:px-6">
       <div className="max-w-4xl mx-auto space-y-8">
         {/* Breadcrumb */}
-        <div className="flex items-center gap-2 text-xs text-gray-500">
-          <Link href="/" className="hover:text-emerald-700">Trang chủ</Link>
+        <div className="flex items-center gap-2 text-xs text-stone-500">
+          <Link href="/" className="hover:text-[#166534]">Trang chủ</Link>
           <span>/</span>
-          <span className="font-semibold text-gray-800">Tra cứu đơn hàng</span>
+          <span className="font-semibold text-[#16261E]">Tra cứu đơn hàng</span>
         </div>
 
         {/* Header */}
         <div className="text-center space-y-2 max-w-xl mx-auto">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold border border-emerald-200">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F3EFE6] text-[#166534] font-mono text-[11px] font-bold border border-[#E4DFD5]">
             <Truck size={13} />
-            <span>Hệ thống giám sát chuỗi lạnh 24/7</span>
+            <span>HỆ THỐNG GIÁM SÁT CHUỖI LẠNH 24/7</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
+          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#16261E] tracking-tight">
             Tra Cứu Đơn Hàng & Chuỗi Lạnh
           </h1>
-          <p className="text-xs sm:text-sm text-gray-500">
-            Nhập mã đơn hàng (ví dụ: <strong className="text-gray-700">AGRI-8790</strong>) kèm số điện thoại người nhận để theo dõi tiến độ thu hái, kiểm định và vận chuyển xe lạnh.
+          <p className="text-xs sm:text-sm text-stone-600">
+            Nhập mã đơn hàng (ví dụ: <strong className="font-mono text-[#16261E]">AGRI-8790</strong>) kèm số điện thoại người nhận để theo dõi tiến độ thu hái, kiểm định và vận chuyển xe lạnh.
           </p>
         </div>
 
         {/* Search Box */}
-        <div className="max-w-2xl mx-auto bg-white p-4 sm:p-5 rounded-3xl shadow-xs border border-gray-200/90 space-y-3">
+        <div className="max-w-2xl mx-auto bento-card p-4 sm:p-5 space-y-3">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -106,13 +112,13 @@ function OrdersLookupContent() {
             className="flex flex-col sm:flex-row gap-2.5"
           >
             <div className="relative flex-1">
-              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
               <input
                 type="text"
                 value={orderCodeInput}
                 onChange={(e) => setOrderCodeInput(e.target.value)}
                 placeholder="Nhập mã đơn hàng (VD: AGRI-8790, AGRI-5875...)"
-                className="w-full pl-10 pr-4 py-3 rounded-2xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+                className="w-full pl-10 pr-4 py-3 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] text-sm focus:bg-white focus:outline-none focus:border-[#166534] font-mono font-bold text-[#16261E]"
               />
             </div>
             <input
@@ -120,12 +126,12 @@ function OrdersLookupContent() {
               value={phoneInput}
               onChange={(e) => setPhoneInput(e.target.value)}
               placeholder="SĐT người nhận"
-              className="sm:w-44 px-4 py-3 rounded-2xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="sm:w-44 px-4 py-3 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] text-sm focus:bg-white focus:outline-none focus:border-[#166534]"
             />
             <button
               type="submit"
               disabled={isSearching}
-              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white font-bold text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className="px-6 py-3 rounded-xl bg-[#16261E] hover:bg-[#166534] text-white font-bold text-sm shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {isSearching ? "Đang tra cứu..." : "Tra Cứu Đơn"}
             </button>
@@ -175,18 +181,74 @@ function OrdersLookupContent() {
 
             {/* Content Details */}
             <div className="p-5 sm:p-6 space-y-5 text-xs text-gray-700">
-              {/* Cold Chain Tracker */}
-              <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/70 space-y-2">
-                <div className="flex items-center gap-2 font-bold text-emerald-950 text-sm">
-                  <ShieldCheck size={16} className="text-emerald-700" />
-                  <span>Trạng Thái Chuỗi Lạnh & Vận Chuyển</span>
+              {/* Cold Chain & Multi-Role Live Tracker */}
+              <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/70 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 font-bold text-emerald-950 text-sm">
+                    <ShieldCheck size={16} className="text-emerald-700" />
+                    <span>Hành Trình Liên Kết Chuỗi Cung Ứng</span>
+                  </div>
+                  {journey?.distributor?.shipmentCode && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800 font-mono text-[11px] font-bold">
+                      Chuyến #{journey.distributor.shipmentCode}
+                    </span>
+                  )}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
-                  <div>Nhiệt độ thùng xe: <strong className="text-emerald-800">2°C - 5°C (Cảm biến IoT)</strong></div>
-                  <div>Tài xế chuyên trách: <strong>{searchedOrder.driverName || "Nguyễn Văn Thắng (0912.888.777)"}</strong></div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="p-3 rounded-xl bg-white border border-emerald-100 space-y-0.5">
+                    <div className="text-[10px] font-bold uppercase text-emerald-700">1. Nhà vườn</div>
+                    <div className="font-bold text-gray-900">
+                      {journey?.farm?.farmName || searchedOrder.items?.[0]?.origin || "Nông trại liên kết"}
+                    </div>
+                    <div className="text-[11px] text-gray-500">
+                      {journey?.farm?.province || journey?.farm?.certStandard || "Chuẩn VietGAP"}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-indigo-100 space-y-0.5">
+                    <div className="text-[10px] font-bold uppercase text-indigo-700">2. Kho lạnh chuẩn bị</div>
+                    <div className="font-bold text-gray-900">
+                      {journey?.warehouse?.warehouseName || "Kho trung tâm AgriTrace"}
+                    </div>
+                    <div className="text-[11px] text-gray-500">
+                      {journey?.warehouse?.latestSensorTempC != null
+                        ? `Cảm biến kho: ${journey.warehouse.latestSensorTempC}°C${journey.warehouse.latestSensorHumidity != null ? ` · ${journey.warehouse.latestSensorHumidity}%` : ""}`
+                        : journey?.warehouse?.targetTempC != null
+                        ? `Mục tiêu bảo quản ${journey.warehouse.targetTempC}°C`
+                        : "Bảo quản mát 2°C - 5°C"}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-blue-100 space-y-0.5">
+                    <div className="text-[10px] font-bold uppercase text-blue-700">3. Xe lạnh giao hàng</div>
+                    <div className="font-bold text-gray-900">
+                      {journey?.distributor?.driverName || searchedOrder.driverName || "Chờ phân công tài xế"}
+                    </div>
+                    <div className="text-[11px] text-gray-500">
+                      {journey?.distributor?.temperatureC != null
+                        ? `Thùng xe: ${journey.distributor.temperatureC}°C${journey.distributor.vehicleNumber ? ` · ${journey.distributor.vehicleNumber}` : ""}`
+                        : journey?.distributor?.driverPhone || searchedOrder.driverPhone || "Đang điều phối tuyến lạnh"}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1 border-t border-emerald-200/60">
                   <div>Người nhận: <strong>{searchedOrder.receiverName}</strong> ({searchedOrder.receiverPhone})</div>
                   <div>Địa chỉ giao: <strong>{searchedOrder.receiverAddress}</strong></div>
                 </div>
+                {journey?.distributor?.trackingEvents && journey.distributor.trackingEvents.length > 0 && (
+                  <div className="pt-2 border-t border-emerald-200/60 space-y-1.5">
+                    <div className="text-[11px] font-bold text-emerald-900">Mốc hành trình vận chuyển mới nhất:</div>
+                    {journey.distributor.trackingEvents.slice(0, 3).map((ev, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px] bg-white/80 px-3 py-1.5 rounded-lg border border-emerald-100">
+                        <span className="font-medium text-gray-800 truncate">
+                          {ev.location}{ev.note ? ` — ${ev.note}` : ""}
+                        </span>
+                        <span className="text-gray-500 font-mono shrink-0">
+                          {ev.temperatureC != null ? `${ev.temperatureC}°C · ` : ""}
+                          {ev.eventTime ? new Date(ev.eventTime).toLocaleString("vi-VN") : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Items */}

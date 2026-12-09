@@ -8,12 +8,14 @@ import com.example.myfullstackapp.entity.Order;
 import com.example.myfullstackapp.entity.OrderItem;
 import com.example.myfullstackapp.entity.OrderStatusRules;
 import com.example.myfullstackapp.entity.Product;
+import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.repository.OrderRepository;
 import com.example.myfullstackapp.repository.ProductRepository;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +36,15 @@ public class OrderController {
     private final ProductRepository productRepository;
     private final com.example.myfullstackapp.service.LoyaltyService loyaltyService;
 
+    private final com.example.myfullstackapp.service.StockReservationService stockReservations;
+    private final com.example.myfullstackapp.service.FarmerWarehouseInventoryService warehouseInventoryService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.WarehouseOrderQuery warehouseOrderQuery;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.OrderDeliverySyncService deliverySyncService;
+
     private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
 
 
@@ -45,13 +56,17 @@ public class OrderController {
         boolean loggedIn = isLoggedIn(authentication);
         boolean manager = canManageDistribution(authentication);
         if ((email == null || email.isBlank()) && (!loggedIn || manager)) {
-            return ResponseEntity.ok(orderRepository.findAllByOrderByCreatedAtDesc());
+            List<Order> all = orderRepository.findAllByOrderByCreatedAtDesc();
+            enrichOrderItemLots(all);
+            return ResponseEntity.ok(all);
         }
         String targetEmail = (email == null || email.isBlank()) ? authentication.getName() : email.trim();
-        return ResponseEntity.ok(orderRepository.findByUserEmailOrderByCreatedAtDesc(targetEmail));
+        List<Order> list = orderRepository.findByUserEmailOrderByCreatedAtDesc(targetEmail);
+        enrichOrderItemLots(list);
+        return ResponseEntity.ok(list);
     }
 
-    private boolean canManageDistribution(Authentication authentication) {
+    private static boolean canManageDistribution(Authentication authentication) {
         return authentication != null && authentication.getAuthorities().stream().anyMatch(authority ->
                 "ROLE_DISTRIBUTOR".equals(authority.getAuthority()) || "ROLE_ADMIN".equals(authority.getAuthority())
         );
@@ -68,11 +83,15 @@ public class OrderController {
             Authentication authentication
     ) {
         return orderRepository.findByOrderCode(orderCode.trim().toUpperCase())
-                .map(ResponseEntity::ok)
+                .filter(order -> canViewOrder(order, phone, authentication))
+                .map(order -> {
+                    enrichOrderItemLots(List.of(order));
+                    return ResponseEntity.ok(order);
+                })
                 .orElse(ResponseEntity.notFound().build());
     }
 
-    private boolean canViewOrder(Order order, String phone, Authentication authentication) {
+    static boolean canViewOrder(Order order, String phone, Authentication authentication) {
         if (isLoggedIn(authentication)) {
             if (canManageDistribution(authentication)) return true;
             if (order.getUserEmail() != null && order.getUserEmail().equalsIgnoreCase(authentication.getName())) return true;
@@ -123,7 +142,9 @@ public class OrderController {
 
         String orderCode = generateOrderCode();
 
-        String paymentMethod = req.getPaymentMethod() != null ? req.getPaymentMethod().toUpperCase() : "COD";
+        String paymentMethod = req.getPaymentMethod() != null ? req.getPaymentMethod().trim().toUpperCase(java.util.Locale.ROOT) : "COD";
+        if (!Set.of("COD", "PAYOS", "BANK").contains(paymentMethod))
+            throw new IllegalArgumentException("Phương thức thanh toán chưa được hỗ trợ.");
         // Order lifecycle initial status based on payment method
         String initialStatus = "CONFIRMED";
         if ("PAYOS".equals(paymentMethod) || "BANK".equals(paymentMethod)) {
@@ -160,7 +181,7 @@ public class OrderController {
         long total = (req.getTotal() != null && req.getTotal() > 0L)
                 ? req.getTotal()
                 : Math.max(0L, subtotal + shippingFee - discount);
-        int points = (int) (total / 10000L); // 1 point for every 10k VND
+        int points = Math.max(1, (int) (total / 10000L)); // 1 điểm cho mỗi 10.000đ
 
         Order order = Order.builder()
                 .orderCode(orderCode)
@@ -179,17 +200,29 @@ public class OrderController {
                 .shippingFee(shippingFee)
                 .discount(discount)
                 .total(total)
-                .pointsAwarded(points > 0 ? points : 20)
-                .lotCode(req.getLotCode() != null ? req.getLotCode() : "XL-2026-08")
+                .pointsAwarded(points)
+                .lotCode(req.getLotCode())
                 .createdAt(LocalDateTime.now())
                 .items(new ArrayList<>())
                 .build();
 
         if (req.getItems() != null) {
             for (var itemDto : req.getItems()) {
+                Product product = null;
+                if (itemDto.getProductId() != null && !itemDto.getProductId().isBlank()) {
+                    product = productRepository.findById(itemDto.getProductId().trim())
+                            .filter(p -> Boolean.TRUE.equals(p.getActive()))
+                            .orElseThrow(() -> new ConflictException("Mặt hàng đã ngừng bán hoặc không còn trong danh mục."));
+                } else if (productRepository.countByName(itemDto.getName()) > 1 || itemDto.getName().startsWith("SKU:")) {
+                    throw new ConflictException("Đơn hàng phải gửi mã mặt hàng khi tên có thể trùng.");
+                }
                 OrderItem item = OrderItem.builder()
                         .order(order)
-                        .name(itemDto.getName())
+                        .name(product == null ? itemDto.getName() : product.getName())
+                        .productId(product == null ? null : product.getId())
+                        .orderedUnit(product == null ? null : product.getUnit())
+                        .legacyStockName(product != null && !product.getName().startsWith("SKU:")
+                                && productRepository.countByName(product.getName()) == 1 ? product.getName() : null)
                         .origin(itemDto.getOrigin() != null ? itemDto.getOrigin() : "Đà Lạt, Lâm Đồng")
                         .cert(itemDto.getCert() != null ? itemDto.getCert() : "VietGAP")
                         .qty(itemDto.getQty() != null ? itemDto.getQty() : "1")
@@ -198,12 +231,18 @@ public class OrderController {
                         .build();
                 order.getItems().add(item);
 
-                // Deduct stock if matching product exists
-                deductProductStock(itemDto.getName(), itemDto.getQty());
             }
         }
 
-        Order saved = orderRepository.save(order);
+        Order saved = orderRepository.saveAndFlush(order);
+        stockReservations.reserveNewOrder(saved).ifPresent(saved::setLotCode);
+        enrichOrderItemLots(List.of(saved));
+        saved = orderRepository.saveAndFlush(saved);
+        boolean hasWarehouseReservation = stockReservations.hasAnyReservation(saved.getId());
+        saved.getItems().stream()
+                .filter(item -> item.getProductId() == null || !hasWarehouseReservation)
+                .sorted(java.util.Comparator.comparing(OrderItem::getName))
+                .forEach(item -> deductProductStock(item.getProductId(), item.getName(), item.getQty()));
 
         // Points are only awarded immediately if the order is already PAID;
         // For PENDING_PAYMENT (VietQR) points are awarded upon payment confirmation;
@@ -227,7 +266,8 @@ public class OrderController {
             @RequestBody(required = false) CancelOrderRequest request,
             Authentication authentication
     ) {
-        Order order = orderRepository.findByOrderCode(orderCode.trim().toUpperCase())
+        Order order = orderRepository.findByOrderCodeForUpdate(orderCode.trim().toUpperCase())
+                .filter(candidate -> canViewOrder(candidate, request == null ? null : request.getPhone(), authentication))
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderCode));
 
         String currentStatus = order.getStatus() != null ? order.getStatus().trim().toUpperCase() : "CONFIRMED";
@@ -250,13 +290,17 @@ public class OrderController {
         order.setStatus("CANCELLED");
         order.setCancelledAt(LocalDateTime.now());
         order.setCancelReason(reason);
+        boolean hadWarehouseReservation = stockReservations.hasAnyReservation(order.getId());
+        stockReservations.releaseForClosedOrder(order.getId());
         if (wasPaid && (order.getPaymentRef() == null || !order.getPaymentRef().startsWith("REFUND-"))) {
             order.setPaymentRef("REFUND-VIETQR-" + order.getOrderCode());
         }
+        warehouseInventoryService.restoreToWarehouseOnOrderCancel(order.getOrderCode());
         if (order.getItems() != null) {
-            for (OrderItem item : order.getItems()) {
-                restoreProductStock(item.getName(), item.getQty());
-            }
+            order.getItems().stream()
+                    .filter(item -> item.getProductId() == null || !hadWarehouseReservation)
+                    .sorted(java.util.Comparator.comparing(OrderItem::getName))
+                    .forEach(item -> restoreProductStock(item.getProductId(), item.getName(), item.getQty()));
         }
         try {
             loyaltyService.revokeOrderPoints(order.getUserEmail(), order.getOrderCode(),
@@ -267,16 +311,32 @@ public class OrderController {
     }
 
     @PatchMapping("/{orderCode}/status")
+    @PreAuthorize("hasAnyRole('ADMIN', 'DISTRIBUTOR', 'WAREHOUSE', 'WAREHOUSE_STAFF', 'FARMER', 'CUSTOMER')")
     @Transactional
     public ApiResponse<Order> updateStatus(
             @PathVariable String orderCode,
-            @Valid @RequestBody UpdateOrderStatusRequest request
+            @Valid @RequestBody UpdateOrderStatusRequest request,
+            Authentication authentication
     ) {
-        Order order = orderRepository.findByOrderCode(orderCode.trim().toUpperCase())
+        Order order = orderRepository.findByOrderCodeForUpdate(orderCode.trim().toUpperCase())
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderCode));
 
         String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "CONFIRMED";
         String newStatus = request.getStatus().trim().toUpperCase();
+
+        boolean isStaff = authentication != null && authentication.getAuthorities().stream()
+                .map(a -> a.getAuthority())
+                .anyMatch(role -> Set.of(
+                        "ROLE_ADMIN", "ROLE_DISTRIBUTOR", "ROLE_WAREHOUSE", "ROLE_WAREHOUSE_STAFF", "ROLE_FARMER"
+                ).contains(role));
+        if (!isStaff) {
+            String callerEmail = authentication != null ? authentication.getName() : null;
+            boolean isOwner = callerEmail != null && order.getUserEmail() != null
+                    && callerEmail.equalsIgnoreCase(order.getUserEmail().trim());
+            if (!isOwner || !"SHIPPING".equals(currentStatus) || !"DELIVERED".equals(newStatus)) {
+                throw new AccessDeniedException("Chỉ cho phép khách hàng xác nhận đã nhận đơn hàng đang giao của chính mình");
+            }
+        }
         if (!OrderStatusRules.KNOWN_STATUSES.contains(newStatus)) {
             throw new IllegalArgumentException("Trạng thái không hợp lệ: " + newStatus);
         }
@@ -286,6 +346,12 @@ public class OrderController {
         if (!OrderStatusRules.canTransition(currentStatus, newStatus)) {
             throw new IllegalArgumentException("Không thể chuyển đơn #" + orderCode + " từ " + currentStatus + " sang " + newStatus);
         }
+        if ("SHIPPING".equals(newStatus))
+            throw new com.example.myfullstackapp.exception.ConflictException("Cập nhật xuất phát từ chuyến đã được Kho bàn giao.");
+        if (com.example.myfullstackapp.service.PayOSService.isPayos(order)
+                && Set.of("PAID", "CONFIRMED", "SHIPPING", "DELIVERED").contains(newStatus)
+                && !com.example.myfullstackapp.service.PayOSService.isVerifiedPayos(order))
+            throw new com.example.myfullstackapp.exception.ConflictException("Đơn đang chờ payOS xác nhận thanh toán.");
 
         if ("CANCELLED".equals(newStatus)) {
             applyCancellation(order, "Quản trị viên hủy đơn");
@@ -293,6 +359,7 @@ public class OrderController {
             order.setStatus(newStatus);
         }
         if ("REFUNDED".equals(newStatus)) {
+            stockReservations.releaseForClosedOrder(order.getId());
             // Hoàn tiền: thu hồi điểm đã tích. Không hoàn kho vì hàng có thể đã giao tới khách.
             loyaltyService.revokeOrderPoints(order.getUserEmail(), order.getOrderCode(),
                     order.getTotal() != null ? order.getTotal() : 0L);
@@ -306,6 +373,13 @@ public class OrderController {
             }
         }
         Order saved = orderRepository.save(order);
+        if ("DELIVERED".equals(newStatus) && deliverySyncService != null) {
+            try {
+                deliverySyncService.syncCustomerDelivered(saved);
+            } catch (Exception e) {
+                log.warn("Non-fatal error syncing DELIVERED state for order #{}: {}", saved.getOrderCode(), e.getMessage());
+            }
+        }
         if ("PAID".equals(newStatus) || "DELIVERED".equals(newStatus)
                 || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
             loyaltyService.awardOrderPoints(
@@ -341,6 +415,7 @@ public class OrderController {
     }
 
     @PostMapping("/{orderCode}/reject-transfer")
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public ApiResponse<Order> rejectTransfer(
             @PathVariable String orderCode,
@@ -358,10 +433,22 @@ public class OrderController {
         return ApiResponse.ok("Đã từ chối xác nhận chuyển khoản cho đơn hàng #" + orderCode, saved);
     }
 
-    private void deductProductStock(String productName, String qtyStr) {
+    private void deductProductStock(String productId, String productName, String qtyStr) {
+        if (productId == null && productName == null) return;
+        int qty = parseQuantity(qtyStr);
+        if (productId != null && !productId.isBlank()) {
+            Product p = productRepository.findById(productId.trim()).orElse(null);
+            if (p != null && p.getStockLeft() != null) {
+                if (p.getStockLeft() < qty) {
+                    throw new ConflictException("Sản phẩm " + p.getName() + " không đủ số lượng khả dụng tại vườn (còn " + p.getStockLeft() + ").");
+                }
+                p.setStockLeft(Math.max(0, p.getStockLeft() - qty));
+                productRepository.save(p);
+                return;
+            }
+        }
         if (productName == null) return;
         try {
-            int qty = parseQuantity(qtyStr);
             List<Product> products = productRepository.findAll();
             for (Product p : products) {
                 if (productName.equalsIgnoreCase(p.getName()) && p.getStockLeft() != null) {
@@ -375,10 +462,19 @@ public class OrderController {
         }
     }
 
-    private void restoreProductStock(String productName, String qtyStr) {
-        if (productName == null) return;
+    private void restoreProductStock(String productId, String productName, String qtyStr) {
+        if (productId == null && productName == null) return;
         try {
             int qty = parseQuantity(qtyStr);
+            if (productId != null && !productId.isBlank()) {
+                Product p = productRepository.findById(productId.trim()).orElse(null);
+                if (p != null && p.getStockLeft() != null) {
+                    p.setStockLeft(p.getStockLeft() + qty);
+                    productRepository.save(p);
+                    return;
+                }
+            }
+            if (productName == null) return;
             List<Product> products = productRepository.findAll();
             for (Product p : products) {
                 if (productName.equalsIgnoreCase(p.getName()) && p.getStockLeft() != null) {
@@ -389,6 +485,40 @@ public class OrderController {
             }
         } catch (Exception e) {
             log.warn("Could not restore stock for {}: {}", productName, e.getMessage());
+        }
+    }
+
+    private void enrichOrderItemLots(List<Order> orders) {
+        if (warehouseOrderQuery == null || orders == null || orders.isEmpty()) return;
+        List<Long> ids = orders.stream()
+                .map(Order::getId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (ids.isEmpty()) return;
+        try {
+            var summariesByOrder = warehouseOrderQuery.itemLotSummaries(ids);
+            for (Order order : orders) {
+                if (order.getId() == null || order.getItems() == null) continue;
+                var byProduct = summariesByOrder.get(order.getId());
+                if (byProduct == null || byProduct.isEmpty()) continue;
+                for (OrderItem item : order.getItems()) {
+                    String skuKey = item.getProductId() != null && !item.getProductId().isBlank()
+                            ? "SKU:" + item.getProductId()
+                            : null;
+                    String summary = skuKey != null ? byProduct.get(skuKey) : null;
+                    if (summary == null && item.getLegacyStockName() != null) {
+                        summary = byProduct.get(item.getLegacyStockName());
+                    }
+                    if (summary == null && item.getName() != null) {
+                        summary = byProduct.get(item.getName());
+                    }
+                    if (summary != null && !summary.isBlank()) {
+                        item.setLotCodes(summary);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Could not enrich per-item lot summaries: {}", e.getMessage());
         }
     }
 

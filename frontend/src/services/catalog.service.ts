@@ -17,6 +17,8 @@ export type ApiProduct = {
   price: number;
   oldPrice: number;
   unit: string;
+  unitWeightKg?: number | null;
+  stockSource?: "WAREHOUSE" | "FARM" | null;
   origin: string;
   farm: string;
   cert: string;
@@ -46,6 +48,7 @@ export type ApiVoucher = {
   discount: string;
   minOrder: string;
   exp: string;
+  ownerEmail?: string | null;
   active: boolean;
 };
 
@@ -65,11 +68,13 @@ export type ApiTraceability = {
 
 export type ApiOrderItem = {
   name: string;
+  productId?: string;
   origin?: string;
   cert?: string;
   qty: string;
   price: number;
   image?: string;
+  lotCodes?: string | null;
 };
 
 export type ApiOrder = {
@@ -117,6 +122,8 @@ export type ApiOrder = {
   refundRequestedAt?: string | null;
   refundResolvedAt?: string | null;
   refundNote?: string | null;
+  adminSupportRequested?: boolean | null;
+  adminSupportRequestedAt?: string | null;
   items: ApiOrderItem[];
 };
 
@@ -141,8 +148,30 @@ export const catalogService = {
     return res.data;
   },
 
-  async getVouchers(): Promise<ApiVoucher[]> {
-    const res = await api.get<ApiVoucher[]>("/vouchers");
+  async getVouchers(email?: string): Promise<ApiVoucher[]> {
+    const res = await api.get<ApiVoucher[]>("/vouchers", {
+      params: email ? { email } : undefined,
+    });
+    return res.data;
+  },
+
+  async getWalletVouchers(email?: string): Promise<ApiVoucher[]> {
+    if (!email) return [];
+    try {
+      const res = await api.get<ApiVoucher[]>("/vouchers/wallet", {
+        params: { email },
+      });
+      return res.data || [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveVoucherToWallet(code: string, email?: string): Promise<ApiVoucher> {
+    const res = await api.post<ApiVoucher>("/vouchers/save", {
+      code,
+      email,
+    });
     return res.data;
   },
 
@@ -277,8 +306,8 @@ export const catalogService = {
     return res.data;
   },
 
-  async cancelOrder(orderCode: string, reason?: string): Promise<ApiOrder> {
-    const res = await api.patch<{ data?: ApiOrder } | ApiOrder>(`/orders/${encodeURIComponent(orderCode)}/cancel`, { reason });
+  async cancelOrder(orderCode: string, reason?: string, phone?: string): Promise<ApiOrder> {
+    const res = await api.patch<{ data?: ApiOrder } | ApiOrder>(`/orders/${encodeURIComponent(orderCode)}/cancel`, { reason, phone });
     const payload = res.data as { data?: ApiOrder };
     return payload?.data || (res.data as ApiOrder);
   },
@@ -304,4 +333,71 @@ export const catalogService = {
     const payload = res.data as { data?: ApiOrder };
     return payload?.data || (res.data as ApiOrder);
   },
+
+  async getOrderJourney(orderCode: string, phone?: string): Promise<OrderJourney | null> {
+    try {
+      const res = await api.get<{ data?: OrderJourney }>(`/orders/${encodeURIComponent(orderCode)}/journey`, {
+        params: phone ? { phone } : undefined,
+      });
+      return res.data?.data ?? null;
+    } catch {
+      return null;
+    }
+  },
+};
+
+export type OrderJourney = {
+  orderCode: string;
+  orderStatus: string;
+  lotCode?: string | null;
+  farm?: {
+    farmCode?: string | null;
+    farmName: string;
+    owner?: string | null;
+    province?: string | null;
+    address?: string | null;
+    areaHectares?: number | null;
+    certStandard?: string | null;
+    verificationStatus?: string | null;
+    rating?: number | null;
+    certificates: Array<{
+      certNumber: string;
+      name: string;
+      expiryDate?: string | null;
+      status?: string | null;
+    }>;
+  } | null;
+  warehouse?: {
+    preparationStatus?: string | null;
+    warehouseName?: string | null;
+    warehouseLocation?: string | null;
+    targetTempC?: number | null;
+    latestSensorTempC?: number | null;
+    latestSensorHumidity?: number | null;
+    latestSensorRecordedAt?: string | null;
+    lotSummaries: string[];
+  } | null;
+  distributor?: {
+    shipmentCode?: string | null;
+    status?: string | null;
+    driverName?: string | null;
+    driverPhone?: string | null;
+    vehicleNumber?: string | null;
+    origin?: string | null;
+    destination?: string | null;
+    temperatureC?: number | null;
+    dispatchTime?: string | null;
+    estimatedArrival?: string | null;
+    actualArrival?: string | null;
+    trackingEvents: Array<{
+      location: string;
+      temperatureC?: number | null;
+      humidityPercent?: number | null;
+      latitude?: number | null;
+      longitude?: number | null;
+      status?: string | null;
+      note?: string | null;
+      eventTime?: string | null;
+    }>;
+  } | null;
 };

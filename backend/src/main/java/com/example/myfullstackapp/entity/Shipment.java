@@ -5,14 +5,18 @@ import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * Isolated Distributor shipment record. It intentionally does not alter the
  * existing Order entity so current order and customer flows remain unchanged.
  */
 @Entity
-@Table(name = "agri_shipments")
+@Table(name = "agri_shipments", indexes = {
+        @Index(name = "idx_shipments_warehouse_status", columnList = "destination_warehouse_id,status")
+})
 @Getter
 @Setter
 @NoArgsConstructor
@@ -53,6 +57,14 @@ public class Shipment {
 
     @Column(length = 64)
     private String lotCode;
+
+    private UUID destinationWarehouseId;
+
+    @Column(precision = 16, scale = 3)
+    private BigDecimal plannedQuantityKg;
+
+    @Column(precision = 16, scale = 3)
+    private BigDecimal receivedQuantityKg;
 
     @Builder.Default
     private Double temperatureC = 4.5;

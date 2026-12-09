@@ -1,5 +1,9 @@
 package com.example.myfullstackapp.support;
 
+import com.example.myfullstackapp.service.DistributorShipmentService;
+import com.example.myfullstackapp.service.FarmerWarehouseInventoryService;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.DockerClientFactory;
@@ -8,11 +12,26 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import java.sql.*;
 import java.time.LocalDate;
 
+import static org.mockito.Mockito.mock;
+
 /** Only disposable loopback databases named warehouse_test_* may be used. */
 public final class WarehousePostgresSupport {
     private static PostgreSQLContainer<?> postgres;
 
     private WarehousePostgresSupport() {}
+
+    @TestConfiguration(proxyBeanMethods = false)
+    public static class Collaborators {
+        @Bean
+        FarmerWarehouseInventoryService farmerWarehouseInventoryService() {
+            return mock(FarmerWarehouseInventoryService.class);
+        }
+
+        @Bean
+        DistributorShipmentService distributorShipmentService() {
+            return mock(DistributorShipmentService.class);
+        }
+    }
 
     /** Seed adapter data by column name, including required Farmer metadata from main. */
     public static void insertHarvestLot(

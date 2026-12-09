@@ -40,15 +40,13 @@ public interface StockReservationRepository extends JpaRepository<StockReservati
     List<StockReservation> findByWarehouseIdAndStatusAndExpiresAtAfter(
             UUID warehouseId, StockReservation.Status status, Instant now);
 
-    @Modifying
-    @Query(
-            "update StockReservation r set r.status ="
-                + " com.example.myfullstackapp.entity.StockReservation.Status.EXPIRED where"
-                + " r.status = com.example.myfullstackapp.entity.StockReservation.Status.ACTIVE and"
-                + " r.expiresAt <= :now")
-    int expirePastDue(@Param("now") Instant now);
+    List<StockReservation> findByWarehouseIdAndStatusAndExpiresAtLessThanEqual(
+            UUID warehouseId, StockReservation.Status status, Instant now);
 
     List<StockReservation> findByWarehouseIdOrderByCreatedAtDesc(UUID warehouseId, Pageable page);
 
     Optional<StockReservation> findByIdAndWarehouseId(UUID id, UUID warehouseId);
+
+    long countByWarehouseIdAndStatusAndCreatedAtBefore(
+            UUID warehouseId, StockReservation.Status status, Instant cutoff);
 }

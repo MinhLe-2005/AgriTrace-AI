@@ -24,11 +24,14 @@ import type {
   DistributorShipment,
   ShipmentStatus,
 } from "@/features/distributor/types";
-import { shipmentStatusLabel } from "@/features/distributor/types";
+import { shipmentStatusLabel, warehousePreparationLabel } from "@/features/distributor/types";
 import { getApiErrorMessage } from "@/lib/api";
-import { catalogService, type ApiOrder } from "@/services/catalog.service";
+import type { ApiOrder } from "@/services/catalog.service";
 import { distributorService } from "@/services/distributor.service";
+import { farmerService, type ApiHarvestLot } from "@/services/farmer.service";
 import { toast } from "@/stores/toast-store";
+import { warehouseService } from "@/services/warehouse.service";
+import type { Warehouse } from "@/types/warehouse";
 
 const initialShipmentForm: CreateShipmentInput = {
   shipmentCode: "",
@@ -78,29 +81,42 @@ export default function DistributorShipmentsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [form, setForm] = useState<CreateShipmentInput>(initialShipmentForm);
   const [prefilledOrder, setPrefilledOrder] = useState<ApiOrder | null>(null);
+  const [approvedLots, setApprovedLots] = useState<ApiHarvestLot[]>([]);
+  const [destinations, setDestinations] = useState<Pick<Warehouse, "id" | "name" | "location">[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const createInFlightRef = useRef(false);
+  const selectedHarvestLot = prefilledOrder ? undefined : approvedLots.find(
+    (lot) => lot.code.toLowerCase() === form.lotCode.trim().toLowerCase()
+  );
 
   useEffect(() => {
-    const refresh = () =>
+    const refresh = () => {
       distributorService
         .getShipments()
         .then(setShipments)
         .catch(() => undefined);
+      farmerService
+        .getBatches()
+        .then((lots) => {
+          if (lots) {
+            setApprovedLots(lots.filter((l) => l.status === "Đã duyệt xuất kho"));
+          }
+        })
+        .catch(() => undefined);
+    };
     void refresh();
+    warehouseService.destinations().then(setDestinations).catch(() => {
+      toast.error("Không tải được danh mục kho nhận.");
+    });
     return subscribeToDistributorChanges(refresh);
   }, []);
 
   useEffect(() => {
     if (!requestedOrderCode) return;
 
-    catalogService
-      .getOrders()
-      .then((orders) => {
-        const order = orders.find(
-          (item) => item.orderCode === requestedOrderCode
-        );
-        if (!order) return;
+    distributorService
+      .getOrder(requestedOrderCode)
+      .then((order) => {
         setPrefilledOrder(order);
         setForm(shipmentFormFromOrder(order));
         setIsCreating(true);
@@ -117,7 +133,7 @@ export default function DistributorShipmentsPage() {
         shipment.shipmentCode.toLowerCase().includes(needle) ||
         shipment.driverName.toLowerCase().includes(needle) ||
         shipment.destination.toLowerCase().includes(needle) ||
-        shipment.lotCode.toLowerCase().includes(needle);
+        shipment.lotCode?.toLowerCase().includes(needle);
       return matchesStatus && matchesQuery;
     });
   }, [query, shipments, status]);
@@ -132,6 +148,10 @@ export default function DistributorShipmentsPage() {
   async function createShipment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (createInFlightRef.current) return;
+    if (selectedHarvestLot && (!form.destinationWarehouseId || !form.plannedQuantityKg)) {
+      toast.error("Chọn kho đích và nhập số kg được chở trên chuyến này.");
+      return;
+    }
     if (
       !form.driverName.trim() ||
       !form.vehicleNumber.trim() ||
@@ -142,6 +162,11 @@ export default function DistributorShipmentsPage() {
       toast.error(
         "Vui lòng nhập đủ tài xế, xe, điểm đi, điểm đến và hàng hóa."
       );
+      return;
+    }
+
+    if (form.plannedQuantityKg && (!form.destinationWarehouseId || !form.lotCode.trim())) {
+      toast.error("Chọn kho đích và lô thu hoạch để nhập khối lượng chuyến.");
       return;
     }
 
@@ -273,10 +298,21 @@ export default function DistributorShipmentsPage() {
                 <p className="text-xs font-semibold text-gray-800">
                   {shipment.productSummary}
                 </p>
+                {shipment.orderCodes.map((code) => (
+                  <p key={code} className="text-[11px] font-medium text-emerald-800">
+                    {code} · {warehousePreparationLabel(shipment.warehousePreparation?.[code])}
+                  </p>
+                ))}
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-500">
                   <span className="flex items-center gap-1">
                     <MapPin size={13} className="text-amber-600" />
                     {shipment.origin} → {shipment.destination}
+                    {shipment.plannedQuantityKg != null && (
+                      <span className="ml-2 font-medium">
+                        Đã nhận {(shipment.receivedQuantityKg ?? 0).toLocaleString("vi-VN")}/
+                        {shipment.plannedQuantityKg.toLocaleString("vi-VN")} kg
+                      </span>
+                    )}
                   </span>
                   <span className="flex items-center gap-1 font-semibold text-blue-700">
                     <Thermometer size={13} />
@@ -333,6 +369,41 @@ export default function DistributorShipmentsPage() {
                     .map((item) => `${item.qty} ${item.name}`)
                     .join("; ")}
                 </p>
+              </section>
+            )}
+            {!prefilledOrder && approvedLots.length > 0 && (
+              <section className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
+                <label className="block space-y-1.5">
+                  <span className="font-bold text-emerald-950">
+                    Chọn nhanh từ Lô thu hoạch đã duyệt (chở về Kho)
+                  </span>
+                  <select
+                    value={form.lotCode}
+                    onChange={(event) => {
+                      const code = event.target.value;
+                      const lot = approvedLots.find((item) => item.code === code);
+                      if (!lot) {
+                        updateForm("lotCode", code);
+                        return;
+                      }
+                      setForm((current) => ({
+                        ...current,
+                        lotCode: lot.code,
+                        origin: lot.farmName || lot.farmCode || current.origin || "Nông trại nguồn gốc",
+                        destination: current.destinationWarehouseId ? current.destination : "",
+                        productSummary: lot.product,
+                      }));
+                    }}
+                    className="field bg-white"
+                  >
+                    <option value="">-- Chọn lô thu hoạch để điền sẵn (tùy chọn) --</option>
+                    {approvedLots.map((lot) => (
+                      <option key={lot.code} value={lot.code}>
+                        #{lot.code} — {lot.product} ({lot.qty} {lot.unit || "kg"}) • {lot.transportStatus || "Chưa vận chuyển"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </section>
             )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -416,17 +487,56 @@ export default function DistributorShipmentsPage() {
                 className="field"
               />
             </Field>
-            <Field label="Điểm giao *">
-              <input
-                required
-                value={form.destination}
-                onChange={(event) =>
-                  updateForm("destination", event.target.value)
-                }
-                placeholder="Tên khách hàng / điểm nhận"
-                className="field"
-              />
-            </Field>
+            {!prefilledOrder && (
+              <Field label="Kho đích">
+                <select
+                  value={form.destinationWarehouseId ?? ""}
+                  onChange={(event) => {
+                    const warehouse = destinations.find((item) => item.id === event.target.value);
+                    setForm((current) => ({
+                      ...current,
+                      destinationWarehouseId: warehouse?.id,
+                      destination: warehouse?.name ?? "",
+                      plannedQuantityKg: warehouse ? current.plannedQuantityKg : undefined,
+                    }));
+                  }}
+                  className="field"
+                >
+                  <option value="">Chọn kho trong danh mục</option>
+                  {destinations.map((warehouse) => (
+                    <option key={warehouse.id} value={warehouse.id}>
+                      {warehouse.name} · {warehouse.location}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {!form.destinationWarehouseId && (
+              <Field label="Điểm giao *">
+                <input
+                  required
+                  value={form.destination}
+                  onChange={(event) => updateForm("destination", event.target.value)}
+                  placeholder="Tên khách hàng / điểm nhận"
+                  className="field"
+                />
+              </Field>
+            )}
+            {form.destinationWarehouseId && form.lotCode.trim() && (
+              <Field label={selectedHarvestLot ? "Khối lượng chuyến (kg) *" : "Khối lượng chuyến từ Farmer (kg)"}>
+                <input
+                  type="number"
+                  required={!!selectedHarvestLot}
+                  min="0.001"
+                  step="0.001"
+                  value={form.plannedQuantityKg ?? ""}
+                  onChange={(event) => updateForm("plannedQuantityKg",
+                    event.target.value ? Number(event.target.value) : undefined)}
+                  className="field"
+                  placeholder="Ví dụ 40"
+                />
+              </Field>
+            )}
             <Field label="Hàng hóa *">
               <input
                 required

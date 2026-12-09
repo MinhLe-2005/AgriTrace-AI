@@ -18,7 +18,7 @@ public class Order {
     /** Các trạng thái admin có thể chuyển tới (không lưu DB, chỉ trả về trong JSON). */
     @Transient
     public java.util.List<String> getAllowedNextStatuses() {
-        return OrderStatusRules.nextStatuses(status);
+        return OrderStatusRules.nextStatuses(status).stream().filter(next -> !"SHIPPING".equals(next)).toList();
     }
 
 
@@ -89,15 +89,22 @@ public class Order {
 
     private Long refundAmount;
 
-    @Column(length = 500)
+    @Column(columnDefinition = "TEXT")
     private String refundPhotoUrl;
 
     private LocalDateTime refundRequestedAt;
 
     private LocalDateTime refundResolvedAt;
 
-    @Column(length = 255)
+    @Column(columnDefinition = "TEXT")
     private String refundNote;
+
+    @Builder.Default
+    @Column(name = "admin_support_requested")
+    private Boolean adminSupportRequested = false;
+
+    @Column(name = "admin_support_requested_at")
+    private LocalDateTime adminSupportRequestedAt;
 
     private LocalDateTime paidAt;
 
