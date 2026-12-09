@@ -7,10 +7,13 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface DistributorShipmentMessageRepository extends JpaRepository<DistributorShipmentMessage, UUID> {
     List<DistributorShipmentMessage> findByShipmentCodeIgnoreCaseOrderBySentAtAsc(String shipmentCode);
+
+    Optional<DistributorShipmentMessage> findBySenderEmailAndClientMessageId(String senderEmail, UUID clientMessageId);
 
     @Query("""
             select message from DistributorShipmentMessage message

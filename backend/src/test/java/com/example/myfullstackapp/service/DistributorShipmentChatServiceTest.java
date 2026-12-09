@@ -43,20 +43,22 @@ class DistributorShipmentChatServiceTest {
         UserRepository users = mock(UserRepository.class);
         DistributorNotificationService notifications = mock(DistributorNotificationService.class);
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users, notifications, events);
+        DistributorShipmentChatRateLimiter limiter = mock(DistributorShipmentChatRateLimiter.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users, notifications, events, limiter);
         Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
         User admin = User.builder().email("admin@example.com").fullName("Admin").build();
         when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
         when(users.findByEmailIgnoreCase("admin@example.com")).thenReturn(Optional.of(admin));
         when(messages.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        var response = service.send("SHIP-10", new CreateDistributorChatMessageRequest("Giao gấp trước 5h"), "admin@example.com", true);
+        var response = service.send("SHIP-10", new CreateDistributorChatMessageRequest("Giao gấp trước 5h", UUID.randomUUID()), "admin@example.com", true);
 
         assertEquals("ADMIN", response.senderRole());
         verify(notifications).notifyDistributor("driver@example.com", DistributorNotificationType.NEW_MESSAGE,
                 "Admin vừa nhắn tin", "Chuyến SHIP-10: Giao gấp trước 5h", "SHIP-10");
         verify(reads).saveAll(anyList());
         verify(events).publishEvent(any(DistributorShipmentMessageCreated.class));
+        verify(limiter).check("admin@example.com");
     }
 
     @Test
@@ -64,9 +66,21 @@ class DistributorShipmentChatServiceTest {
         ShipmentRepository shipments = mock(ShipmentRepository.class);
         DistributorShipmentChatService service = new DistributorShipmentChatService(shipments,
                 mock(DistributorShipmentMessageRepository.class), mock(DistributorShipmentMessageReadRepository.class), mock(UserRepository.class),
-                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
         when(shipments.findByShipmentCodeIgnoreCase("SHIP-10"))
                 .thenReturn(Optional.of(Shipment.builder().shipmentCode("SHIP-10").distributorEmail("owner@example.com").build()));
+
+        assertThrows(AccessDeniedException.class, () -> service.history("SHIP-10", "other@example.com", false));
+    }
+
+    @Test
+    void hidesUnassignedShipmentFromUnrelatedDistributor() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments,
+                mock(DistributorShipmentMessageRepository.class), mock(DistributorShipmentMessageReadRepository.class), mock(UserRepository.class),
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10"))
+                .thenReturn(Optional.of(Shipment.builder().shipmentCode("SHIP-10").build()));
 
         assertThrows(AccessDeniedException.class, () -> service.history("SHIP-10", "other@example.com", false));
     }
@@ -78,7 +92,7 @@ class DistributorShipmentChatServiceTest {
         DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
         UserRepository users = mock(UserRepository.class);
         DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users,
-                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
         Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
         User distributor = User.builder().email("driver@example.com").fullName("Driver").build();
         User firstAdmin = User.builder().email("admin.one@example.com").fullName("Admin One").build();
@@ -88,7 +102,7 @@ class DistributorShipmentChatServiceTest {
         when(users.findActiveUsersWithRoleForUpdate(any())).thenReturn(List.of(firstAdmin, secondAdmin));
         when(messages.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        service.send("SHIP-10", new CreateDistributorChatMessageRequest("Xe đã xuất phát"), "driver@example.com", false);
+        service.send("SHIP-10", new CreateDistributorChatMessageRequest("Xe đã xuất phát", UUID.randomUUID()), "driver@example.com", false);
 
         ArgumentCaptor<List<DistributorShipmentMessageRead>> receipts = ArgumentCaptor.forClass(List.class);
         verify(reads).saveAll(receipts.capture());
@@ -104,7 +118,7 @@ class DistributorShipmentChatServiceTest {
         DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
         DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
         DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads,
-                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
         Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
         DistributorShipmentMessage message = DistributorShipmentMessage.builder()
                 .id(UUID.randomUUID()).shipmentCode("SHIP-10").senderEmail("driver@example.com")
@@ -129,7 +143,7 @@ class DistributorShipmentChatServiceTest {
         DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
         DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
         DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads,
-                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
         Shipment first = Shipment.builder().shipmentCode("SHIP-1").orderCodes("ORD-1").status("ASSIGNED")
                 .distributorEmail("driver@example.com").driverName("Driver").origin("Kho A").destination("Điểm A").build();
         Shipment second = Shipment.builder().shipmentCode("SHIP-2").orderCodes("ORD-2,ORD-3").status("IN_TRANSIT")
@@ -162,7 +176,7 @@ class DistributorShipmentChatServiceTest {
         DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
         DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
         DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads,
-                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class));
+                mock(UserRepository.class), mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
         Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
         DistributorShipmentMessage first = incomingMessage("SHIP-10", "admin@example.com");
         DistributorShipmentMessage second = incomingMessage("SHIP-10", "admin@example.com");
@@ -179,6 +193,60 @@ class DistributorShipmentChatServiceTest {
         assertNotNull(receipt.getReadAt());
         assertFalse(first.isRead());
         assertFalse(second.isRead());
+    }
+
+    @Test
+    void sameClientMessageIdReturnsPersistedMessageWithoutSendingAnotherEvent() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        DistributorNotificationService notifications = mock(DistributorNotificationService.class);
+        ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+        DistributorShipmentChatRateLimiter limiter = mock(DistributorShipmentChatRateLimiter.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users,
+                notifications, events, limiter);
+        UUID clientMessageId = UUID.randomUUID();
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        User sender = User.builder().email("admin@example.com").fullName("Admin").build();
+        DistributorShipmentMessage existing = DistributorShipmentMessage.builder().id(UUID.randomUUID())
+                .shipmentCode("SHIP-10").senderId(UUID.randomUUID()).senderEmail("admin@example.com")
+                .senderName("Admin").senderRole(com.example.myfullstackapp.entity.DistributorMessageSenderRole.ADMIN)
+                .content("Tin đã lưu").clientMessageId(clientMessageId).build();
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(users.findByEmailIgnoreCase("admin@example.com")).thenReturn(Optional.of(sender));
+        when(messages.findBySenderEmailAndClientMessageId("admin@example.com", clientMessageId))
+                .thenReturn(Optional.of(existing));
+
+        var response = service.send(" SHIP-10 ", new CreateDistributorChatMessageRequest("Tin fallback", clientMessageId),
+                "Admin@Example.com ", true);
+
+        assertEquals(existing.getId(), response.id());
+        verify(messages, never()).save(any());
+        verifyNoInteractions(reads, notifications, events, limiter);
+    }
+
+    @Test
+    void resolvesExistingIdempotentMessageInFreshReadTransaction() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages,
+                mock(DistributorShipmentMessageReadRepository.class), mock(UserRepository.class),
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
+        UUID clientMessageId = UUID.randomUUID();
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        DistributorShipmentMessage existing = DistributorShipmentMessage.builder().id(UUID.randomUUID())
+                .shipmentCode("SHIP-10").senderId(UUID.randomUUID()).senderEmail("admin@example.com")
+                .senderName("Admin").senderRole(com.example.myfullstackapp.entity.DistributorMessageSenderRole.ADMIN)
+                .content("Tin đã lưu").clientMessageId(clientMessageId).build();
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(messages.findBySenderEmailAndClientMessageId("admin@example.com", clientMessageId))
+                .thenReturn(Optional.of(existing));
+
+        var response = service.findExistingByClientMessageId(" SHIP-10 ", clientMessageId, "Admin@Example.com ", true);
+
+        assertEquals(existing.getId(), response.id());
+        assertEquals(clientMessageId, response.clientMessageId());
     }
 
     private DistributorShipmentMessage incomingMessage(String shipmentCode, String senderEmail) {
