@@ -63,6 +63,13 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, msg, "BAD_REQUEST", List.of(msg));
     }
 
+    @ExceptionHandler(DistributorChatRateLimitException.class)
+    ResponseEntity<ApiError> chatRateLimit(DistributorChatRateLimitException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ApiError.of(ex.getMessage(), "CHAT_RATE_LIMITED", List.of()));
+    }
+
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiError> unexpected(Exception ex) {
         log.error("Unhandled error", ex);

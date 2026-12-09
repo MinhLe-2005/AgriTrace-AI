@@ -7,6 +7,7 @@ import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesRea
 import com.example.myfullstackapp.service.DistributorShipmentChatService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
@@ -23,6 +24,7 @@ import java.util.List;
 @RequestMapping("/api/v1/distributor/shipments/{shipmentCode}/messages")
 @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN')")
 @RequiredArgsConstructor
+@Slf4j
 public class DistributorShipmentChatController {
     private final DistributorShipmentChatService chatService;
 
@@ -35,7 +37,7 @@ public class DistributorShipmentChatController {
     public ApiResponse<DistributorChatMessageResponse> sendRest(@PathVariable String shipmentCode,
                                                                  @Valid @RequestBody CreateDistributorChatMessageRequest request,
                                                                  Authentication authentication) {
-        return ApiResponse.ok("Shipment message sent", chatService.send(shipmentCode, request, actor(authentication), isAdmin(authentication)));
+        return ApiResponse.ok("Shipment message sent", send(shipmentCode, request, authentication, "rest"));
     }
 
     @PatchMapping("/read")
@@ -50,12 +52,26 @@ public class DistributorShipmentChatController {
     public void sendWebSocket(@DestinationVariable String shipmentCode, @Valid @Payload CreateDistributorChatMessageRequest request,
                               Principal principal) {
         if (!(principal instanceof Authentication authentication)) {
+            log.warn("distributor_chat_send_rejected transport=stomp reason=unauthenticated");
             throw new AccessDeniedException("WebSocket chưa được xác thực");
         }
         if (!isAdmin(authentication) && !isDistributor(authentication)) {
+            log.warn("distributor_chat_send_rejected transport=stomp actor={} reason=invalid_role", authentication.getName());
             throw new AccessDeniedException("Chỉ Admin hoặc Distributor có thể trao đổi chuyến hàng");
         }
-        chatService.send(shipmentCode, request, actor(authentication), isAdmin(authentication));
+        send(shipmentCode, request, authentication, "stomp");
+    }
+
+    private DistributorChatMessageResponse send(String shipmentCode, CreateDistributorChatMessageRequest request,
+                                                Authentication authentication, String transport) {
+        String actor = actor(authentication);
+        try {
+            return chatService.send(shipmentCode, request, actor, isAdmin(authentication));
+        } catch (RuntimeException exception) {
+            log.warn("distributor_chat_send_failed transport={} actor={} shipment={} failure={}", transport, actor,
+                    shipmentCode == null ? "" : shipmentCode.trim(), exception.getClass().getSimpleName());
+            throw exception;
+        }
     }
 
     private String actor(Authentication authentication) {

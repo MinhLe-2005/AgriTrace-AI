@@ -12,12 +12,14 @@ import com.example.myfullstackapp.entity.RoleName;
 import com.example.myfullstackapp.entity.Shipment;
 import com.example.myfullstackapp.entity.User;
 import com.example.myfullstackapp.event.DistributorShipmentMessageCreated;
+import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.DistributorShipmentMessageRepository;
 import com.example.myfullstackapp.repository.DistributorShipmentMessageReadRepository;
 import com.example.myfullstackapp.repository.ShipmentRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -38,6 +40,7 @@ import java.util.stream.Collectors;
 /** Authorization and persistence for the shipment-specific Admin ↔ Distributor thread. */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class DistributorShipmentChatService {
     private final ShipmentRepository shipmentRepository;
     private final DistributorShipmentMessageRepository messageRepository;
@@ -45,6 +48,7 @@ public class DistributorShipmentChatService {
     private final UserRepository userRepository;
     private final DistributorNotificationService notificationService;
     private final ApplicationEventPublisher events;
+    private final DistributorShipmentChatRateLimiter rateLimiter;
 
     @Transactional
     public List<DistributorChatMessageResponse> history(String shipmentCode, String actorEmail, boolean isAdmin) {
@@ -110,9 +114,24 @@ public class DistributorShipmentChatService {
     public DistributorChatMessageResponse send(String shipmentCode, CreateDistributorChatMessageRequest request,
                                                 String actorEmail, boolean isAdmin) {
         Shipment shipment = assertCanAccess(shipmentCode, actorEmail, isAdmin);
-        User sender = userRepository.findByEmailIgnoreCase(normalize(actorEmail))
+        String actor = normalize(actorEmail);
+        User sender = userRepository.findByEmailIgnoreCase(actor)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản gửi tin nhắn"));
         String content = request.content().trim();
+        if (request.clientMessageId() != null) {
+            DistributorShipmentMessage existing = messageRepository
+                    .findBySenderEmailIgnoreCaseAndClientMessageId(actor, request.clientMessageId())
+                    .orElse(null);
+            if (existing != null) {
+                if (!normalize(existing.getShipmentCode()).equals(normalize(shipment.getShipmentCode()))) {
+                    throw new IllegalArgumentException("clientMessageId đã được dùng cho chuyến khác");
+                }
+                log.info("distributor_chat_duplicate_suppressed actor={} shipment={} clientMessageId={}",
+                        actor, shipment.getShipmentCode(), request.clientMessageId());
+                return toResponse(existing, actor, Set.of());
+            }
+        }
+        rateLimiter.check(actor);
         DistributorMessageSenderRole senderRole = isAdmin
                 ? DistributorMessageSenderRole.ADMIN
                 : DistributorMessageSenderRole.DISTRIBUTOR;
@@ -123,6 +142,7 @@ public class DistributorShipmentChatService {
                 .senderName(sender.getFullName())
                 .senderRole(senderRole)
                 .content(content)
+                .clientMessageId(request.clientMessageId())
                 .build());
 
         List<String> recipients = recipientEmails(shipment, isAdmin);
@@ -137,19 +157,24 @@ public class DistributorShipmentChatService {
             notificationService.notifyAdmins(DistributorNotificationType.NEW_MESSAGE,
                     "Distributor vừa nhắn tin", notificationContent, shipment.getShipmentCode());
         }
-        DistributorChatMessageResponse response = toResponse(saved, normalize(actorEmail), Set.of());
+        DistributorChatMessageResponse response = toResponse(saved, actor, Set.of());
         events.publishEvent(new DistributorShipmentMessageCreated(response, recipients));
+        log.info("distributor_chat_message_persisted actor={} shipment={} messageId={}", actor, shipment.getShipmentCode(), saved.getId());
         return response;
     }
 
     private Shipment assertCanAccess(String shipmentCode, String actorEmail, boolean isAdmin) {
-        Shipment shipment = shipmentRepository.findByShipmentCodeIgnoreCase(shipmentCode)
+        String normalizedShipmentCode = shipmentCode == null ? "" : shipmentCode.trim();
+        String actor = normalize(actorEmail);
+        Shipment shipment = shipmentRepository.findByShipmentCodeIgnoreCase(normalizedShipmentCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến vận chuyển"));
-        if (!isAdmin && !normalize(actorEmail).equalsIgnoreCase(normalize(shipment.getDistributorEmail()))) {
-            throw new AccessDeniedException("Bạn không có quyền truy cập trao đổi của chuyến này");
-        }
         if (shipment.getDistributorEmail() == null || shipment.getDistributorEmail().isBlank()) {
-            throw new IllegalStateException("Chuyến vận chuyển chưa được gán Distributor");
+            log.warn("distributor_chat_access_denied actor={} shipment={} reason=unassigned", actor, shipment.getShipmentCode());
+            throw new ConflictException("Chuyến vận chuyển chưa được gán Distributor");
+        }
+        if (!isAdmin && !actor.equalsIgnoreCase(normalize(shipment.getDistributorEmail()))) {
+            log.warn("distributor_chat_access_denied actor={} shipment={} reason=not_assigned", actor, shipment.getShipmentCode());
+            throw new AccessDeniedException("Bạn không có quyền truy cập trao đổi của chuyến này");
         }
         return shipment;
     }
