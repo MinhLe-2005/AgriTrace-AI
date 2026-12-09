@@ -13,7 +13,7 @@ import java.util.UUID;
 public interface DistributorShipmentMessageRepository extends JpaRepository<DistributorShipmentMessage, UUID> {
     List<DistributorShipmentMessage> findByShipmentCodeIgnoreCaseOrderBySentAtAsc(String shipmentCode);
 
-    Optional<DistributorShipmentMessage> findBySenderEmailIgnoreCaseAndClientMessageId(String senderEmail, UUID clientMessageId);
+    Optional<DistributorShipmentMessage> findBySenderEmailAndClientMessageId(String senderEmail, UUID clientMessageId);
 
     @Query("""
             select message from DistributorShipmentMessage message

@@ -23,7 +23,7 @@ class DistributorShipmentChatStreamTest {
     void deliversPrivatelyToCounterpartAndSender() {
         SimpMessagingTemplate template = mock(SimpMessagingTemplate.class);
         DistributorShipmentChatStream stream = new DistributorShipmentChatStream(template);
-        var message = new DistributorChatMessageResponse(UUID.randomUUID(), "SHIP-10", "admin@example.com", "Admin", "ADMIN", "Nhanh", false, Instant.now());
+        var message = new DistributorChatMessageResponse(UUID.randomUUID(), "SHIP-10", "admin@example.com", "Admin", "ADMIN", "Nhanh", false, Instant.now(), UUID.randomUUID());
 
         stream.messageCreated(new DistributorShipmentMessageCreated(message, List.of("driver@example.com")));
 

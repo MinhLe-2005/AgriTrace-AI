@@ -52,9 +52,10 @@ public class DistributorShipmentChatService {
 
     @Transactional
     public List<DistributorChatMessageResponse> history(String shipmentCode, String actorEmail, boolean isAdmin) {
-        assertCanAccess(shipmentCode, actorEmail, isAdmin);
+        Shipment shipment = assertCanAccess(shipmentCode, actorEmail, isAdmin);
         String actor = normalize(actorEmail);
-        List<DistributorShipmentMessage> messages = messageRepository.findByShipmentCodeIgnoreCaseOrderBySentAtAsc(shipmentCode);
+        List<DistributorShipmentMessage> messages = messageRepository
+                .findByShipmentCodeIgnoreCaseOrderBySentAtAsc(shipment.getShipmentCode());
         Set<UUID> readMessageIds = markIncomingMessagesRead(messages, actor, Set.of());
         return messages.stream().map(message -> toResponse(message, actor, readMessageIds)).toList();
     }
@@ -101,12 +102,13 @@ public class DistributorShipmentChatService {
     @Transactional
     public long markRead(String shipmentCode, MarkDistributorChatMessagesReadRequest request,
                          String actorEmail, boolean isAdmin) {
-        assertCanAccess(shipmentCode, actorEmail, isAdmin);
+        Shipment shipment = assertCanAccess(shipmentCode, actorEmail, isAdmin);
         String actor = normalize(actorEmail);
         Set<UUID> requestedIds = request == null || request.messageIds() == null
                 ? Set.of()
                 : request.messageIds().stream().filter(java.util.Objects::nonNull).collect(Collectors.toSet());
-        List<DistributorShipmentMessage> messages = messageRepository.findByShipmentCodeIgnoreCaseOrderBySentAtAsc(shipmentCode);
+        List<DistributorShipmentMessage> messages = messageRepository
+                .findByShipmentCodeIgnoreCaseOrderBySentAtAsc(shipment.getShipmentCode());
         return markIncomingMessagesRead(messages, actor, requestedIds).size();
     }
 
@@ -120,7 +122,7 @@ public class DistributorShipmentChatService {
         String content = request.content().trim();
         if (request.clientMessageId() != null) {
             DistributorShipmentMessage existing = messageRepository
-                    .findBySenderEmailIgnoreCaseAndClientMessageId(actor, request.clientMessageId())
+                    .findBySenderEmailAndClientMessageId(actor, request.clientMessageId())
                     .orElse(null);
             if (existing != null) {
                 if (!normalize(existing.getShipmentCode()).equals(normalize(shipment.getShipmentCode()))) {
@@ -163,18 +165,43 @@ public class DistributorShipmentChatService {
         return response;
     }
 
+    /**
+     * Called after a database uniqueness race has rolled back the first send
+     * transaction. It must run in a fresh read-only transaction, not inside the
+     * transaction that raised DataIntegrityViolationException.
+     */
+    @Transactional(readOnly = true)
+    public DistributorChatMessageResponse findExistingByClientMessageId(String shipmentCode, UUID clientMessageId,
+                                                                          String actorEmail, boolean isAdmin) {
+        if (clientMessageId == null) return null;
+        Shipment shipment = assertCanAccess(shipmentCode, actorEmail, isAdmin);
+        String actor = normalize(actorEmail);
+        DistributorShipmentMessage existing = messageRepository
+                .findBySenderEmailAndClientMessageId(actor, clientMessageId)
+                .orElse(null);
+        if (existing == null) return null;
+        if (!normalize(existing.getShipmentCode()).equals(normalize(shipment.getShipmentCode()))) {
+            throw new IllegalArgumentException("clientMessageId đã được dùng cho chuyến khác");
+        }
+        log.info("distributor_chat_duplicate_resolved actor={} shipment={} clientMessageId={}",
+                actor, shipment.getShipmentCode(), clientMessageId);
+        return toResponse(existing, actor, Set.of());
+    }
+
     private Shipment assertCanAccess(String shipmentCode, String actorEmail, boolean isAdmin) {
         String normalizedShipmentCode = shipmentCode == null ? "" : shipmentCode.trim();
         String actor = normalize(actorEmail);
         Shipment shipment = shipmentRepository.findByShipmentCodeIgnoreCase(normalizedShipmentCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến vận chuyển"));
-        if (shipment.getDistributorEmail() == null || shipment.getDistributorEmail().isBlank()) {
-            log.warn("distributor_chat_access_denied actor={} shipment={} reason=unassigned", actor, shipment.getShipmentCode());
-            throw new ConflictException("Chuyến vận chuyển chưa được gán Distributor");
-        }
-        if (!isAdmin && !actor.equalsIgnoreCase(normalize(shipment.getDistributorEmail()))) {
+        String assignedDistributor = normalize(shipment.getDistributorEmail());
+        // Never disclose that an unassigned shipment exists to an unrelated distributor.
+        if (!isAdmin && (assignedDistributor.isEmpty() || !actor.equals(assignedDistributor))) {
             log.warn("distributor_chat_access_denied actor={} shipment={} reason=not_assigned", actor, shipment.getShipmentCode());
             throw new AccessDeniedException("Bạn không có quyền truy cập trao đổi của chuyến này");
+        }
+        if (assignedDistributor.isEmpty()) {
+            log.warn("distributor_chat_access_denied actor={} shipment={} reason=unassigned", actor, shipment.getShipmentCode());
+            throw new ConflictException("Chuyến vận chuyển chưa được gán Distributor");
         }
         return shipment;
     }
@@ -228,7 +255,8 @@ public class DistributorShipmentChatService {
         boolean readByActor = normalize(message.getSenderEmail()).equals(actorEmail)
                 || readMessageIds.contains(message.getId());
         return new DistributorChatMessageResponse(message.getId(), message.getShipmentCode(), message.getSenderEmail(),
-                message.getSenderName(), message.getSenderRole().name(), message.getContent(), readByActor, message.getSentAt());
+                message.getSenderName(), message.getSenderRole().name(), message.getContent(), readByActor, message.getSentAt(),
+                message.getClientMessageId());
     }
 
     private String preview(String value) {

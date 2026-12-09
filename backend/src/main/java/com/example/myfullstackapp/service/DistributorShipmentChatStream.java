@@ -37,6 +37,6 @@ public class DistributorShipmentChatStream {
             com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse message, boolean readByMe) {
         return new com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse(
                 message.id(), message.shipmentCode(), message.senderEmail(), message.senderName(), message.senderRole(),
-                message.content(), readByMe, message.sentAt());
+                message.content(), readByMe, message.sentAt(), message.clientMessageId());
     }
 }

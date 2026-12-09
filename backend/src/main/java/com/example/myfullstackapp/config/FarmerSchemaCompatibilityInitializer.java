@@ -73,6 +73,12 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("ALTER TABLE IF EXISTS agri_reviews ADD COLUMN IF NOT EXISTS reply VARCHAR(1000)");
                     st.execute("ALTER TABLE IF EXISTS agri_reviews ADD COLUMN IF NOT EXISTS reply_author VARCHAR(128)");
                     st.execute("ALTER TABLE IF EXISTS agri_reviews ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ");
+                    // Flyway is disabled in the running dev profile, so retain the
+                    // chat idempotency constraint when Hibernate creates columns.
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS client_message_id UUID");
+                    st.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_distributor_shipment_messages_sender_client_message "
+                            + "ON distributor_shipment_messages (lower(sender_email), client_message_id) "
+                            + "WHERE client_message_id IS NOT NULL");
                     st.execute("UPDATE agri_products SET harvest = 'Thu hoạch sáng sớm theo đơn' WHERE name ILIKE '%Dâu Tây%'");
                     st.execute("UPDATE agri_products SET harvest = 'Thu hoạch đúng độ già 8.5 tuổi' WHERE name ILIKE '%Bơ Sáp%'");
                     st.execute("UPDATE agri_products SET harvest = 'Thu hoạch thủy canh hằng ngày' WHERE name ILIKE '%Xà Lách%'");
