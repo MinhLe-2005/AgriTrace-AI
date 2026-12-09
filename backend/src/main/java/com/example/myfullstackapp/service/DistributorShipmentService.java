@@ -56,6 +56,9 @@ public class DistributorShipmentService {
     private final WarehouseLotQuery warehouseLots;
     private final StockMovementRepository movements;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LoyaltyService loyaltyService;
+
 
     @Transactional
     public void recordWarehouseHandover(Shipment shipment, String warehouseName, String reference,
@@ -538,6 +541,17 @@ public class DistributorShipmentService {
                     order.setStatus("SHIPPING");
                 } else {
                     order.setStatus(next);
+                    if (order.getPaidAt() == null) {
+                        order.setPaidAt(LocalDateTime.now());
+                    }
+                    if (loyaltyService != null) {
+                        loyaltyService.awardOrderPoints(
+                                order.getUserEmail(),
+                                order.getTotal() != null ? order.getTotal() : 0L,
+                                order.getOrderCode(),
+                                order.getPointsAwarded() != null && order.getPointsAwarded() > 0 ? order.getPointsAwarded() : 20
+                        );
+                    }
                 }
             }
             if (optionalText(shipment.getDriverName()) != null) order.setDriverName(shipment.getDriverName());

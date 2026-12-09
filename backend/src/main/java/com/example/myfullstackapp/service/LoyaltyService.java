@@ -168,11 +168,10 @@ public class LoyaltyService {
             if (membership == null) return false;
 
             List<LoyaltyTransaction> existingTxs = loyaltyTransactionRepository.findByUserEmailIgnoreCaseOrderByCreatedAtDesc(membership.getUser().getEmail());
-            String codeMarker = "#" + cleanCode;
             boolean alreadyAwarded = existingTxs.stream().anyMatch(t -> {
                 String desc = t.getDescription() != null ? t.getDescription().toUpperCase(Locale.ROOT) : "";
                 return "BONUS".equalsIgnoreCase(t.getTransactionType())
-                        && desc.contains(codeMarker)
+                        && descriptionHasOrderCode(t.getDescription(), cleanCode)
                         && (desc.contains("ĐÁNH GIÁ") || desc.contains("ĐỒNG KIỂM"));
             });
             if (alreadyAwarded) {
@@ -433,5 +432,15 @@ public class LoyaltyService {
         if (totalSpent.compareTo(TIER_GOLD_THRESHOLD) >= 0) return "GOLD";
         if (totalSpent.compareTo(TIER_SILVER_THRESHOLD) >= 0) return "SILVER";
         return "BRONZE";
+    }
+
+    /** Match exact order code marker (e.g. #AGRI-1) without colliding with prefix-sharing codes like #AGRI-10. */
+    private static boolean descriptionHasOrderCode(String description, String cleanCode) {
+        if (description == null || cleanCode == null || cleanCode.isBlank()) return false;
+        return java.util.regex.Pattern
+                .compile("#" + java.util.regex.Pattern.quote(cleanCode) + "(?![A-Z0-9-])",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(description)
+                .find();
     }
 }

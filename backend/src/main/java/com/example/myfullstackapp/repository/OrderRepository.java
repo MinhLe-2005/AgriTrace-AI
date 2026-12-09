@@ -35,14 +35,17 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     Optional<Order> findPayosPaymentForUpdate(@Param("code") Long code, @Param("linkId") String linkId);
     List<Order> findByOrderCodeIn(List<String> orderCodes);
     List<Order> findByLotCodeIgnoreCaseOrderByCreatedAtAsc(String lotCode);
+    @Query("select o from Order o order by o.createdAt desc nulls last, o.id desc")
     Page<Order> findAllByOrderByCreatedAtDesc(Pageable pageable);
-    Page<Order> findByStatusInOrderByCreatedAtDesc(List<String> statuses, Pageable pageable);
+
+    @Query("select o from Order o where o.status in :statuses order by o.createdAt desc nulls last, o.id desc")
+    Page<Order> findByStatusInOrderByCreatedAtDesc(@Param("statuses") List<String> statuses, Pageable pageable);
 
     @Query("""
             select o from Order o
             where o.status in :statuses
               and (:isAdmin = true or o.distributorEmail is null or lower(o.distributorEmail) = lower(:actorEmail))
-            order by o.createdAt desc
+            order by o.createdAt desc nulls last, o.id desc
             """)
     Page<Order> findVisibleForDistributor(
             @Param("statuses") List<String> statuses,

@@ -29,6 +29,19 @@ function currency(value: number) {
   return new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 }).format(value);
 }
 
+function orderTimestamp(value?: string | null) {
+  if (!value) return 0;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function formatOrderDate(value?: string | null) {
+  if (!value) return "Chưa rõ ngày";
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return "Chưa rõ ngày";
+  return d.toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
 export default function DistributorOrdersPage() {
   const [orders, setOrders] = useState<ApiOrder[]>([]);
   const [shipments, setShipments] = useState<DistributorShipment[]>([]);
@@ -66,22 +79,28 @@ export default function DistributorOrdersPage() {
 
   const visibleOrders = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return orders.filter((order) => {
-      const orderStatus = (order.status || "").toUpperCase();
-      const isPendingGroup = orderStatus === "PENDING" || orderStatus === "CONFIRMED" || orderStatus === "PAID" || orderStatus === "PROCESSING";
-      const isCompletedGroup = orderStatus === "COMPLETED" || orderStatus === "DELIVERED";
-      const matchedStatus =
-        filter === "ALL" ||
-        (filter === "PENDING" && isPendingGroup) ||
-        (filter === "SHIPPING" && orderStatus === "SHIPPING") ||
-        (filter === "COMPLETED" && isCompletedGroup);
-      const matchedQuery =
-        !normalized ||
-        order.orderCode.toLowerCase().includes(normalized) ||
-        order.receiverName.toLowerCase().includes(normalized) ||
-        order.lotCode.toLowerCase().includes(normalized);
-      return matchedStatus && matchedQuery;
-    });
+    return orders
+      .filter((order) => {
+        const orderStatus = (order.status || "").toUpperCase();
+        const isPendingGroup = orderStatus === "PENDING" || orderStatus === "CONFIRMED" || orderStatus === "PAID" || orderStatus === "PROCESSING";
+        const isCompletedGroup = orderStatus === "COMPLETED" || orderStatus === "DELIVERED";
+        const matchedStatus =
+          filter === "ALL" ||
+          (filter === "PENDING" && isPendingGroup) ||
+          (filter === "SHIPPING" && orderStatus === "SHIPPING") ||
+          (filter === "COMPLETED" && isCompletedGroup);
+        const matchedQuery =
+          !normalized ||
+          order.orderCode.toLowerCase().includes(normalized) ||
+          order.receiverName.toLowerCase().includes(normalized) ||
+          (order.lotCode || "").toLowerCase().includes(normalized);
+        return matchedStatus && matchedQuery;
+      })
+      .sort((a, b) => {
+        const timeDiff = orderTimestamp(b.createdAt) - orderTimestamp(a.createdAt);
+        if (timeDiff !== 0) return timeDiff;
+        return (b.id || 0) - (a.id || 0);
+      });
   }, [filter, orders, query]);
 
   return (
@@ -158,6 +177,7 @@ export default function DistributorOrdersPage() {
                     <td className="py-3.5 px-4">
                       <p className="font-mono font-bold text-amber-900">{order.orderCode}</p>
                       <p className="text-[11px] text-gray-500 mt-0.5">Lô: {order.lotCode || "Chưa gán"}</p>
+                      <p className="text-[10px] text-gray-400 mt-0.5">{formatOrderDate(order.createdAt)}</p>
                     </td>
                     <td className="py-3.5 px-4">
                       <p className="font-semibold text-gray-900">{order.receiverName}</p>

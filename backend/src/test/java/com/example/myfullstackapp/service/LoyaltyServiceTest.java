@@ -119,4 +119,50 @@ class LoyaltyServiceTest {
         assertEquals(60, m.getCurrentPoints());
         assertEquals(100, m.getLifetimePoints());
     }
+
+    // ───── awardReviewPoints ─────
+
+    @Test
+    void awardReviewPointsAdds20PointsAndSavesBonusTransaction() {
+        LoyaltyMembership m = membership(100, 0);
+        when(transactions.findByUserEmailIgnoreCaseOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of());
+
+        boolean awarded = service.awardReviewPoints(EMAIL, "#AGRI-999", 20);
+
+        assertTrue(awarded);
+        assertEquals(120, m.getCurrentPoints());
+        assertEquals(120, m.getLifetimePoints());
+        ArgumentCaptor<LoyaltyTransaction> saved = ArgumentCaptor.forClass(LoyaltyTransaction.class);
+        verify(transactions).save(saved.capture());
+        assertEquals("BONUS", saved.getValue().getTransactionType());
+        assertEquals(20, saved.getValue().getPoints());
+        assertTrue(saved.getValue().getDescription().contains("#AGRI-999"));
+    }
+
+    @Test
+    void awardReviewPointsIsIdempotentForSameOrder() {
+        LoyaltyMembership m = membership(120, 0);
+        when(transactions.findByUserEmailIgnoreCaseOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(
+                tx("BONUS", 20, "Thưởng +20 điểm đồng kiểm tươi ngon & đánh giá đơn #AGRI-1 (Lần đầu)")));
+
+        boolean awarded = service.awardReviewPoints(EMAIL, "AGRI-1", 20);
+
+        assertFalse(awarded);
+        assertEquals(120, m.getCurrentPoints());
+        verify(transactions, never()).save(any());
+        verify(memberships, never()).save(any());
+    }
+
+    @Test
+    void awardReviewPointsDoesNotCollideWithOrderCodePrefix() {
+        LoyaltyMembership m = membership(120, 0);
+        when(transactions.findByUserEmailIgnoreCaseOrderByCreatedAtDesc(EMAIL)).thenReturn(List.of(
+                tx("BONUS", 20, "Thưởng +20 điểm đồng kiểm tươi ngon & đánh giá đơn #AGRI-10 (Lần đầu)")));
+
+        boolean awarded = service.awardReviewPoints(EMAIL, "AGRI-1", 20);
+
+        assertTrue(awarded, "Đánh giá #AGRI-10 không được chặn cộng điểm của đơn #AGRI-1");
+        assertEquals(140, m.getCurrentPoints());
+        verify(transactions).save(any());
+    }
 }
