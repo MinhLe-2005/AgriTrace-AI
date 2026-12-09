@@ -38,14 +38,37 @@ export const reviewService = {
     return payload(data);
   },
 
+  async getMyReviews(email?: string): Promise<ApiReview[]> {
+    const { data } = await api.get<ApiPayload<ApiReview[]>>("/reviews/my", {
+      params: email ? { email } : undefined,
+    });
+    return payload(data);
+  },
+
   async createReview(input: {
     orderCode: string;
     productName: string;
     rating: number;
     comment?: string;
   }): Promise<ApiReview> {
+    const result = await this.createReviewWithResult(input);
+    return result.review;
+  },
+
+  async createReviewWithResult(input: {
+    orderCode: string;
+    productName: string;
+    rating: number;
+    comment?: string;
+  }): Promise<{ review: ApiReview; message: string; pointsAwardedNow: boolean }> {
     const { data } = await api.post<ApiPayload<ApiReview>>("/reviews", input);
-    return payload(data);
+    const review = payload(data);
+    const message =
+      data && typeof data === "object" && "message" in data && typeof data.message === "string"
+        ? data.message
+        : "";
+    const pointsAwardedNow = /\+20\s*điểm/i.test(message);
+    return { review, message, pointsAwardedNow };
   },
 
   async getLikedReviewIds(email?: string): Promise<number[]> {

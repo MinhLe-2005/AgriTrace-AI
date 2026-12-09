@@ -55,7 +55,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { getApiErrorMessage } from "@/lib/api";
 import { authService } from "@/services/auth.service";
-import { catalogService, type ApiOrder, type OrderJourney } from "@/services/catalog.service";
+import { catalogService, type ApiOrder, type ApiProduct, type OrderJourney } from "@/services/catalog.service";
 import { OrderChatDrawer } from "@/features/order-chat/OrderChatDrawer";
 import { OrderDisputeModal } from "@/features/order-chat/OrderDisputeModal";
 import { CustomerMessagesPanel } from "@/features/order-chat/CustomerMessagesPanel";
@@ -75,6 +75,7 @@ import { compressAvatarImage, formatBytes } from "@/utils/image-compress";
 import { printOrderReceipt } from "@/utils/print-order-receipt";
 
 type OrderItem = {
+  productId?: string;
   name: string;
   origin: string;
   cert: string;
@@ -586,14 +587,14 @@ function CustomerDashboardContent() {
         }
         if (apiOrders && apiOrders.length > 0) {
           // Sort so newest orders (with createdAt or highest id) are ALWAYS at the top (never buried under NULL createdAt legacy rows)
+          const toTimestamp = (value?: string | null) => {
+            if (!value) return 0;
+            const ms = new Date(value).getTime();
+            return Number.isFinite(ms) ? ms : 0;
+          };
           const sortedApiOrders = [...apiOrders].sort((a, b) => {
-            const cleanTarget = (orderParam || "").replace(/^#/, "").trim().toUpperCase();
-            if (cleanTarget) {
-              if (a.orderCode?.toUpperCase() === cleanTarget && b.orderCode?.toUpperCase() !== cleanTarget) return -1;
-              if (b.orderCode?.toUpperCase() === cleanTarget && a.orderCode?.toUpperCase() !== cleanTarget) return 1;
-            }
-            const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-            const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+            const timeA = toTimestamp(a.createdAt);
+            const timeB = toTimestamp(b.createdAt);
             if (timeA !== timeB) return timeB - timeA;
             return (b.id || 0) - (a.id || 0);
           });
@@ -603,6 +604,7 @@ function CustomerDashboardContent() {
             const rawItems =
               o.items && o.items.length > 0
                 ? o.items.map((it) => ({
+                    productId: it.productId || undefined,
                     name: it.name?.replace(/Dau Tay New Zealand Moc Chau/i, "Dâu Tây New Zealand Mộc Châu") || "Nông sản VietGAP",
                     origin: it.origin?.replace(/HTX Nong San Sach Moc Chau/i, "HTX Nông Sản Sạch Mộc Châu") || "Nông Trại Xanh Đà Lạt",
                     cert: it.cert || "VietGAP",
@@ -817,45 +819,67 @@ function CustomerDashboardContent() {
   }
 
   // FEATURE 3: ⚡ Mua Lại Nhanh Trong 1 Click (1-Click Fresh Reorder)
-  function handleReorder(order: Order) {
+  async function handleReorder(order: Order) {
     if (!order.items || order.items.length === 0) {
       router.push("/products");
       return;
     }
+    const liveProducts = await catalogService.getProducts().catch(() => [] as ApiProduct[]);
     let totalItemsAdded = 0;
-    order.items.forEach((item, idx) => {
-      let parsedQty = 1;
-      if (item.qty) {
-        const num = parseInt(item.qty.replace(/[^0-9]/g, ""), 10);
-        if (!isNaN(num) && num > 0) parsedQty = num;
+    let addedProducts = 0;
+    let skippedCount = 0;
+
+    order.items.forEach((item) => {
+      const leadingMatch = item.qty ? item.qty.trim().match(/^(\d+)/) : null;
+      const parsedQty = leadingMatch ? Math.max(1, parseInt(leadingMatch[1], 10)) : 1;
+      const normalizedName = (item.name || "").trim().toLowerCase();
+      const matched =
+        (item.productId && liveProducts.find((p) => p.id === item.productId && p.active !== false)) ||
+        liveProducts.find((p) => (p.name || "").trim().toLowerCase() === normalizedName && p.active !== false);
+
+      if (!matched) {
+        skippedCount += 1;
+        return;
       }
+
       addItem(
         {
-          id: `reorder-${order.id}-${idx}`,
-          name: item.name,
-          price: Math.round((item.price || 50000) / parsedQty),
-          unit: "Phần",
-          farm: item.origin || "Đà Lạt, Lâm Đồng",
-          cert: item.cert || "VietGAP",
-          image: item.image || "/images/products/rau-cu-combo.png",
-          batchCode: order.lotCode || "XL-2026-08",
+          id: matched.id,
+          name: matched.name,
+          price: matched.price > 0 ? matched.price : Math.round((item.price || 50000) / parsedQty),
+          unit: matched.unit || "Phần",
+          farm: matched.farm || matched.origin || item.origin || "Đà Lạt, Lâm Đồng",
+          cert: matched.cert || item.cert || "VietGAP",
+          image: matched.image || item.image || "/images/products/rau-cu-combo.png",
+          batchCode: matched.batchCode || order.lotCode || "XL-2026-08",
         },
         parsedQty
       );
       totalItemsAdded += parsedQty;
+      addedProducts += 1;
     });
+
+    if (addedProducts === 0) {
+      toast.error("Các nông sản trong đơn cũ hiện đã ngừng bán hoặc hết hàng. Mời bạn chọn sản phẩm mới!");
+      router.push("/products");
+      return;
+    }
 
     addNotification({
       id: `notif-reorder-${order.id}-${Date.now()}`,
       title: `⚡ Mua lại nhanh combo tươi ngon thành công`,
-      message: `Đã gom toàn bộ ${order.items.length} món (${totalItemsAdded} phần) nông sản tươi từ đơn #${order.id} vào giỏ hàng của bạn.`,
+      message: `Đã gom ${addedProducts} món (${totalItemsAdded} phần) nông sản tươi từ đơn #${order.id} vào giỏ hàng của bạn.`,
       type: "order",
       link: `/cart`,
     });
 
-    toast.success(
-      `⚡ 1-Click Reorder thành công! Đã gom ${order.items.length} món nông sản tươi vào giỏ hàng. Đang chuyển tới giỏ hàng...`
-    );
+    if (skippedCount > 0) {
+      toast.info(`Đã thêm ${addedProducts} món còn bán vào giỏ (${skippedCount} món đã ngừng bán được bỏ qua).`);
+    } else {
+      toast.success(
+        `⚡ 1-Click Reorder thành công! Đã gom ${addedProducts} món nông sản tươi vào giỏ hàng. Đang chuyển tới giỏ hàng...`
+      );
+    }
     router.push("/cart");
   }
 
@@ -881,11 +905,39 @@ function CustomerDashboardContent() {
   const [disputeOrder, setDisputeOrder] = useState<ApiOrder | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    let localMap: Record<string, boolean> = {};
     try {
       const saved = localStorage.getItem("agri_reviewed_orders");
-      if (saved) setReviewedOrders(JSON.parse(saved));
+      if (saved) localMap = JSON.parse(saved);
     } catch {}
-  }, []);
+    setReviewedOrders(localMap);
+
+    const targetEmail = user?.email || "customer@gmail.com";
+    reviewService
+      .getMyReviews(targetEmail)
+      .then((reviews) => {
+        if (cancelled || !reviews?.length) return;
+        setReviewedOrders((prev) => {
+          const merged = { ...prev };
+          for (const rev of reviews) {
+            const rawCode = (rev.orderCode || "").trim();
+            const cleanCode = rawCode.replace(/^#/, "").toUpperCase();
+            if (rawCode) merged[rawCode] = true;
+            if (cleanCode) merged[cleanCode] = true;
+          }
+          try {
+            localStorage.setItem("agri_reviewed_orders", JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.email]);
 
   // Cancel order modal state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -1282,10 +1334,8 @@ function CustomerDashboardContent() {
         reviewPhotoUrl ? ` [Ảnh thực tế: ${reviewPhotoUrl}]` : ""
       }`;
 
-      const prevPoints = loyaltyProfile?.currentPoints ?? 0;
-
       // 1. Gửi đánh giá về backend (backend tự cộng đúng +20 điểm 1 lần duy nhất cho đơn này)
-      await reviewService.createReview({
+      const { pointsAwardedNow } = await reviewService.createReviewWithResult({
         orderCode: cleanCode,
         productName: reviewProductName,
         rating: reviewRating,
@@ -1298,7 +1348,7 @@ function CustomerDashboardContent() {
       if (updated) {
         setLoyaltyProfile(updated);
       }
-      const gained = updated ? Math.max(0, updated.currentPoints - prevPoints) : 20;
+      const gained = pointsAwardedNow ? 20 : 0;
 
       // 3. Lưu trạng thái đã đánh giá
       setReviewedOrders((prev) => {

@@ -49,6 +49,9 @@ public class OrderMessageController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.DistributorNotificationService distributorNotificationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.StockReservationService stockReservations;
+
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
@@ -70,6 +73,7 @@ public class OrderMessageController {
         private String reason;
         private String customerName;
         private String customerEmail;
+        private String role; // optional: CUSTOMER, FARMER, DISTRIBUTOR
     }
 
     @Data
@@ -119,6 +123,25 @@ public class OrderMessageController {
         private String shipmentCode;
         private String driverName;
         private String driverPhone;
+        private String channel;
+        private boolean hasChatReport;
+        private String reporterRole;
+        private boolean adminThreadActive;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ChatReportRequest {
+        private String sourceChannel; // "SHOP" or "DELIVERY"
+        private String reporterRole;  // "CUSTOMER", "FARMER", "DISTRIBUTOR"
+        @NotBlank(message = "Vui lòng chọn hoặc nhập lý do báo cáo")
+        private String reason;
+        private String note;
+        private Long reportedMessageId;
+        private Boolean includeTranscript = Boolean.TRUE;
+        private String reporterName;
+        private String reporterEmail;
     }
 
     /**
@@ -136,6 +159,9 @@ public class OrderMessageController {
         String cleanCode = normalizeOrderCode(orderCode);
         String targetChannel = normalizeChannel(channel);
         String effectiveViewer = resolveEffectiveViewerRole(viewerRole, authentication);
+
+        orderRepository.findByOrderCode(cleanCode)
+                .ifPresent(order -> assertChannelAccess(order, targetChannel, effectiveViewer, authentication));
 
         List<OrderMessage> channelMessages = filterByChannel(
                 orderMessageRepository.findByOrderCodeOrderByCreatedAtAsc(cleanCode),
@@ -176,6 +202,9 @@ public class OrderMessageController {
         String requestedRole = (viewerRole != null && !viewerRole.isBlank()) ? viewerRole : readerRole;
         String effectiveViewer = resolveEffectiveViewerRole(requestedRole, authentication);
 
+        orderRepository.findByOrderCode(cleanCode)
+                .ifPresent(order -> assertChannelAccess(order, targetChannel, effectiveViewer, authentication));
+
         List<OrderMessage> messages = filterByChannel(
                 orderMessageRepository.findByOrderCodeOrderByCreatedAtAsc(cleanCode),
                 targetChannel
@@ -209,26 +238,27 @@ public class OrderMessageController {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + cleanCode));
 
         String farmName = resolveFarmName(order);
-        String role = request.getSenderRole() != null ? request.getSenderRole().trim().toUpperCase(Locale.ROOT) : "CUSTOMER";
-        String targetChannel = "ADMIN".equals(role)
-                ? "ADMIN"
-                : ("DISTRIBUTOR".equals(role) ? "DELIVERY" : normalizeChannel(request.getChannel()));
-
-        if ("DISTRIBUTOR".equals(role) && !hasAuthority(authentication, "ROLE_ADMIN")) {
-            if (!hasAuthority(authentication, "ROLE_DISTRIBUTOR") || authentication == null || authentication.getName() == null) {
-                throw new org.springframework.security.access.AccessDeniedException("Chỉ Nhà phân phối được gán đơn mới có thể nhắn trên kênh giao nhận.");
-            }
-            if (!doesOrderBelongToDistributor(order, authentication.getName())) {
-                throw new org.springframework.security.access.AccessDeniedException("Bạn không phụ trách đơn hàng #" + cleanCode);
-            }
+        String role = resolveEffectiveSenderRole(request.getSenderRole(), authentication);
+        String requestedChannel = normalizeChannel(request.getChannel());
+        String targetChannel;
+        if ("ADMIN".equals(role)) {
+            targetChannel = isAdminChannel(requestedChannel) ? requestedChannel : "ADMIN";
+        } else if ("FARMER".equals(role)) {
+            targetChannel = "ADMIN_FARMER".equals(requestedChannel) ? "ADMIN_FARMER" : "SHOP";
+        } else if ("DISTRIBUTOR".equals(role)) {
+            targetChannel = "ADMIN_DELIVERY".equals(requestedChannel) ? "ADMIN_DELIVERY" : "DELIVERY";
+        } else {
+            targetChannel = isAdminChannel(requestedChannel) ? "ADMIN" : ("DELIVERY".equals(requestedChannel) ? "DELIVERY" : "SHOP");
         }
+
+        assertChannelAccess(order, targetChannel, role, authentication);
 
         String senderName = resolveSenderDisplayName(role, request.getSenderName(), order, authentication, farmName);
         String senderEmail = request.getSenderEmail() != null && !request.getSenderEmail().isBlank()
                 ? request.getSenderEmail().trim()
                 : (authentication != null ? authentication.getName() : order.getUserEmail());
 
-        if ("ADMIN".equals(targetChannel) && "CUSTOMER".equals(role) && !Boolean.TRUE.equals(order.getAdminSupportRequested())) {
+        if (isAdminChannel(targetChannel) && !"ADMIN".equals(role) && !Boolean.TRUE.equals(order.getAdminSupportRequested())) {
             order.setAdminSupportRequested(true);
             order.setAdminSupportRequestedAt(LocalDateTime.now());
             orderRepository.save(order);
@@ -250,8 +280,8 @@ public class OrderMessageController {
 
         OrderMessage saved = orderMessageRepository.save(msg);
         broadcastOrderMessage(cleanCode, saved);
-        if ("ADMIN".equals(targetChannel)) {
-            broadcastAdminInboxEvent(cleanCode, "ADMIN_MESSAGE", resolveRealCustomerName(order));
+        if (isAdminChannel(targetChannel)) {
+            broadcastAdminInboxEvent(cleanCode, "ADMIN_MESSAGE", senderName);
         } else if ("DELIVERY".equals(targetChannel) && "CUSTOMER".equals(role)) {
             notifyAssignedDistributorOfMessage(order, cleanCode, saved.getMessage());
         }
@@ -259,7 +289,132 @@ public class OrderMessageController {
     }
 
     /**
-     * Khách hàng bấm nút "Hỗ trợ tổng đài" để chuyển tiếp đơn hàng sang kênh chat riêng 1-1 với Quản trị viên (Admin).
+     * Báo cáo một đoạn chat 2 người (SHOP hoặc DELIVERY) lên Quản trị viên (Admin).
+     * Chỉ ghi vào kênh Admin riêng tương ứng với người báo cáo để giữ riêng tư cuộc trò chuyện 2 người.
+     */
+    @PostMapping("/{orderCode}/report-chat")
+    @Transactional
+    public ApiResponse<Map<String, Object>> reportChat(
+            @PathVariable String orderCode,
+            @Valid @RequestBody ChatReportRequest request,
+            Authentication authentication
+    ) {
+        String cleanCode = normalizeOrderCode(orderCode);
+        Order order = orderRepository.findByOrderCode(cleanCode)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + cleanCode));
+
+        String reporterRole = resolveEffectiveSenderRole(
+                request.getReporterRole() != null ? request.getReporterRole() : "CUSTOMER",
+                authentication
+        );
+        if ("ADMIN".equals(reporterRole)) {
+            throw new IllegalArgumentException("Quản trị viên không cần tự báo cáo đoạn chat.");
+        }
+
+        String requestedSource = request.getSourceChannel() != null ? normalizeChannel(request.getSourceChannel()) : null;
+        String sourceChannel;
+        if ("FARMER".equals(reporterRole)) {
+            sourceChannel = "SHOP";
+        } else if ("DISTRIBUTOR".equals(reporterRole)) {
+            sourceChannel = "DELIVERY";
+        } else {
+            sourceChannel = "DELIVERY".equals(requestedSource) ? "DELIVERY" : "SHOP";
+        }
+
+        assertChannelAccess(order, sourceChannel, reporterRole, authentication);
+
+        String targetAdminChannel = resolveAdminChannelForRole(reporterRole);
+        String farmName = resolveFarmName(order);
+        String reporterName = resolveSenderDisplayName(reporterRole, request.getReporterName(), order, authentication, farmName);
+        String reporterEmail = request.getReporterEmail() != null && !request.getReporterEmail().isBlank()
+                ? request.getReporterEmail().trim()
+                : (authentication != null ? authentication.getName() : order.getUserEmail());
+
+        List<OrderMessage> sourceMsgs = filterByChannel(
+                orderMessageRepository.findByOrderCodeOrderByCreatedAtAsc(cleanCode),
+                sourceChannel
+        );
+
+        OrderMessage reportedSpecificMsg = null;
+        if (request.getReportedMessageId() != null) {
+            reportedSpecificMsg = sourceMsgs.stream()
+                    .filter(m -> Objects.equals(m.getId(), request.getReportedMessageId()))
+                    .findFirst()
+                    .orElse(null);
+        }
+
+        StringBuilder reportContent = new StringBuilder();
+        String roleLabel = "FARMER".equals(reporterRole)
+                ? "Nhà vườn"
+                : ("DISTRIBUTOR".equals(reporterRole) ? "Giao hàng / Tài xế" : "Khách hàng");
+        String channelLabel = "DELIVERY".equals(sourceChannel) ? "Khách hàng ↔ Giao hàng" : "Khách hàng ↔ Nhà vườn";
+
+        reportContent.append("[Báo cáo đoạn chat gửi Admin]\n");
+        reportContent.append("• Người báo cáo: ").append(reporterName).append(" (").append(roleLabel).append(")\n");
+        reportContent.append("• Đoạn chat bị báo cáo: ").append(channelLabel).append(" (Đơn #").append(cleanCode).append(")\n");
+        reportContent.append("• Lý do: ").append(request.getReason().trim());
+        if (request.getNote() != null && !request.getNote().isBlank()) {
+            reportContent.append("\n• Mô tả thêm: ").append(request.getNote().trim());
+        }
+
+        if (reportedSpecificMsg != null) {
+            String preview = reportedSpecificMsg.getMessage() == null ? "" : reportedSpecificMsg.getMessage().trim();
+            if (preview.length() > 300) preview = preview.substring(0, 297) + "...";
+            reportContent.append("\n• Tin nhắn bị báo cáo [").append(reportedSpecificMsg.getSenderName()).append("]: \"")
+                    .append(preview).append("\"");
+        }
+
+        boolean attachTranscript = request.getIncludeTranscript() == null || Boolean.TRUE.equals(request.getIncludeTranscript());
+        if (attachTranscript && !sourceMsgs.isEmpty()) {
+            int fromIdx = Math.max(0, sourceMsgs.size() - 8);
+            List<OrderMessage> excerpt = sourceMsgs.subList(fromIdx, sourceMsgs.size());
+            reportContent.append("\n\n--- Trích đoạn hội thoại gần nhất (hệ thống đính kèm) ---");
+            for (OrderMessage m : excerpt) {
+                String line = m.getMessage() == null ? "" : m.getMessage().replace("\n", " ").trim();
+                if (line.length() > 180) line = line.substring(0, 177) + "...";
+                String marker = Objects.equals(m.getId(), request.getReportedMessageId()) ? " [ĐÃ BÁO CÁO]" : "";
+                String timeText = m.getCreatedAt() != null
+                        ? String.format("%02d:%02d", m.getCreatedAt().getHour(), m.getCreatedAt().getMinute())
+                        : "";
+                reportContent.append("\n[").append(timeText).append("] ")
+                        .append(m.getSenderName()).append(" (").append(m.getSenderRole()).append(")")
+                        .append(marker).append(": ").append(line);
+            }
+        }
+
+        order.setAdminSupportRequested(true);
+        if (order.getAdminSupportRequestedAt() == null) {
+            order.setAdminSupportRequestedAt(LocalDateTime.now());
+        }
+        Order savedOrder = orderRepository.save(order);
+
+        OrderMessage reportMsg = OrderMessage.builder()
+                .orderCode(cleanCode)
+                .farmName(farmName)
+                .senderRole(reporterRole)
+                .senderName(reporterName)
+                .senderEmail(reporterEmail)
+                .message(reportContent.toString())
+                .imageUrl(reportedSpecificMsg != null ? reportedSpecificMsg.getImageUrl() : null)
+                .channel(targetAdminChannel)
+                .messageType("CHAT_REPORTED")
+                .createdAt(LocalDateTime.now())
+                .isRead(false)
+                .build();
+
+        OrderMessage savedMsg = orderMessageRepository.save(reportMsg);
+        broadcastOrderMessage(cleanCode, savedMsg);
+        broadcastAdminInboxEvent(cleanCode, "CHAT_REPORTED", reporterName);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("order", savedOrder);
+        result.put("message", savedMsg);
+        result.put("channel", targetAdminChannel);
+        return ApiResponse.ok("Đã gửi báo cáo đoạn chat qua Quản trị viên xử lý riêng tư.", result);
+    }
+
+    /**
+     * Khách hàng / Nhà vườn / Giao hàng bấm nút "Liên hệ Admin" để mở kênh chat riêng 1-1 với Quản trị viên.
      */
     @PostMapping("/{orderCode}/support-escalate")
     @Transactional
@@ -272,30 +427,49 @@ public class OrderMessageController {
         Order order = orderRepository.findByOrderCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + cleanCode));
 
-        boolean firstEscalation = !Boolean.TRUE.equals(order.getAdminSupportRequested());
+        String callerRole = resolveEffectiveSenderRole(request != null ? request.getRole() : null, authentication);
+        if ("ADMIN".equals(callerRole)) {
+            callerRole = "CUSTOMER";
+        }
+        String targetChannel = resolveAdminChannelForRole(callerRole);
+        String sourceCheckChannel = "FARMER".equals(callerRole) ? "SHOP" : ("DISTRIBUTOR".equals(callerRole) ? "DELIVERY" : "ADMIN");
+        assertChannelAccess(order, sourceCheckChannel, callerRole, authentication);
+
+        List<OrderMessage> existingOnChannel = filterByChannel(
+                orderMessageRepository.findByOrderCodeOrderByCreatedAtAsc(cleanCode),
+                targetChannel
+        );
+        boolean firstEscalation = "ADMIN".equals(targetChannel)
+                ? !Boolean.TRUE.equals(order.getAdminSupportRequested())
+                : existingOnChannel.isEmpty();
+
         order.setAdminSupportRequested(true);
         if (order.getAdminSupportRequestedAt() == null) {
             order.setAdminSupportRequestedAt(LocalDateTime.now());
         }
         Order savedOrder = orderRepository.save(order);
 
-        String customerName = resolveSenderDisplayName(
-                "CUSTOMER",
+        String senderDisplay = resolveSenderDisplayName(
+                callerRole,
                 request != null ? request.getCustomerName() : null,
                 order,
                 authentication,
                 resolveFarmName(order)
         );
-        String customerEmail = (request != null && request.getCustomerEmail() != null && !request.getCustomerEmail().isBlank())
+        String senderEmail = (request != null && request.getCustomerEmail() != null && !request.getCustomerEmail().isBlank())
                 ? request.getCustomerEmail().trim()
                 : (authentication != null ? authentication.getName() : order.getUserEmail());
         String reason = request != null && request.getReason() != null ? request.getReason().trim() : "";
+
+        String callerLabel = "FARMER".equals(callerRole)
+                ? "Nhà vườn"
+                : ("DISTRIBUTOR".equals(callerRole) ? "Giao hàng / Tài xế" : "Khách hàng");
 
         OrderMessage savedMsg = null;
         if (firstEscalation || !reason.isBlank()) {
             StringBuilder content = new StringBuilder();
             content.append("[Yêu cầu Hỗ trợ Tổng đài]\n");
-            content.append("Khách hàng ").append(customerName)
+            content.append(callerLabel).append(" ").append(senderDisplay)
                     .append(" cần Quản trị viên hỗ trợ trực tiếp cho đơn hàng #").append(cleanCode).append(".");
             if (!reason.isBlank()) {
                 content.append("\nNội dung cần hỗ trợ: ").append(reason);
@@ -304,11 +478,11 @@ public class OrderMessageController {
             OrderMessage escalateMsg = OrderMessage.builder()
                     .orderCode(cleanCode)
                     .farmName(resolveFarmName(order))
-                    .senderRole("CUSTOMER")
-                    .senderName(customerName)
-                    .senderEmail(customerEmail)
+                    .senderRole(callerRole)
+                    .senderName(senderDisplay)
+                    .senderEmail(senderEmail)
                     .message(content.toString())
-                    .channel("ADMIN")
+                    .channel(targetChannel)
                     .messageType("SUPPORT_ESCALATED")
                     .createdAt(LocalDateTime.now())
                     .isRead(false)
@@ -318,11 +492,12 @@ public class OrderMessageController {
             broadcastOrderMessage(cleanCode, savedMsg);
         }
 
-        broadcastAdminInboxEvent(cleanCode, "SUPPORT_ESCALATED", customerName);
+        broadcastAdminInboxEvent(cleanCode, "SUPPORT_ESCALATED", senderDisplay);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("order", savedOrder);
         result.put("message", savedMsg);
+        result.put("channel", targetChannel);
         return ApiResponse.ok("Đã kết nối Tổng đài CSKH! Quản trị viên đã tiếp nhận yêu cầu cho đơn #" + cleanCode + ".", result);
     }
 
@@ -433,6 +608,13 @@ public class OrderMessageController {
             order.setRefundResolvedAt(LocalDateTime.now());
             order.setRefundNote(adminNote);
 
+            if (stockReservations != null && order.getId() != null) {
+                try {
+                    stockReservations.releaseForClosedOrder(order.getId());
+                } catch (Exception e) {
+                    log.warn("Non-fatal releasing reservations for refunded order #{}: {}", order.getOrderCode(), e.getMessage());
+                }
+            }
             try {
                 loyaltyService.revokeOrderPoints(order.getUserEmail(), order.getOrderCode(), order.getTotal() != null ? order.getTotal() : 0L);
             } catch (Exception e) {
@@ -605,31 +787,122 @@ public class OrderMessageController {
             boolean hasPending = "PENDING".equalsIgnoreCase(order.getRefundStatus());
             boolean escalated = Boolean.TRUE.equals(order.getAdminSupportRequested());
 
-            List<OrderMessage> visibleMsgs;
             if ("ADMIN".equals(effectiveViewer)) {
-                visibleMsgs = filterByChannel(allOrderMsgs, "ADMIN");
-                // Admin chỉ xem những đơn có bấm Hỗ trợ tổng đài, có khiếu nại, hoặc đã có tin nhắn trên kênh ADMIN
-                if (!escalated && order.getRefundStatus() == null && visibleMsgs.isEmpty()) {
-                    continue;
+                List<OrderMessage> adminCustMsgs = filterByChannel(allOrderMsgs, "ADMIN");
+                List<OrderMessage> adminFarmMsgs = filterByChannel(allOrderMsgs, "ADMIN_FARMER");
+                List<OrderMessage> adminDelivMsgs = filterByChannel(allOrderMsgs, "ADMIN_DELIVERY");
+
+                for (String adminChannel : List.of("ADMIN", "ADMIN_FARMER", "ADMIN_DELIVERY")) {
+                    List<OrderMessage> visibleMsgs = switch (adminChannel) {
+                        case "ADMIN_FARMER" -> adminFarmMsgs;
+                        case "ADMIN_DELIVERY" -> adminDelivMsgs;
+                        default -> adminCustMsgs;
+                    };
+                    boolean allowEmptyCustomerTicket = "ADMIN".equals(adminChannel)
+                            && (escalated || order.getRefundStatus() != null)
+                            && adminFarmMsgs.isEmpty()
+                            && adminDelivMsgs.isEmpty();
+                    if (visibleMsgs.isEmpty() && !allowEmptyCustomerTicket) {
+                        continue;
+                    }
+                    if ("SUPPORT".equalsIgnoreCase(status) && !escalated && visibleMsgs.isEmpty()) {
+                        continue;
+                    }
+                    boolean hasChatReport = visibleMsgs.stream().anyMatch(m -> "CHAT_REPORTED".equalsIgnoreCase(m.getMessageType()));
+                    if ("REPORT".equalsIgnoreCase(status) && !hasChatReport) {
+                        continue;
+                    }
+
+                    String reporterRole = "ADMIN_FARMER".equals(adminChannel)
+                            ? "FARMER"
+                            : ("ADMIN_DELIVERY".equals(adminChannel) ? "DISTRIBUTOR" : "CUSTOMER");
+                    String productSummary = order.getItems() != null && !order.getItems().isEmpty()
+                            ? order.getItems().stream().map(OrderItem::getName).collect(Collectors.joining(", "))
+                            : "Nông sản VietGAP";
+                    String lastMsgText = escalated
+                            ? "Yêu cầu Hỗ trợ Tổng đài CSKH"
+                            : "Chưa có tin nhắn mới";
+                    LocalDateTime lastMsgTime = order.getAdminSupportRequestedAt() != null
+                            ? order.getAdminSupportRequestedAt()
+                            : order.getCreatedAt();
+                    if (!visibleMsgs.isEmpty()) {
+                        OrderMessage last = visibleMsgs.get(visibleMsgs.size() - 1);
+                        lastMsgText = last.getMessage();
+                        lastMsgTime = last.getCreatedAt();
+                    }
+                    long unread = visibleMsgs.stream()
+                            .filter(m -> !m.isRead() && !"ADMIN".equalsIgnoreCase(m.getSenderRole()))
+                            .count();
+
+                    summaries.add(ConversationSummary.builder()
+                            .orderCode(order.getOrderCode())
+                            .customerName(resolveRealCustomerName(order))
+                            .customerPhone(order.getReceiverPhone())
+                            .customerEmail(order.getUserEmail())
+                            .farmName(resolvedFarm)
+                            .productSummary(productSummary)
+                            .total(order.getTotal())
+                            .orderStatus(order.getStatus())
+                            .refundStatus(order.getRefundStatus())
+                            .refundReason(order.getRefundReason())
+                            .lastMessage(lastMsgText)
+                            .lastMessageTime(lastMsgTime)
+                            .messageCount(visibleMsgs.size())
+                            .hasPendingDispute("ADMIN".equals(adminChannel) && hasPending)
+                            .adminSupportRequested(escalated)
+                            .adminSupportRequestedAt(order.getAdminSupportRequestedAt())
+                            .unreadCount((int) unread)
+                            .shipmentCode(order.getShipmentCode())
+                            .driverName(order.getDriverName())
+                            .driverPhone(order.getDriverPhone())
+                            .channel(adminChannel)
+                            .hasChatReport(hasChatReport)
+                            .reporterRole(reporterRole)
+                            .adminThreadActive(true)
+                            .build());
                 }
-            } else if ("FARMER".equals(effectiveViewer)) {
-                // Farmer chỉ thấy tin nhắn kênh SHOP của trang trại mình, không lộ hội thoại riêng Khách <-> Admin
-                visibleMsgs = filterByChannel(allOrderMsgs, "SHOP");
-                if (visibleMsgs.isEmpty() && order.getRefundStatus() == null) {
+                continue;
+            }
+
+            List<OrderMessage> visibleMsgs;
+            boolean hasChatReport = false;
+            boolean adminThreadActive = false;
+            String summaryChannel = "SHOP";
+            if ("FARMER".equals(effectiveViewer)) {
+                summaryChannel = "SHOP";
+                List<OrderMessage> shopMsgs = filterByChannel(allOrderMsgs, "SHOP");
+                List<OrderMessage> adminFarmerMsgs = filterByChannel(allOrderMsgs, "ADMIN_FARMER");
+                hasChatReport = adminFarmerMsgs.stream().anyMatch(m -> "CHAT_REPORTED".equalsIgnoreCase(m.getMessageType()));
+                adminThreadActive = !adminFarmerMsgs.isEmpty();
+                visibleMsgs = shopMsgs;
+                if (visibleMsgs.isEmpty() && order.getRefundStatus() == null && !adminThreadActive) {
                     continue;
                 }
             } else if ("DISTRIBUTOR".equals(effectiveViewer)) {
-                visibleMsgs = filterByChannel(allOrderMsgs, "DELIVERY");
+                summaryChannel = "DELIVERY";
+                List<OrderMessage> deliveryMsgs = filterByChannel(allOrderMsgs, "DELIVERY");
+                List<OrderMessage> adminDelivMsgs = filterByChannel(allOrderMsgs, "ADMIN_DELIVERY");
+                hasChatReport = adminDelivMsgs.stream().anyMatch(m -> "CHAT_REPORTED".equalsIgnoreCase(m.getMessageType()));
+                adminThreadActive = !adminDelivMsgs.isEmpty();
+                visibleMsgs = deliveryMsgs;
                 boolean activeOrder = order.getStatus() != null && Set.of("CONFIRMED", "PAID", "PROCESSING", "SHIPPING", "DELIVERED").contains(order.getStatus().toUpperCase(Locale.ROOT));
-                if (visibleMsgs.isEmpty() && !activeOrder) {
+                if (visibleMsgs.isEmpty() && !activeOrder && !adminThreadActive) {
                     continue;
                 }
             } else {
-                // CUSTOMER
+                // CUSTOMER: chỉ đọc kênh SHOP, DELIVERY, ADMIN (tuyệt đối không lộ ADMIN_FARMER / ADMIN_DELIVERY)
+                List<OrderMessage> custAdminMsgs = filterByChannel(allOrderMsgs, "ADMIN");
+                hasChatReport = custAdminMsgs.stream().anyMatch(m -> "CHAT_REPORTED".equalsIgnoreCase(m.getMessageType()));
+                adminThreadActive = !custAdminMsgs.isEmpty() || escalated || order.getRefundStatus() != null;
                 if (channel != null && !channel.isBlank()) {
-                    visibleMsgs = filterByChannel(allOrderMsgs, normalizeChannel(channel));
+                    String requestedCustChannel = normalizeChannel(channel);
+                    summaryChannel = isAdminChannel(requestedCustChannel) ? "ADMIN" : requestedCustChannel;
+                    visibleMsgs = filterByChannel(allOrderMsgs, summaryChannel);
                 } else {
-                    visibleMsgs = allOrderMsgs;
+                    visibleMsgs = allOrderMsgs.stream()
+                            .filter(m -> !"ADMIN_FARMER".equalsIgnoreCase(m.getChannel())
+                                    && !"ADMIN_DELIVERY".equalsIgnoreCase(m.getChannel()))
+                            .collect(Collectors.toList());
                 }
                 if (visibleMsgs.isEmpty() && !hasPending && order.getRefundStatus() == null && !escalated) {
                     continue;
@@ -666,14 +939,9 @@ public class OrderMessageController {
                 unread = visibleMsgs.stream()
                         .filter(m -> !m.isRead() && !"FARMER".equalsIgnoreCase(m.getSenderRole()))
                         .count();
-            } else if ("DISTRIBUTOR".equals(effectiveViewer)) {
+            } else {
                 unread = visibleMsgs.stream()
                         .filter(m -> !m.isRead() && !"DISTRIBUTOR".equalsIgnoreCase(m.getSenderRole()))
-                        .count();
-            } else {
-                // ADMIN: tin nhắn khách gửi chưa đọc hoặc ticket mới yêu cầu hỗ trợ / khiếu nại
-                unread = visibleMsgs.stream()
-                        .filter(m -> !m.isRead() && !"ADMIN".equalsIgnoreCase(m.getSenderRole()))
                         .count();
             }
 
@@ -698,13 +966,18 @@ public class OrderMessageController {
                     .shipmentCode(order.getShipmentCode())
                     .driverName(order.getDriverName())
                     .driverPhone(order.getDriverPhone())
+                    .channel(summaryChannel)
+                    .hasChatReport(hasChatReport)
+                    .adminThreadActive(adminThreadActive)
                     .build());
         }
 
-        // Ưu tiên đơn đang có khiếu nại PENDING hoặc Hỗ trợ tổng đài mới lên đầu, sau đó sắp xếp theo thời gian mới nhất
+        // Ưu tiên đơn đang có khiếu nại PENDING hoặc báo cáo chat mới lên đầu, sau đó sắp xếp theo thời gian mới nhất
         summaries.sort((a, b) -> {
             if (a.isHasPendingDispute() && !b.isHasPendingDispute()) return -1;
             if (!a.isHasPendingDispute() && b.isHasPendingDispute()) return 1;
+            if (a.isHasChatReport() && !b.isHasChatReport()) return -1;
+            if (!a.isHasChatReport() && b.isHasChatReport()) return 1;
             if (a.getLastMessageTime() == null) return 1;
             if (b.getLastMessageTime() == null) return -1;
             return b.getLastMessageTime().compareTo(a.getLastMessageTime());
@@ -789,19 +1062,20 @@ public class OrderMessageController {
     }
 
     private String resolveEffectiveViewerRole(String requestedRole, Authentication authentication) {
-        if (authentication != null && authentication.isAuthenticated()) {
+        if (authentication != null && authentication.isAuthenticated()
+                && !"anonymousUser".equalsIgnoreCase(authentication.getName())) {
             boolean hasAdmin = hasAuthority(authentication, "ROLE_ADMIN");
             boolean isStrictFarmer = ownershipResolver.isStrictFarmerSession(authentication);
             boolean hasDistributor = hasAuthority(authentication, "ROLE_DISTRIBUTOR");
-            if (isStrictFarmer && ("FARMER".equalsIgnoreCase(requestedRole) || requestedRole == null || requestedRole.isBlank())) {
-                return "FARMER";
-            }
-            if (hasDistributor && !hasAdmin && ("DISTRIBUTOR".equalsIgnoreCase(requestedRole) || requestedRole == null || requestedRole.isBlank())) {
-                return "DISTRIBUTOR";
-            }
-            if (hasAdmin && "ADMIN".equalsIgnoreCase(requestedRole)) {
+            if (isStrictFarmer) return "FARMER";
+            if (hasDistributor && !hasAdmin) return "DISTRIBUTOR";
+            if (hasAdmin) {
+                if (requestedRole != null && !requestedRole.isBlank()) {
+                    return requestedRole.trim().toUpperCase(Locale.ROOT);
+                }
                 return "ADMIN";
             }
+            return "CUSTOMER";
         }
         if (requestedRole == null || requestedRole.isBlank()) {
             return null;
@@ -913,11 +1187,116 @@ public class OrderMessageController {
         return effectiveOwnerId.equalsIgnoreCase(inferred);
     }
 
+    private String resolveEffectiveSenderRole(String requestedRole, Authentication authentication) {
+        if (authentication != null && authentication.isAuthenticated()
+                && !"anonymousUser".equalsIgnoreCase(authentication.getName())) {
+            boolean hasAdmin = hasAuthority(authentication, "ROLE_ADMIN");
+            boolean isStrictFarmer = ownershipResolver.isStrictFarmerSession(authentication);
+            boolean hasDistributor = hasAuthority(authentication, "ROLE_DISTRIBUTOR");
+            if (hasAdmin) {
+                return requestedRole != null && !requestedRole.isBlank()
+                        ? requestedRole.trim().toUpperCase(Locale.ROOT)
+                        : "ADMIN";
+            }
+            if (isStrictFarmer) return "FARMER";
+            if (hasDistributor) return "DISTRIBUTOR";
+        }
+        String norm = requestedRole == null ? "" : requestedRole.trim().toUpperCase(Locale.ROOT);
+        if ("FARMER".equals(norm) || "DISTRIBUTOR".equals(norm) || "ADMIN".equals(norm)) {
+            return norm;
+        }
+        return "CUSTOMER";
+    }
+
+    private void assertChannelAccess(
+            Order order,
+            String targetChannel,
+            String effectiveRole,
+            Authentication authentication
+    ) {
+        if (hasAuthority(authentication, "ROLE_ADMIN")) {
+            return;
+        }
+        String role = effectiveRole != null ? effectiveRole.trim().toUpperCase(Locale.ROOT) : "CUSTOMER";
+        boolean isStrictFarmer = ownershipResolver.isStrictFarmerSession(authentication);
+        boolean hasDistributor = hasAuthority(authentication, "ROLE_DISTRIBUTOR");
+        if (isStrictFarmer) role = "FARMER";
+        else if (hasDistributor) role = "DISTRIBUTOR";
+
+        if ("ADMIN_FARMER".equals(targetChannel)) {
+            if (!"FARMER".equals(role) && !"ADMIN".equals(role)) {
+                throw new org.springframework.security.access.AccessDeniedException("Kênh này chỉ dành riêng cho Nhà vườn và Quản trị viên.");
+            }
+        } else if ("ADMIN_DELIVERY".equals(targetChannel)) {
+            if (!"DISTRIBUTOR".equals(role) && !"ADMIN".equals(role)) {
+                throw new org.springframework.security.access.AccessDeniedException("Kênh này chỉ dành riêng cho Đơn vị giao hàng và Quản trị viên.");
+            }
+        } else if ("ADMIN".equals(targetChannel)) {
+            if (!"CUSTOMER".equals(role) && !"ADMIN".equals(role)) {
+                throw new org.springframework.security.access.AccessDeniedException("Kênh này chỉ dành riêng cho Khách hàng và Quản trị viên.");
+            }
+        } else if ("SHOP".equals(targetChannel)) {
+            if (!"CUSTOMER".equals(role) && !"FARMER".equals(role) && !"ADMIN".equals(role)) {
+                throw new org.springframework.security.access.AccessDeniedException("Kênh này chỉ dành riêng cho Khách hàng và Nhà vườn.");
+            }
+        } else if ("DELIVERY".equals(targetChannel)) {
+            if (!"CUSTOMER".equals(role) && !"DISTRIBUTOR".equals(role) && !"ADMIN".equals(role)) {
+                throw new org.springframework.security.access.AccessDeniedException("Kênh này chỉ dành riêng cho Khách hàng và Đơn vị giao hàng.");
+            }
+        }
+
+        if ("DISTRIBUTOR".equals(role) && authentication != null && authentication.isAuthenticated()
+                && !"anonymousUser".equalsIgnoreCase(authentication.getName())
+                && !doesOrderBelongToDistributor(order, authentication.getName())) {
+            throw new org.springframework.security.access.AccessDeniedException("Bạn không phụ trách đơn hàng #" + order.getOrderCode());
+        }
+        if ("FARMER".equals(role) && isStrictFarmer) {
+            String ownerId = ownershipResolver.resolveAuthenticatedOwnerId(authentication).orElse(null);
+            if (ownerId != null && !ownerId.isBlank()) {
+                List<Farm> ownedFarms = farmRepository.findByOwnerIdIgnoreCaseOrderByIdAsc(ownerId);
+                List<Farm> allFarms = farmRepository.findAllByOrderByIdAsc();
+                if (!doesOrderBelongToOwner(order, resolveFarmName(order), ownerId, ownedFarms, allFarms)) {
+                    throw new org.springframework.security.access.AccessDeniedException("Đơn hàng #" + order.getOrderCode() + " không thuộc trang trại của bạn.");
+                }
+            }
+        }
+        if ("CUSTOMER".equals(role) && authentication != null && authentication.isAuthenticated()
+                && !"anonymousUser".equalsIgnoreCase(authentication.getName())) {
+            String orderEmail = order.getUserEmail();
+            if (orderEmail != null && !orderEmail.isBlank()
+                    && !orderEmail.trim().equalsIgnoreCase(authentication.getName().trim())) {
+                throw new org.springframework.security.access.AccessDeniedException("Bạn chỉ có thể xem hội thoại của đơn hàng do mình đặt.");
+            }
+        }
+    }
+
+    private static boolean isAdminChannel(String channel) {
+        return "ADMIN".equalsIgnoreCase(channel)
+                || "ADMIN_FARMER".equalsIgnoreCase(channel)
+                || "ADMIN_DELIVERY".equalsIgnoreCase(channel);
+    }
+
+    private static String resolveAdminChannelForRole(String role) {
+        if ("FARMER".equalsIgnoreCase(role)) return "ADMIN_FARMER";
+        if ("DISTRIBUTOR".equalsIgnoreCase(role)) return "ADMIN_DELIVERY";
+        return "ADMIN";
+    }
+
     private static List<OrderMessage> filterByChannel(List<OrderMessage> messages, String targetChannel) {
         if ("ADMIN".equalsIgnoreCase(targetChannel)) {
             return messages.stream()
                     .filter(m -> "ADMIN".equalsIgnoreCase(m.getChannel())
                             || (m.getChannel() == null && "ADMIN".equalsIgnoreCase(m.getSenderRole())))
+                    .collect(Collectors.toList());
+        }
+        if ("ADMIN_FARMER".equalsIgnoreCase(targetChannel)) {
+            return messages.stream()
+                    .filter(m -> "ADMIN_FARMER".equalsIgnoreCase(m.getChannel()))
+                    .collect(Collectors.toList());
+        }
+        if ("ADMIN_DELIVERY".equalsIgnoreCase(targetChannel)) {
+            return messages.stream()
+                    .filter(m -> "ADMIN_DELIVERY".equalsIgnoreCase(m.getChannel()))
                     .collect(Collectors.toList());
         }
         if ("DELIVERY".equalsIgnoreCase(targetChannel)) {
@@ -928,6 +1307,8 @@ public class OrderMessageController {
         }
         return messages.stream()
                 .filter(m -> !"ADMIN".equalsIgnoreCase(m.getChannel())
+                        && !"ADMIN_FARMER".equalsIgnoreCase(m.getChannel())
+                        && !"ADMIN_DELIVERY".equalsIgnoreCase(m.getChannel())
                         && !"DELIVERY".equalsIgnoreCase(m.getChannel())
                         && !(m.getChannel() == null && ("ADMIN".equalsIgnoreCase(m.getSenderRole()) || "DISTRIBUTOR".equalsIgnoreCase(m.getSenderRole()))))
                 .collect(Collectors.toList());
@@ -938,11 +1319,10 @@ public class OrderMessageController {
     }
 
     private static String normalizeChannel(String channel) {
-        if (channel != null && "ADMIN".equalsIgnoreCase(channel.trim())) {
-            return "ADMIN";
-        }
-        if (channel != null && "DELIVERY".equalsIgnoreCase(channel.trim())) {
-            return "DELIVERY";
+        if (channel == null) return "SHOP";
+        String upper = channel.trim().toUpperCase(Locale.ROOT);
+        if ("ADMIN".equals(upper) || "ADMIN_FARMER".equals(upper) || "ADMIN_DELIVERY".equals(upper) || "DELIVERY".equals(upper)) {
+            return upper;
         }
         return "SHOP";
     }

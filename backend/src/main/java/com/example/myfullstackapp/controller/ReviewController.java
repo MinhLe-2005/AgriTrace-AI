@@ -51,6 +51,23 @@ public class ReviewController {
         return ApiResponse.ok("Lấy đánh giá đơn hàng thành công", reviewRepository.findByOrderCodeOrderByCreatedAtDesc(cleanCode));
     }
 
+    @GetMapping("/my")
+    public ApiResponse<List<Review>> getMyReviews(
+            @RequestParam(required = false) String email,
+            Authentication authentication
+    ) {
+        String targetEmail = (authentication != null && authentication.isAuthenticated())
+                ? authentication.getName()
+                : (email != null ? email.trim() : null);
+        if (targetEmail == null || targetEmail.isBlank()) {
+            return ApiResponse.ok("Chưa có đánh giá nào", List.of());
+        }
+        return ApiResponse.ok(
+                "Lấy đánh giá cá nhân thành công",
+                reviewRepository.findByUserEmailIgnoreCaseOrderByCreatedAtDesc(targetEmail)
+        );
+    }
+
     @PostMapping
     @Transactional
     public ApiResponse<Review> createReview(

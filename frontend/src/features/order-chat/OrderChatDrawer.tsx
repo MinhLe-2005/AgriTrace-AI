@@ -13,6 +13,7 @@ import {
   Headset,
   ShieldCheck,
   Store,
+  Flag,
 } from "lucide-react";
 import { orderChatService, type ChatChannel, type OrderMessage } from "@/services/order-chat.service";
 import type { ApiOrder } from "@/services/catalog.service";
@@ -21,6 +22,7 @@ import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 import { compressAvatarImage } from "@/utils/image-compress";
 import { useOrderChatSocket } from "./useOrderChatSocket";
+import { ReportChatModal, type ReportChatMode } from "./ReportChatModal";
 
 interface OrderChatDrawerProps {
   order: ApiOrder | null;
@@ -50,7 +52,12 @@ export function OrderChatDrawer({
   const [messages, setMessages] = useState<OrderMessage[]>([]);
   const [inputText, setInputText] = useState("");
   const [isSending, setIsSending] = useState(false);
-  const [isEscalating, setIsEscalating] = useState(false);
+  const [adminThreadActive, setAdminThreadActive] = useState(false);
+  const [reportModal, setReportModal] = useState<{
+    open: boolean;
+    mode: ReportChatMode;
+    message: OrderMessage | null;
+  }>({ open: false, mode: "REPORT", message: null });
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [previewPhotoModal, setPreviewPhotoModal] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -120,12 +127,27 @@ export function OrderChatDrawer({
 
   useEffect(() => {
     setActiveChannel(initialChannel ?? (currentUserRole === "ADMIN" ? "ADMIN" : "SHOP"));
-  }, [orderCode, currentUserRole, initialChannel]);
+    setAdminThreadActive(
+      Boolean(
+        initialChannel === "ADMIN" ||
+          order?.adminSupportRequested ||
+          order?.refundStatus
+      )
+    );
+  }, [orderCode, currentUserRole, initialChannel, order?.adminSupportRequested, order?.refundStatus]);
 
   useEffect(() => {
     if (isOpen && orderCode) {
       isNearBottomRef.current = true;
       loadMessages(activeChannel);
+      if (currentUserRole === "CUSTOMER" && !order?.adminSupportRequested && !order?.refundStatus) {
+        orderChatService
+          .getMessages(orderCode, { channel: "ADMIN", viewerRole: "CUSTOMER" })
+          .then((adminMsgs) => {
+            if (adminMsgs && adminMsgs.length > 0) setAdminThreadActive(true);
+          })
+          .catch(() => {});
+      }
     }
   }, [isOpen, orderCode, activeChannel]);
 
@@ -163,22 +185,8 @@ export function OrderChatDrawer({
     }
   }
 
-  async function handleEscalateToAdmin() {
-    if (!orderCode || isEscalating) return;
-    setIsEscalating(true);
-    try {
-      await orderChatService.escalateToAdmin(orderCode, {
-        customerName: resolvedUserName,
-        customerEmail: authUser?.email,
-      });
-      setActiveChannel("ADMIN");
-      await loadMessages("ADMIN");
-      toast.success("Đã kết nối Tổng đài CSKH! Quản trị viên đã nhận yêu cầu hỗ trợ đơn #" + orderCode);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err, "Không thể kết nối Tổng đài CSKH. Vui lòng thử lại!"));
-    } finally {
-      setIsEscalating(false);
-    }
+  function openReportOrContact(mode: ReportChatMode, targetMsg: OrderMessage | null = null) {
+    setReportModal({ open: true, mode, message: targetMsg });
   }
 
   async function handleSend(textToSend?: string) {
@@ -213,6 +221,7 @@ export function OrderChatDrawer({
 
   const isAdminChannel = activeChannel === "ADMIN";
   const isDeliveryChannel = activeChannel === "DELIVERY";
+  const hasAdminThread = adminThreadActive || isAdminChannel;
   const quickChips = isAdminChannel
     ? [
         "Mình cần Admin kiểm tra tiến độ xử lý đơn này giúp mình.",
@@ -303,18 +312,34 @@ export function OrderChatDrawer({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+              {currentUserRole === "CUSTOMER" && !isAdminChannel && (
+                <button
+                  type="button"
+                  onClick={() => openReportOrContact("REPORT")}
+                  className="px-2 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1"
+                  title="Báo cáo nội dung đoạn chat này gửi qua Quản trị viên"
+                >
+                  <Flag size={11} />
+                  <span>Báo cáo</span>
+                </button>
+              )}
+
               {currentUserRole === "CUSTOMER" && (
                 <button
-                  onClick={handleEscalateToAdmin}
-                  disabled={isEscalating}
+                  type="button"
+                  onClick={() =>
+                    hasAdminThread
+                      ? setActiveChannel("ADMIN")
+                      : openReportOrContact("CONTACT")
+                  }
                   className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
                     isAdminChannel
                       ? "bg-rose-700 text-white border-rose-700"
-                      : "bg-white hover:bg-rose-50 text-rose-700 border-rose-200"
+                      : "bg-white hover:bg-stone-100 text-stone-800 border-stone-200"
                   }`}
                 >
-                  {isEscalating ? "Đang kết nối..." : "Hỗ trợ tổng đài"}
+                  {hasAdminThread ? "Kênh Admin" : "Liên hệ Admin"}
                 </button>
               )}
 
@@ -328,7 +353,7 @@ export function OrderChatDrawer({
           </div>
 
           {currentUserRole === "CUSTOMER" && (
-            <div className="grid grid-cols-3 p-0.5 rounded-xl bg-stone-100 text-[11px]">
+            <div className={`grid p-0.5 rounded-xl bg-stone-100 text-[11px] ${hasAdminThread ? "grid-cols-3" : "grid-cols-2"}`}>
               <button
                 type="button"
                 onClick={() => setActiveChannel("SHOP")}
@@ -338,7 +363,7 @@ export function OrderChatDrawer({
                     : "text-stone-600 hover:text-stone-900"
                 }`}
               >
-                Nhà vườn
+                Nhà vườn (2 người)
               </button>
               <button
                 type="button"
@@ -349,19 +374,21 @@ export function OrderChatDrawer({
                     : "text-stone-600 hover:text-stone-900"
                 }`}
               >
-                Tài xế / Giao nhận
+                Tài xế (2 người)
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveChannel("ADMIN")}
-                className={`py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
-                  activeChannel === "ADMIN"
-                    ? "bg-white text-rose-800 shadow-2xs"
-                    : "text-stone-600 hover:text-stone-900"
-                }`}
-              >
-                Tổng đài CSKH
-              </button>
+              {hasAdminThread && (
+                <button
+                  type="button"
+                  onClick={() => setActiveChannel("ADMIN")}
+                  className={`py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                    activeChannel === "ADMIN"
+                      ? "bg-white text-rose-800 shadow-2xs"
+                      : "text-stone-600 hover:text-stone-900"
+                  }`}
+                >
+                  Admin hỗ trợ
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -394,16 +421,20 @@ export function OrderChatDrawer({
               msg.messageType === "DISPUTE_SUBMITTED" ||
               msg.messageType === "DISPUTE_APPROVED" ||
               msg.messageType === "DISPUTE_REJECTED" ||
-              msg.messageType === "SUPPORT_ESCALATED";
+              msg.messageType === "SUPPORT_ESCALATED" ||
+              msg.messageType === "CHAT_REPORTED";
 
             if (isDisputeNotice) {
               const isApproved = msg.messageType === "DISPUTE_APPROVED";
               const isRejected = msg.messageType === "DISPUTE_REJECTED";
               const isSupport = msg.messageType === "SUPPORT_ESCALATED";
+              const isReport = msg.messageType === "CHAT_REPORTED";
               const noticeLabel = isApproved
                 ? "Đã duyệt hoàn tiền"
                 : isRejected
                 ? "Từ chối hoàn tiền"
+                : isReport
+                ? "Báo cáo đoạn chat gửi Admin"
                 : isSupport
                 ? "Kết nối Tổng đài CSKH"
                 : "Yêu cầu khiếu nại";
@@ -413,7 +444,7 @@ export function OrderChatDrawer({
                   className={`border-l-2 rounded-r-xl px-3.5 py-2.5 text-xs space-y-1 ${
                     isApproved
                       ? "border-emerald-500 bg-emerald-50/70 text-emerald-950"
-                      : isRejected
+                      : isRejected || isReport
                       ? "border-rose-500 bg-rose-50/70 text-rose-950"
                       : isSupport
                       ? "border-sky-500 bg-sky-50/70 text-sky-950"
@@ -450,16 +481,29 @@ export function OrderChatDrawer({
             return (
               <div
                 key={msg.id}
-                className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
+                className={`group flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {!isMe && (
-                  <span className="text-[11px] font-medium text-stone-500 mb-1 px-1">
-                    {msg.senderRole === "ADMIN"
-                      ? "CSKH AgriTrace"
-                      : msg.senderRole === "DISTRIBUTOR"
-                      ? `Tài xế / Giao hàng · ${msg.senderName}`
-                      : msg.senderName}
-                  </span>
+                  <div className="flex items-center gap-2 mb-1 px-1">
+                    <span className="text-[11px] font-medium text-stone-500">
+                      {msg.senderRole === "ADMIN"
+                        ? "Admin AgriTrace"
+                        : msg.senderRole === "DISTRIBUTOR"
+                        ? `Tài xế / Giao hàng · ${msg.senderName}`
+                        : msg.senderName}
+                    </span>
+                    {currentUserRole === "CUSTOMER" && !isAdminChannel && (
+                      <button
+                        type="button"
+                        onClick={() => openReportOrContact("REPORT", msg)}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[10px] text-rose-600 hover:underline inline-flex items-center gap-0.5 transition-opacity cursor-pointer"
+                        title="Báo cáo tin nhắn này gửi qua Admin"
+                      >
+                        <Flag size={10} />
+                        <span>Báo cáo</span>
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <div
@@ -609,6 +653,23 @@ export function OrderChatDrawer({
           </div>
         </div>
       )}
+
+      <ReportChatModal
+        isOpen={reportModal.open}
+        onClose={() => setReportModal((prev) => ({ ...prev, open: false }))}
+        orderCode={orderCode}
+        reporterRole="CUSTOMER"
+        reporterName={resolvedUserName}
+        reporterEmail={authUser?.email}
+        sourceChannel={activeChannel === "DELIVERY" ? "DELIVERY" : "SHOP"}
+        initialMode={reportModal.mode}
+        reportedMessage={reportModal.message}
+        onSuccess={(adminChannel) => {
+          setAdminThreadActive(true);
+          setActiveChannel(adminChannel);
+          loadMessages(adminChannel);
+        }}
+      />
     </>
   );
 }
