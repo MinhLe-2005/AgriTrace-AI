@@ -27,7 +27,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
@@ -55,6 +57,13 @@ public class PayOSService {
         if (order.getTotal() == null || order.getTotal() <= 0)
             throw new IllegalArgumentException("Số tiền cần thanh toán phải lớn hơn 0.");
 
+        Instant expiresAt = resolvePaymentExpiresAt(order);
+        boolean holdExpired = !Instant.now().isBefore(expiresAt)
+                && !OrderStatusRules.isPaymentHoldExempt(order.getPaymentRef());
+        if (holdExpired && !present(order.getPaymentLinkId())) {
+            throw new ConflictException("Đơn hàng đã hết thời gian giữ hàng 30 phút để thanh toán VietQR. Vui lòng đặt lại đơn mới.");
+        }
+
         var payos = appProperties.getPayos();
         if (!hasCredentials() || !present(payos.getChecksumKey()))
             throw new ConflictException("Thanh toán payOS chưa được cấu hình.");
@@ -71,13 +80,18 @@ public class PayOSService {
             var existing = fetchPayment(numericCode);
             if (existing == null || !matchesPayment(order, existing, "id"))
                 throw new ConflictException("Chưa tải lại được liên kết payOS của đơn. Vui lòng thử lại.");
-            return existingLink(order, existing, description);
+            if (holdExpired && !providerConfirmsFullPayment(order, existing)) {
+                throw new ConflictException("Mã QR thanh toán đã hết hạn (quá 30 phút giữ hàng). Vui lòng đặt lại đơn mới.");
+            }
+            return existingLink(order, existing, description, expiresAt.getEpochSecond());
         }
 
         String signed = "amount=" + amount + "&cancelUrl=" + cancelUrl + "&description=" + description
                 + "&orderCode=" + numericCode + "&returnUrl=" + returnUrl;
+        long expireAtEpoch = expiresAt.getEpochSecond();
         var body = Map.of("orderCode", numericCode, "amount", amount, "description", description,
-                "cancelUrl", cancelUrl, "returnUrl", returnUrl, "signature", hmac(signed, payos.getChecksumKey()));
+                "cancelUrl", cancelUrl, "returnUrl", returnUrl, "expiredAt", expireAtEpoch,
+                "signature", hmac(signed, payos.getChecksumKey()));
 
         var data = callProvider(providerRequest(PAYOS_API).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.valueToTree(body).toString())).build());
@@ -90,7 +104,7 @@ public class PayOSService {
 
         order.setPayosOrderCode(numericCode);
         order.setPaymentLinkId(linkId);
-        if (recovered) return existingLink(order, data, description);
+        if (recovered) return existingLink(order, data, description, expireAtEpoch);
 
         String bin = data.path("bin").asText();
         String accountNumber = data.path("accountNumber").asText();
@@ -104,7 +118,7 @@ public class PayOSService {
                 .paymentLinkId(linkId).checkoutUrl(checkoutUrl(linkId)).qrCode(qrImage)
                 .status(data.path("status").asText("PENDING")).bin(bin).accountNumber(accountNumber)
                 .accountName(accountName).bankName("970422".equals(bin) ? "MB Bank" : "Napas 247")
-                .description(description).build();
+                .description(description).expiredAt(expireAtEpoch).build();
     }
 
     @Transactional
@@ -171,14 +185,22 @@ public class PayOSService {
                         ? order.getPointsAwarded() : 20);
     }
 
-    private PaymentLinkResponse existingLink(Order order, JsonNode data, String description) {
+    static Instant resolvePaymentExpiresAt(Order order) {
+        if (order != null && order.getCreatedAt() != null) {
+            return order.getCreatedAt().atZone(ZoneId.systemDefault()).toInstant()
+                    .plusSeconds(OrderStatusRules.PAYMENT_HOLD_SECONDS);
+        }
+        return Instant.now().plusSeconds(OrderStatusRules.PAYMENT_HOLD_SECONDS);
+    }
+
+    private PaymentLinkResponse existingLink(Order order, JsonNode data, String description, long expireAtEpoch) {
         String status = data.path("status").asText();
         if (providerConfirmsFullPayment(order, data)) confirmPayment(order, "PAYOS-" + order.getPayosOrderCode());
         else if (!"PENDING".equals(status) && !"PROCESSING".equals(status) && !"UNDERPAID".equals(status))
             throw new ConflictException("Liên kết payOS không còn khả dụng. Vui lòng kiểm tra trạng thái đơn.");
         return PaymentLinkResponse.builder().orderCode(order.getOrderCode()).amount(order.getTotal())
                 .paymentLinkId(order.getPaymentLinkId()).checkoutUrl(checkoutUrl(order.getPaymentLinkId()))
-                .status(status).description(description).build();
+                .status(status).description(description).expiredAt(expireAtEpoch).build();
     }
 
     private Order lockOrder(String code) {

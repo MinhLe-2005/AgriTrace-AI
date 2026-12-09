@@ -69,4 +69,15 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     long countByStatusIgnoreCaseAndDistributorEmailIgnoreCase(String status, String distributorEmail);
 
     long countByStatusIgnoreCase(String status);
+
+    @Query("""
+            select o from Order o
+            where upper(coalesce(o.status, '')) = 'PENDING_PAYMENT'
+              and o.paidAt is null
+              and o.createdAt is not null
+              and o.createdAt <= :cutoff
+              and (o.paymentRef is null or upper(o.paymentRef) not like '%PENDING_ADMIN_APPROVAL%')
+            order by o.createdAt asc
+            """)
+    List<Order> findExpiredPendingPayments(@Param("cutoff") java.time.LocalDateTime cutoff);
 }

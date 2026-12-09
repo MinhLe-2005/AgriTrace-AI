@@ -54,6 +54,13 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { getApiErrorMessage } from "@/lib/api";
+import {
+  buildDirectBankTransferData,
+  computePaymentRemainingSeconds,
+  formatPaymentHoldClock,
+  isDirectBankTransferData,
+  PAYMENT_HOLD_SECONDS,
+} from "@/lib/bank-transfer";
 import { authService } from "@/services/auth.service";
 import { catalogService, type ApiOrder, type ApiProduct, type OrderJourney } from "@/services/catalog.service";
 import { OrderChatDrawer } from "@/features/order-chat/OrderChatDrawer";
@@ -96,6 +103,7 @@ type Order = {
   paymentStatusText: string;
   paymentStatusColor: string;
   holdMinutesLeft?: number;
+  isHoldExpired?: boolean;
   lotCode: string;
   items: OrderItem[];
   voucherUsed?: string;
@@ -132,15 +140,15 @@ function getOrderStatusDetails(
   const normPay = (paymentMethod || "COD").toUpperCase();
   const isQr = normPay === "PAYOS" || normPay === "BANK";
 
-  // Calculate remaining minutes for 30-min hold if PENDING_PAYMENT
-  let holdMinutesLeft = 30;
-  if (normStatus === "PENDING_PAYMENT" && createdAt) {
-    const createdMs = new Date(createdAt).getTime();
-    if (!Number.isNaN(createdMs)) {
-      const elapsedMin = Math.floor((Date.now() - createdMs) / 60000);
-      holdMinutesLeft = Math.max(0, 30 - elapsedMin);
-    }
-  }
+  // Calculate remaining seconds & minutes for 30-min hold if PENDING_PAYMENT
+  const holdSecondsLeft =
+    normStatus === "PENDING_PAYMENT" && createdAt ? computePaymentRemainingSeconds(createdAt) : PAYMENT_HOLD_SECONDS;
+  const holdMinutesLeft = normStatus === "PENDING_PAYMENT" ? Math.ceil(holdSecondsLeft / 60) : 0;
+  const upperRef = (paymentRef || "").toUpperCase();
+  const isPendingAdminApproval =
+    upperRef.includes("PENDING_ADMIN") || upperRef.includes("APPROVAL");
+  const isHoldExpired =
+    isQr && normStatus === "PENDING_PAYMENT" && !isPendingAdminApproval && Boolean(createdAt) && holdSecondsLeft <= 0;
 
   // 1. Payment Status Badge (Trạng thái Thanh toán tách biệt rõ ràng)
   let paymentStatusText = "Chưa thanh toán (Thu hộ COD khi giao)";
@@ -150,7 +158,7 @@ function getOrderStatusDetails(
     paymentStatusText = "Thanh toán cần đối soát";
     paymentStatusColor = "bg-amber-50 text-amber-800 border-amber-200";
   } else if (normStatus === "CANCELLED") {
-    if (!!paidAt || (paymentRef || "").toUpperCase().startsWith("REFUND")) {
+    if (!!paidAt || upperRef.startsWith("REFUND")) {
       paymentStatusText = "Hoàn tiền 100% VietQR (Đơn hủy sau TT)";
       paymentStatusColor = "bg-purple-50 text-purple-800 border-purple-200/80";
     } else {
@@ -162,10 +170,13 @@ function getOrderStatusDetails(
     paymentStatusColor = "bg-purple-50 text-purple-800 border-purple-200/80";
   } else if (isQr) {
     if (normStatus === "PENDING_PAYMENT") {
-      if ((paymentRef || "").toUpperCase().includes("PENDING_ADMIN") || (paymentRef || "").toUpperCase().includes("APPROVAL")) {
+      if (isPendingAdminApproval) {
         paymentStatusText = "Chờ Admin/Kế toán duyệt chuyển khoản";
         paymentStatusColor = "bg-amber-100 text-amber-900 border-amber-300 font-semibold";
-      } else if ((paymentRef || "").toUpperCase().includes("REJECTED")) {
+      } else if (isHoldExpired) {
+        paymentStatusText = "Hết hạn giữ QR (Quá 30p)";
+        paymentStatusColor = "bg-rose-100 text-rose-900 border-rose-300 font-semibold";
+      } else if (upperRef.includes("REJECTED")) {
         paymentStatusText = "Chưa nhận được chuyển khoản (Quét lại QR)";
         paymentStatusColor = "bg-rose-100 text-rose-900 border-rose-300 font-semibold";
       } else {
@@ -173,7 +184,8 @@ function getOrderStatusDetails(
         paymentStatusColor = "bg-amber-100 text-amber-900 border-amber-300";
       }
     } else {
-      paymentStatusText = "Đã thanh toán (Chuyển khoản VietQR)";
+      paymentStatusText =
+        normPay === "BANK" ? "Đã thanh toán (Chuyển khoản)" : "Đã thanh toán (Chuyển khoản VietQR)";
       paymentStatusColor = "bg-emerald-100 text-emerald-900 border-emerald-300";
     }
   } else {
@@ -191,11 +203,12 @@ function getOrderStatusDetails(
   switch (normStatus) {
     case "PENDING_PAYMENT":
       return {
-        text: "Chờ thanh toán (Giữ hàng 30p)",
-        color: "bg-amber-50 text-amber-900 border-amber-300",
+        text: isHoldExpired ? "Quá hạn thanh toán QR 30p" : "Chờ thanh toán (Giữ hàng 30p)",
+        color: isHoldExpired ? "bg-rose-50 text-rose-800 border-rose-300" : "bg-amber-50 text-amber-900 border-amber-300",
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft,
+        isHoldExpired,
       };
     case "PAID":
       return {
@@ -204,6 +217,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "CONFIRMED":
       return {
@@ -212,6 +226,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "PREPARING":
       return {
@@ -220,6 +235,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "SHIPPING":
       return {
@@ -228,6 +244,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "DELIVERED":
     case "COMPLETED":
@@ -237,6 +254,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "CANCELLED":
       return {
@@ -245,6 +263,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "REFUNDED":
       return {
@@ -253,6 +272,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     default:
       return {
@@ -261,6 +281,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
   }
 }
@@ -643,6 +664,7 @@ function CustomerDashboardContent() {
               paymentStatusText: details.paymentStatusText,
               paymentStatusColor: details.paymentStatusColor,
               holdMinutesLeft: details.holdMinutesLeft,
+              isHoldExpired: details.isHoldExpired,
               lotCode: o.lotCode || "XL-2026-08",
               receiverName: o.receiverName || user?.name || "Khách Hàng",
               receiverPhone: o.receiverPhone || user?.phone || "0988 776 655",
@@ -949,19 +971,30 @@ function CustomerDashboardContent() {
   const [showPayosModal, setShowPayosModal] = useState(false);
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [isProcessingPayos, setIsProcessingPayos] = useState(false);
-  const [repayHoldSeconds, setRepayHoldSeconds] = useState(1800);
+  const [repayHoldSeconds, setRepayHoldSeconds] = useState(PAYMENT_HOLD_SECONDS);
 
   useEffect(() => {
     if (!showPayosModal) return;
+    if (payosData?.expiredAt) {
+      setRepayHoldSeconds(computePaymentRemainingSeconds(null, payosData.expiredAt));
+    }
     const t = setInterval(() => {
-      setRepayHoldSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+      setRepayHoldSeconds((prev) =>
+        payosData?.expiredAt
+          ? computePaymentRemainingSeconds(null, payosData.expiredAt)
+          : prev > 0
+          ? prev - 1
+          : 0
+      );
     }, 1000);
     return () => clearInterval(t);
-  }, [showPayosModal]);
+  }, [showPayosModal, payosData?.expiredAt]);
 
   // Real-time automatic payment polling
   useEffect(() => {
-    if (!showPayosModal || !payosData?.orderCode) return;
+    if (!showPayosModal || !payosData?.orderCode || isDirectBankTransferData(payosData) || repayHoldSeconds <= 0) {
+      return;
+    }
     const targetCode = payosData.orderCode;
     const interval = setInterval(async () => {
       try {
@@ -1005,7 +1038,18 @@ function CustomerDashboardContent() {
 
   async function handleOpenPayOS(orderCode: string) {
     const targetOrder = orders.find((o) => o.id === orderCode);
-    setRepayHoldSeconds((targetOrder?.holdMinutesLeft ?? 30) * 60);
+    if (targetOrder?.isHoldExpired) {
+      toast.error("Mã QR & thời gian giữ hàng 30 phút đã hết hạn. Vui lòng bấm 'Mua lại đơn này' để đặt đơn mới.");
+      return;
+    }
+    setRepayHoldSeconds(computePaymentRemainingSeconds(targetOrder?.createdAtRaw));
+    if ((targetOrder?.paymentMethod || "").toUpperCase() === "BANK") {
+      setPayosData(
+        buildDirectBankTransferData(orderCode, targetOrder?.total || 0, targetOrder?.createdAtRaw)
+      );
+      setShowPayosModal(true);
+      return;
+    }
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
       const payLink = await paymentService.createPayOSPaymentLink(
@@ -1014,9 +1058,10 @@ function CustomerDashboardContent() {
         `${origin}/checkout/cancel?orderCode=${orderCode}`
       );
       setPayosData(payLink);
+      setRepayHoldSeconds(computePaymentRemainingSeconds(targetOrder?.createdAtRaw, payLink.expiredAt));
       setShowPayosModal(true);
-    } catch {
-      toast.error("Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err) || "Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
     }
   }
 
@@ -1117,7 +1162,12 @@ function CustomerDashboardContent() {
 
   // Automatically check live PayOS status for any PENDING_PAYMENT orders when viewing customer orders
   useEffect(() => {
-    const pendingQrOrders = orders.filter((o) => o.status === "PENDING_PAYMENT");
+    const pendingQrOrders = orders.filter(
+      (o) =>
+        o.status === "PENDING_PAYMENT" &&
+        !o.isHoldExpired &&
+        (o.paymentMethod || "").toUpperCase() === "PAYOS"
+    );
     if (pendingQrOrders.length === 0) return;
 
     let cancelled = false;
@@ -2110,13 +2160,24 @@ function CustomerDashboardContent() {
 
                   {/* 30-Minute Inventory Hold Banner if PENDING_PAYMENT */}
                   {order.status === "PENDING_PAYMENT" && (
-                    <div className="mx-4 sm:mx-5 my-3 p-3.5 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/60 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div className="flex items-start sm:items-center gap-2.5 text-amber-950">
-                        <Clock size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                    <div
+                      className={cn(
+                        "mx-4 sm:mx-5 my-3 p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs",
+                        order.isHoldExpired
+                          ? "bg-rose-50 border-rose-300"
+                          : "bg-gradient-to-r from-amber-50 to-orange-50/60 border-amber-300"
+                      )}
+                    >
+                      <div className={cn("flex items-start sm:items-center gap-2.5", order.isHoldExpired ? "text-rose-950" : "text-amber-950")}>
+                        <Clock size={16} className={cn("shrink-0 mt-0.5 sm:mt-0", order.isHoldExpired ? "text-rose-600" : "text-amber-600")} />
                         <div>
                           {order.paymentRef === "PENDING_ADMIN_APPROVAL" ? (
                             <>
                               <strong className="text-amber-900 font-extrabold">⏳ Đã tiếp nhận báo chuyển khoản:</strong> Kế toán AgriTrace đang đối soát sao kê ngân hàng 24/7 để xác nhận đơn cho bạn (thường mất 1–3 phút). Vui lòng giữ biên lai đối chiếu nếu cần!
+                            </>
+                          ) : order.isHoldExpired ? (
+                            <>
+                              <strong className="text-rose-900 font-extrabold">⏰ Đã quá hạn giữ hàng &amp; QR 30 phút:</strong> Mã QR đã hết hiệu lực và hệ thống tự động giải phóng hàng kho lạnh (cũng như mở lại mã Voucher nếu có). Bấm <strong>Mua lại đơn này</strong> để tạo đơn mới!
                             </>
                           ) : order.paymentRef === "REJECTED_TRANSFER" ? (
                             <>
@@ -2131,29 +2192,31 @@ function CustomerDashboardContent() {
                           )}
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {order.paymentRef === "PENDING_ADMIN_APPROVAL" ? (
-                          <span className="px-3.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-xs border border-amber-300 flex items-center gap-1.5 shadow-2xs cursor-default">
-                            <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-                            Đang chờ Admin duyệt
-                          </span>
-                        ) : (
+                      {!order.isHoldExpired && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {order.paymentRef === "PENDING_ADMIN_APPROVAL" ? (
+                            <span className="px-3.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-xs border border-amber-300 flex items-center gap-1.5 shadow-2xs cursor-default">
+                              <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+                              Đang chờ Admin duyệt
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => handleQuickConfirmPaid(order.id)}
+                              disabled={isProcessingPayos}
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                            >
+                              ✓ Tôi đã chuyển khoản
+                            </button>
+                          )}
                           <button
-                            onClick={() => handleQuickConfirmPaid(order.id)}
-                            disabled={isProcessingPayos}
-                            className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                            onClick={() => handleOpenPayOS(order.id)}
+                            className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
                           >
-                            ✓ Tôi đã chuyển khoản
+                            <QrCode size={13} />
+                            <span>Mở mã VietQR →</span>
                           </button>
-                        )}
-                        <button
-                          onClick={() => handleOpenPayOS(order.id)}
-                          className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
-                        >
-                          <QrCode size={13} />
-                          <span>Mở mã VietQR →</span>
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2341,7 +2404,11 @@ function CustomerDashboardContent() {
                         <span>
                           Giao xe lạnh chuyên dụng (+{order.pointsAwarded} điểm) ·{" "}
                           <strong className="text-gray-800">
-                            {isQr ? "Chuyển khoản VietQR 24/7" : "Tiền mặt khi nhận hàng (COD)"}
+                            {(order.paymentMethod || "").toUpperCase() === "BANK"
+                              ? "Chuyển khoản ngân hàng"
+                              : isQr
+                              ? "Chuyển khoản VietQR 24/7"
+                              : "Tiền mặt khi nhận hàng (COD)"}
                           </strong>
                         </span>
                       </div>
@@ -2354,8 +2421,8 @@ function CustomerDashboardContent() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {/* VietQR Payment Button if PENDING_PAYMENT */}
-                      {order.status === "PENDING_PAYMENT" && (
+                      {/* VietQR Payment Button if PENDING_PAYMENT and not expired */}
+                      {order.status === "PENDING_PAYMENT" && !order.isHoldExpired && (
                         <button
                           onClick={() => handleOpenPayOS(order.id)}
                           className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
@@ -3492,26 +3559,39 @@ function CustomerDashboardContent() {
 
             {/* 30-Min Hold Alert if PENDING_PAYMENT */}
             {selectedOrder.status === "PENDING_PAYMENT" && (
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="space-y-1 text-amber-950">
+              <div
+                className={cn(
+                  "p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs",
+                  selectedOrder.isHoldExpired ? "bg-rose-50 border-rose-300" : "bg-amber-50 border-amber-300"
+                )}
+              >
+                <div className={cn("space-y-1", selectedOrder.isHoldExpired ? "text-rose-950" : "text-amber-950")}>
                   <div className="font-extrabold flex items-center gap-1.5 text-sm">
-                    <Clock size={16} className="text-amber-600" />
-                    <span>Đang giữ hàng tồn kho tối đa 30 phút (Còn {selectedOrder.holdMinutesLeft || 30} phút)</span>
+                    <Clock size={16} className={selectedOrder.isHoldExpired ? "text-rose-600" : "text-amber-600"} />
+                    <span>
+                      {selectedOrder.isHoldExpired
+                        ? "Đã hết hạn giữ hàng & mã QR 30 phút"
+                        : `Đang giữ hàng tồn kho tối đa 30 phút (Còn ${selectedOrder.holdMinutesLeft || 30} phút)`}
+                    </span>
                   </div>
-                  <p className="text-amber-800 leading-relaxed">
-                    Kho lạnh đang tạm khóa số lượng nông sản cho đơn của bạn để tránh hết hàng. Vui lòng hoàn tất quét mã VietQR để xuất kho ngay!
+                  <p className={cn("leading-relaxed", selectedOrder.isHoldExpired ? "text-rose-700" : "text-amber-800")}>
+                    {selectedOrder.isHoldExpired
+                      ? "Mã QR thanh toán đã hết hiệu lực và tồn kho được tự động giải phóng. Bạn vui lòng bấm 'Mua lại đơn này' để tạo đơn mới."
+                      : "Kho lạnh đang tạm khóa số lượng nông sản cho đơn của bạn để tránh hết hàng. Vui lòng hoàn tất quét mã VietQR để xuất kho ngay!"}
                   </p>
                 </div>
-                <button
-                  onClick={() => {
-                    const code = selectedOrder.id;
-                    setSelectedOrder(null);
-                    handleOpenPayOS(code);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0 shadow-sm cursor-pointer"
-                >
-                  Quét VietQR Thanh Toán →
-                </button>
+                {!selectedOrder.isHoldExpired && (
+                  <button
+                    onClick={() => {
+                      const code = selectedOrder.id;
+                      setSelectedOrder(null);
+                      handleOpenPayOS(code);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0 shadow-sm cursor-pointer"
+                  >
+                    Quét VietQR Thanh Toán →
+                  </button>
+                )}
               </div>
             )}
 
@@ -3561,7 +3641,7 @@ function CustomerDashboardContent() {
                       </button>
                     )}
 
-                    {selectedOrder.status === "PENDING_PAYMENT" && (
+                    {selectedOrder.status === "PENDING_PAYMENT" && !selectedOrder.isHoldExpired && (
                       <button
                         onClick={() => {
                           const code = selectedOrder.id;
@@ -3961,8 +4041,9 @@ function CustomerDashboardContent() {
               <div className="flex items-center justify-between text-gray-600">
                 <span>Phương thức thanh toán:</span>
                 <span className="font-bold text-gray-900">
-                  {(selectedOrder.paymentMethod || "").toUpperCase() === "PAYOS" ||
-                  (selectedOrder.paymentMethod || "").toUpperCase() === "BANK"
+                  {(selectedOrder.paymentMethod || "").toUpperCase() === "BANK"
+                    ? "Chuyển khoản ngân hàng trực tiếp"
+                    : (selectedOrder.paymentMethod || "").toUpperCase() === "PAYOS"
                     ? "Chuyển khoản VietQR Napas 24/7"
                     : "Tiền mặt khi nhận hàng (COD)"}
                 </span>
@@ -4044,7 +4125,7 @@ function CustomerDashboardContent() {
                 </button>
               )}
 
-              {selectedOrder.status === "PENDING_PAYMENT" && (
+              {selectedOrder.status === "PENDING_PAYMENT" && !selectedOrder.isHoldExpired && (
                 <button
                   onClick={() => {
                     const code = selectedOrder.id;
@@ -4468,8 +4549,16 @@ function CustomerDashboardContent() {
                   QR
                 </span>
                 <div>
-                  <h3 className="font-bold text-gray-900 text-sm">Quét Mã VietQR Đơn #{payosData.orderCode}</h3>
-                  <p className="text-[11px] text-gray-400">Chuyển khoản Napas 24/7 tự động</p>
+                  <h3 className="font-bold text-gray-900 text-sm">
+                    {isDirectBankTransferData(payosData)
+                      ? `Chuyển Khoản Ngân Hàng #${payosData.orderCode}`
+                      : `Quét Mã VietQR Đơn #${payosData.orderCode}`}
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    {isDirectBankTransferData(payosData)
+                      ? "Chuyển khoản trực tiếp & báo Admin đối soát"
+                      : "Chuyển khoản Napas 24/7 tự động"}
+                  </p>
                 </div>
               </div>
               <button
@@ -4481,25 +4570,54 @@ function CustomerDashboardContent() {
             </div>
 
             {/* 30-Minute Hold Countdown */}
-            <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-xs">
+            <div
+              className={cn(
+                "p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs",
+                repayHoldSeconds <= 0 ? "bg-rose-50 border-rose-300" : "bg-amber-50 border-amber-300"
+              )}
+            >
               <div className="flex items-center gap-2">
-                <Clock size={16} className="text-amber-600 shrink-0" />
+                <Clock size={16} className={repayHoldSeconds <= 0 ? "text-rose-600 shrink-0" : "text-amber-600 shrink-0"} />
                 <div>
-                  <span className="font-bold text-amber-950 block">Đang giữ hàng tồn kho (Tối đa 30 phút)</span>
-                  <span className="text-[11px] text-amber-800">Hoàn tất thanh toán để xuất kho lạnh ngay</span>
+                  <span className={cn("font-bold block", repayHoldSeconds <= 0 ? "text-rose-950" : "text-amber-950")}>
+                    {repayHoldSeconds <= 0
+                      ? "Đã hết hạn giữ hàng 30 phút"
+                      : "Đang giữ hàng tồn kho (Tối đa 30 phút)"}
+                  </span>
+                  <span className={cn("text-[11px]", repayHoldSeconds <= 0 ? "text-rose-700" : "text-amber-800")}>
+                    {repayHoldSeconds <= 0
+                      ? "Mã QR đã hết hiệu lực, vui lòng đặt lại đơn mới"
+                      : "Hoàn tất thanh toán để xuất kho lạnh ngay"}
+                  </span>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-xl bg-amber-900 text-amber-100 font-mono font-black text-xs shrink-0">
-                {`${String(Math.floor(repayHoldSeconds / 60)).padStart(2, "0")}:${String(repayHoldSeconds % 60).padStart(2, "0")}`}
+              <span
+                className={cn(
+                  "px-2.5 py-1 rounded-xl font-mono font-black text-xs shrink-0",
+                  repayHoldSeconds <= 0 ? "bg-rose-800 text-white" : "bg-amber-900 text-amber-100"
+                )}
+              >
+                {formatPaymentHoldClock(repayHoldSeconds)}
               </span>
             </div>
 
             <div className="bg-emerald-50/50 rounded-2xl p-4 flex flex-col items-center justify-center space-y-3 border border-emerald-100">
-              <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-200/60">
+              <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-200/60 relative overflow-hidden">
                 {payosData.qrCode ? (
-                  <img src={payosData.qrCode} alt="payOS QR" className="w-48 h-48 object-contain rounded-xl" />
+                  <img
+                    src={payosData.qrCode}
+                    alt="payOS QR"
+                    className={cn("w-48 h-48 object-contain rounded-xl", repayHoldSeconds <= 0 && "opacity-25 blur-[2px]")}
+                  />
                 ) : (
                   <div className="w-48 h-48 flex items-center justify-center text-xs text-gray-400">Đang tải QR...</div>
+                )}
+                {repayHoldSeconds <= 0 && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-white/75 p-3">
+                    <span className="px-3 py-1 rounded-full bg-rose-700 text-white text-[11px] font-bold shadow">
+                      QR đã hết hạn 30 phút
+                    </span>
+                  </div>
                 )}
               </div>
               <div className="text-center">
@@ -4517,6 +4635,12 @@ function CustomerDashboardContent() {
                 <span className="text-gray-400">Số tài khoản:</span>
                 <span className="font-mono font-bold text-gray-900">{payosData.accountNumber}</span>
               </div>
+              {payosData.accountName && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Chủ tài khoản:</span>
+                  <span className="font-semibold text-gray-900">{payosData.accountName}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-gray-400">Nội dung:</span>
                 <span className="font-mono font-bold text-emerald-800">{payosData.description}</span>
@@ -4524,14 +4648,41 @@ function CustomerDashboardContent() {
             </div>
 
             <div className="space-y-2 pt-1">
-              <button
-                onClick={handleConfirmPayOS}
-                disabled={isProcessingPayos}
-                className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Sparkles size={15} />
-                {isProcessingPayos ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
-              </button>
+              {repayHoldSeconds <= 0 ? (
+                <button
+                  onClick={() => {
+                    const ord = orders.find((o) => o.id === payosData.orderCode);
+                    setShowPayosModal(false);
+                    if (ord) handleReorder(ord);
+                  }}
+                  className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw size={15} />
+                  <span>Mua lại đơn này (Tạo mã QR mới)</span>
+                </button>
+              ) : isDirectBankTransferData(payosData) ? (
+                <button
+                  onClick={async () => {
+                    const code = payosData.orderCode;
+                    await handleQuickConfirmPaid(code);
+                    setShowPayosModal(false);
+                  }}
+                  disabled={isProcessingPayos}
+                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles size={15} />
+                  {isProcessingPayos ? "Đang gửi xác nhận..." : "✓ Tôi đã chuyển khoản (Gửi Admin duyệt)"}
+                </button>
+              ) : (
+                <button
+                  onClick={handleConfirmPayOS}
+                  disabled={isProcessingPayos}
+                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Sparkles size={15} />
+                  {isProcessingPayos ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
+                </button>
+              )}
               <button
                 onClick={() => setShowPayosModal(false)}
                 className="w-full py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"

@@ -114,6 +114,8 @@ export type ApiOrder = {
   pointsAwarded: number;
   lotCode: string;
   createdAt: string;
+  paymentExpiresAt?: string;
+  paymentExpired?: boolean;
   refundStatus?: "PENDING" | "APPROVED" | "REJECTED" | null;
   refundReason?: string | null;
   refundSolution?: "REFUND_MONEY" | "REPLACE_GOODS" | "VOUCHER" | null;

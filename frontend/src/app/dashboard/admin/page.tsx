@@ -2901,7 +2901,8 @@ function AdminPortalContent() {
                     </tr>
                   ) : (
                     filteredOrders.map((order) => {
-                      const isQR = (order.paymentMethod || "COD").toUpperCase() === "PAYOS";
+                      const normPayment = (order.paymentMethod || "COD").toUpperCase();
+                      const isQR = normPayment === "PAYOS" || normPayment === "BANK";
                       const isPaid =
                         order.status === "DELIVERED" ||
                         order.status === "COMPLETED" ||
@@ -2972,7 +2973,7 @@ function AdminPortalContent() {
                               ) : isPaid ? (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
                                   <CheckCircle2 size={9} className="text-emerald-600" />
-                                  {isQR ? "VietQR" : "COD"}
+                                  {normPayment === "PAYOS" ? "VietQR" : normPayment === "BANK" ? "Chuyển khoản" : "COD"}
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
@@ -3177,7 +3178,11 @@ function AdminPortalContent() {
                     <div className="text-right">
                       <div className="text-[10px] uppercase font-bold text-stone-400">Hình thức thanh toán</div>
                       <div className="mt-1 font-bold text-xs text-stone-800">
-                        {(selectedOrder.paymentMethod || "COD").toUpperCase() === "PAYOS" ? "VietQR 24/7" : "Tiền mặt (COD)"}
+                        {(selectedOrder.paymentMethod || "COD").toUpperCase() === "PAYOS"
+                          ? "VietQR 24/7 (PayOS)"
+                          : (selectedOrder.paymentMethod || "COD").toUpperCase() === "BANK"
+                          ? "Chuyển khoản ngân hàng"
+                          : "Tiền mặt (COD)"}
                       </div>
                     </div>
                   </div>

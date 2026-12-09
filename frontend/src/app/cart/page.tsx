@@ -35,6 +35,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
+import {
+  buildDirectBankTransferData,
+  computePaymentRemainingSeconds,
+  formatPaymentHoldClock,
+  isDirectBankTransferData,
+  PAYMENT_HOLD_SECONDS,
+} from "@/lib/bank-transfer";
 import { catalogService } from "@/services/catalog.service";
 import { loyaltyService } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
@@ -188,16 +195,24 @@ function CartContent() {
 
   useEffect(() => {
     if (!showPayosModal) return;
-    const timer = setInterval(() => {
-      setHoldSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
+    const syncRemaining = () => {
+      setHoldSecondsLeft((prev) =>
+        payosData?.expiredAt
+          ? computePaymentRemainingSeconds(null, payosData.expiredAt)
+          : prev > 0
+          ? prev - 1
+          : 0
+      );
+    };
+    if (payosData?.expiredAt) {
+      setHoldSecondsLeft(computePaymentRemainingSeconds(null, payosData.expiredAt));
+    }
+    const timer = setInterval(syncRemaining, 1000);
     return () => clearInterval(timer);
-  }, [showPayosModal]);
+  }, [showPayosModal, payosData?.expiredAt]);
 
   function formatCountdown(sec: number) {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return formatPaymentHoldClock(sec);
   }
 
   // Voucher - Hỗ trợ áp dụng đồng thời tối đa 1 voucher giảm giá và 1 voucher freeship
@@ -221,7 +236,7 @@ function CartContent() {
 
   // Real-time automatic payment confirmation polling (Auto detect when money arrives)
   useEffect(() => {
-    if (!showPayosModal || !completedOrderId) return;
+    if (!showPayosModal || !completedOrderId || paymentMethod !== "payos" || holdSecondsLeft <= 0) return;
     const interval = setInterval(async () => {
       try {
         const res = await paymentService.checkPaymentStatus(completedOrderId);
@@ -425,7 +440,7 @@ function CartContent() {
       }
 
       if (paymentMethod === "payos") {
-        setHoldSecondsLeft(1800);
+        setHoldSecondsLeft(PAYMENT_HOLD_SECONDS);
         addNotification({
           id: `notif-pending-${code}`,
           title: `⏳ Đơn #${code} đang chờ thanh toán (Giữ hàng 30 phút)`,
@@ -454,9 +469,17 @@ function CartContent() {
       }
 
       if (paymentMethod === "bank") {
-        clearCart();
-        toast.info("Đơn đã được lưu và đang chờ đối soát chuyển khoản.");
-        router.push(`/dashboard/customer?tab=orders&order=${code}`);
+        setHoldSecondsLeft(PAYMENT_HOLD_SECONDS);
+        addNotification({
+          id: `notif-pending-bank-${code}`,
+          title: `⏳ Đơn #${code} đang chờ chuyển khoản ngân hàng`,
+          message: `Kho lạnh đang giữ tạm ${items.length} món nông sản trong 30 phút cho đơn #${code}. Vui lòng chuyển khoản ${total.toLocaleString("vi-VN")}đ và bấm xác nhận!`,
+          type: "order",
+          link: `/dashboard/customer?tab=orders&order=${code}`,
+        });
+        toast.info(`Đã tạo đơn #${code}! Vui lòng chuyển khoản theo thông tin ngân hàng bên dưới.`);
+        setPayosData(buildDirectBankTransferData(code, total));
+        setShowPayosModal(true);
         return;
       }
 
@@ -477,8 +500,27 @@ function CartContent() {
   }
 
   async function handleConfirmPayosPaid() {
+    if (holdSecondsLeft <= 0 && !isDirectBankTransferData(payosData)) {
+      toast.error("Mã QR đã hết hiệu lực 30 phút. Vui lòng tạo lại đơn mới.");
+      return;
+    }
     setIsProcessingPayment(true);
     try {
+      if (isDirectBankTransferData(payosData) && completedOrderId) {
+        await catalogService.reportTransfer(completedOrderId);
+        addNotification({
+          id: `notif-claimed-paid-${completedOrderId}`,
+          title: `⏳ Đã gửi thông báo chuyển khoản đơn #${completedOrderId}`,
+          message: `Hệ thống đã tiếp nhận thông báo chuyển khoản cho đơn #${completedOrderId}. Quản trị viên/Kế toán đang đối soát sao kê ngân hàng để phê duyệt!`,
+          type: "order",
+          link: `/dashboard/customer?tab=orders&order=${completedOrderId}`,
+        });
+        toast.success(`Đã báo chuyển khoản đơn #${completedOrderId}! Admin/Kế toán đang kiểm tra sao kê để duyệt đơn.`);
+        setShowPayosModal(false);
+        clearCart();
+        router.push(`/dashboard/customer?tab=orders&order=${completedOrderId}`);
+        return;
+      }
       if (completedOrderId) {
         const { status } = await paymentService.checkPaymentStatus(completedOrderId);
         if (status !== "PAID") {
@@ -1388,7 +1430,11 @@ function CartContent() {
                     QR
                   </div>
                   <div>
-                    <h3 className="font-bold text-gray-900 text-sm">Quét Mã Chuyển Khoản VietQR 24/7</h3>
+                    <h3 className="font-bold text-gray-900 text-sm">
+                      {isDirectBankTransferData(payosData)
+                        ? "Chuyển Khoản Ngân Hàng Trực Tiếp"
+                        : "Quét Mã Chuyển Khoản VietQR 24/7"}
+                    </h3>
                     <p className="text-[11px] text-gray-500">Đơn hàng #{payosData.orderCode}</p>
                   </div>
                 </div>
@@ -1406,15 +1452,33 @@ function CartContent() {
               </div>
 
               {/* 30-Minute Hold Banner */}
-              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-xs">
+              <div
+                className={cn(
+                  "p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs",
+                  holdSecondsLeft <= 0
+                    ? "bg-rose-50 border-rose-300 text-rose-950"
+                    : "bg-amber-50 border-amber-300"
+                )}
+              >
                 <div className="flex items-center gap-2">
-                  <Clock size={16} className="text-amber-600 shrink-0" />
+                  <Clock size={16} className={holdSecondsLeft <= 0 ? "text-rose-600 shrink-0" : "text-amber-600 shrink-0"} />
                   <div>
-                    <span className="font-bold text-amber-950 block">Giữ hàng tồn kho 30 phút</span>
-                    <span className="text-[11px] text-amber-800">Đã thông báo đơn chờ lên chuông 🔔</span>
+                    <span className={holdSecondsLeft <= 0 ? "font-bold text-rose-950 block" : "font-bold text-amber-950 block"}>
+                      {holdSecondsLeft <= 0 ? "Đã hết hạn giữ hàng 30 phút" : "Giữ hàng tồn kho 30 phút"}
+                    </span>
+                    <span className={holdSecondsLeft <= 0 ? "text-[11px] text-rose-700" : "text-[11px] text-amber-800"}>
+                      {holdSecondsLeft <= 0
+                        ? "Mã QR hết hiệu lực, hệ thống tự nhả hàng kho lạnh"
+                        : "Đã thông báo đơn chờ lên chuông 🔔"}
+                    </span>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-xl bg-amber-900 text-amber-100 font-mono font-black text-xs">
+                <span
+                  className={cn(
+                    "px-2.5 py-1 rounded-xl font-mono font-black text-xs",
+                    holdSecondsLeft <= 0 ? "bg-rose-800 text-white" : "bg-amber-900 text-amber-100"
+                  )}
+                >
                   {formatCountdown(holdSecondsLeft)}
                 </span>
               </div>
@@ -1423,16 +1487,23 @@ function CartContent() {
                 <span className="text-[11px] font-semibold text-emerald-800">
                   Mở App Ngân Hàng quét mã Napas 247:
                 </span>
-                <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-200/60">
+                <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-200/60 relative overflow-hidden">
                   {payosData.qrCode ? (
                     <img
                       src={payosData.qrCode}
                       alt="payOS QR Code"
-                      className="w-52 h-52 object-contain rounded-xl"
+                      className={cn("w-52 h-52 object-contain rounded-xl", holdSecondsLeft <= 0 && "opacity-25 blur-[2px]")}
                     />
                   ) : (
                     <div className="w-52 h-52 flex items-center justify-center text-xs text-gray-400">
                       Đang tải mã QR...
+                    </div>
+                  )}
+                  {holdSecondsLeft <= 0 && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/75 p-3 text-center">
+                      <span className="px-3 py-1 rounded-full bg-rose-700 text-white text-[11px] font-bold shadow">
+                        Mã QR đã hết hạn 30 phút
+                      </span>
                     </div>
                   )}
                 </div>
@@ -1464,37 +1535,57 @@ function CartContent() {
               </div>
 
               <div className="space-y-2 pt-1">
-                <button
-                  onClick={handleConfirmPayosPaid}
-                  disabled={isProcessingPayment}
-                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Sparkles size={15} />
-                  {isProcessingPayment ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
-                </button>
-                <div className="flex gap-2">
-                  {payosData.checkoutUrl && (
-                    <a
-                      href={payosData.checkoutUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex-1 py-2 text-center rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
-                    >
-                      Mở trang thanh toán ↗
-                    </a>
-                  )}
+                {holdSecondsLeft <= 0 ? (
                   <button
                     onClick={() => {
                       setShowPayosModal(false);
-                      clearCart();
-                      toast.info(`Đơn #${payosData.orderCode} đã được lưu tại mục Chờ thanh toán (Giữ hàng 30 phút).`);
                       router.push(`/dashboard/customer?tab=orders&order=${payosData.orderCode}`);
                     }}
-                    className="flex-1 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold"
+                    className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    ⏳ Thanh toán sau (Giữ 30p)
+                    Xem đơn hàng & Đặt lại đơn mới
                   </button>
-                </div>
+                ) : (
+                  <>
+                    <button
+                      onClick={handleConfirmPayosPaid}
+                      disabled={isProcessingPayment}
+                      className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Sparkles size={15} />
+                      {isDirectBankTransferData(payosData)
+                        ? isProcessingPayment
+                          ? "Đang gửi xác nhận..."
+                          : "✓ Tôi đã chuyển khoản (Gửi Admin duyệt)"
+                        : isProcessingPayment
+                        ? "Đang xác thực giao dịch..."
+                        : "Kiểm tra thanh toán"}
+                    </button>
+                    <div className="flex gap-2">
+                      {payosData.checkoutUrl && (
+                        <a
+                          href={payosData.checkoutUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex-1 py-2 text-center rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
+                        >
+                          Mở trang thanh toán ↗
+                        </a>
+                      )}
+                      <button
+                        onClick={() => {
+                          setShowPayosModal(false);
+                          clearCart();
+                          toast.info(`Đơn #${payosData.orderCode} đã được lưu tại mục Chờ thanh toán (Giữ hàng 30 phút).`);
+                          router.push(`/dashboard/customer?tab=orders&order=${payosData.orderCode}`);
+                        }}
+                        className="flex-1 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold"
+                      >
+                        ⏳ Thanh toán sau (Giữ 30p)
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
