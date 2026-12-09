@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   X,
   AlertTriangle,
@@ -12,10 +12,12 @@ import {
   ShieldAlert,
   Info,
   Camera,
+  Sparkles,
   Trash2,
   Image as ImageIcon,
 } from "lucide-react";
 import type { ApiOrder } from "@/services/catalog.service";
+import type { VisionInspectionResult } from "@/app/api/ai-vision/route";
 import { orderChatService } from "@/services/order-chat.service";
 import { toast } from "@/stores/toast-store";
 import { getApiErrorMessage } from "@/lib/api";
@@ -39,8 +41,47 @@ export function OrderDisputeModal({
   const [note, setNote] = useState("");
   const [photoUrl, setPhotoUrl] = useState("");
   const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
+  const [isInspectingAi, setIsInspectingAi] = useState(false);
+  const [visionResult, setVisionResult] = useState<VisionInspectionResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setVisionResult(null);
+  }, [order?.orderCode, isOpen]);
+
+  async function inspectEvidenceWithAi(imageDataUrl: string) {
+    if (!imageDataUrl || isInspectingAi) return;
+    setIsInspectingAi(true);
+    try {
+      const savedKey =
+        typeof window !== "undefined"
+          ? localStorage.getItem("agritrace_gemini_api_key")?.trim() || undefined
+          : undefined;
+      const res = await fetch("/api/ai-vision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageDataUrl,
+          mode: "dispute",
+          orderCode: (order?.orderCode || "").replace(/^#/, "").trim(),
+          productNames: (order?.items || []).map((i) => i.name).filter(Boolean),
+          reason,
+          apiKey: savedKey,
+        }),
+      });
+      if (!res.ok) throw new Error("Không thể phân tích ảnh");
+      const data = (await res.json()) as VisionInspectionResult;
+      setVisionResult(data);
+      if (data.analyzedByAi) {
+        toast.success("AI Vision đã kiểm tra xong ảnh bằng chứng!");
+      }
+    } catch {
+      toast.error("Chưa kết nối được AI Vision lúc này. Bạn vẫn có thể gửi ảnh bình thường.");
+    } finally {
+      setIsInspectingAi(false);
+    }
+  }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -50,6 +91,7 @@ export function OrderDisputeModal({
       return;
     }
     setIsCompressingPhoto(true);
+    setVisionResult(null);
     try {
       const compressed = await compressAvatarImage(file, 960, 960, 0.8);
       setPhotoUrl(compressed.dataUrl);
@@ -253,39 +295,114 @@ export function OrderDisputeModal({
             />
 
             {photoUrl ? (
-              <div className="p-3 rounded-2xl border border-gray-200 bg-gray-50/80 flex items-center justify-between gap-3 shadow-2xs">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-16 h-16 rounded-xl overflow-hidden border border-gray-300 relative shrink-0 shadow-2xs bg-gray-100">
-                    <img src={photoUrl} alt="Evidence" className="w-full h-full object-cover" />
+              <div className="space-y-2.5">
+                <div className="p-3 rounded-2xl border border-gray-200 bg-gray-50/80 flex items-center justify-between gap-3 shadow-2xs">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-16 h-16 rounded-xl overflow-hidden border border-gray-300 relative shrink-0 shadow-2xs bg-gray-100">
+                      <img src={photoUrl} alt="Evidence" className="w-full h-full object-cover" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-emerald-800 flex items-center gap-1">
+                        <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+                        <span>Đã có ảnh bằng chứng</span>
+                      </span>
+                      <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+                        Ảnh sẽ được gửi trực tiếp cho Chủ Vườn & Admin đối soát
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold text-emerald-800 flex items-center gap-1">
-                      <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-                      <span>Đã có ảnh bằng chứng</span>
-                    </span>
-                    <p className="text-[11px] text-gray-500 mt-0.5 truncate">
-                      Ảnh sẽ được gửi trực tiếp cho Chủ Vườn & Admin đối soát
-                    </p>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => inspectEvidenceWithAi(photoUrl)}
+                      disabled={isInspectingAi}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <Sparkles size={13} />
+                      <span>{isInspectingAi ? "Đang soi ảnh..." : "AI Vision kiểm tra"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-3 py-1.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-100 text-gray-700 text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Đổi ảnh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhotoUrl("");
+                        setVisionResult(null);
+                      }}
+                      className="p-1.5 rounded-xl text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                      title="Xóa ảnh"
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-100 text-gray-700 text-xs font-semibold transition-colors cursor-pointer"
+                {visionResult && (
+                  <div
+                    className={`p-3.5 rounded-2xl border space-y-2 text-[11px] ${
+                      visionResult.damageLevel === "HIGH"
+                        ? "bg-rose-50/80 border-rose-200 text-rose-950"
+                        : visionResult.damageLevel === "MEDIUM" || visionResult.damageLevel === "LOW"
+                        ? "bg-amber-50/80 border-amber-200 text-amber-950"
+                        : "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                    }`}
                   >
-                    Đổi ảnh khác
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPhotoUrl("")}
-                    className="p-1.5 rounded-xl text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                    title="Xóa ảnh"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-xs flex items-center gap-1.5">
+                        <Sparkles size={13} />
+                        <span>AI Vision: {visionResult.conditionLabel}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5 font-mono font-bold">
+                        {visionResult.freshnessScore != null && (
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-black/10">
+                            Độ tươi: {visionResult.freshnessScore}/100
+                          </span>
+                        )}
+                        {visionResult.recommendedRefundPercent != null && (
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-black/10">
+                            Đề xuất hoàn: {visionResult.recommendedRefundPercent}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {visionResult.observations.length > 0 && (
+                      <ul className="list-disc pl-4 space-y-0.5 leading-relaxed">
+                        {visionResult.observations.map((obs, idx) => (
+                          <li key={idx}>{obs}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-black/10">
+                      <span className="italic opacity-90">{visionResult.summaryForAdmin}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            visionResult.suggestedSolution === "REFUND_MONEY" ||
+                            visionResult.suggestedSolution === "REPLACE_GOODS" ||
+                            visionResult.suggestedSolution === "VOUCHER"
+                          ) {
+                            setSolution(visionResult.suggestedSolution);
+                          }
+                          const tag = `[AI Vision - Độ tươi ${visionResult.freshnessScore ?? "?"}/100]: ${visionResult.summaryForAdmin}`;
+                          setNote((prev) => (prev.includes("[AI Vision") ? prev : prev.trim() ? `${prev.trim()}\n${tag}` : tag));
+                          toast.success("Đã đính kèm đánh giá AI Vision vào khiếu nại!");
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-gray-100 border border-black/15 font-bold cursor-pointer shrink-0"
+                      >
+                        + Đính kèm nhận xét AI
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div

@@ -29,6 +29,7 @@ interface OrderChatDrawerProps {
   onOpenDispute: (order: ApiOrder) => void;
   currentUserRole?: "CUSTOMER" | "FARMER" | "ADMIN";
   currentUserName?: string;
+  initialChannel?: ChatChannel;
 }
 
 export function OrderChatDrawer({
@@ -38,12 +39,13 @@ export function OrderChatDrawer({
   onOpenDispute,
   currentUserRole = "CUSTOMER",
   currentUserName,
+  initialChannel,
 }: OrderChatDrawerProps) {
   const authUser = useAuthStore((s) => s.user);
   const resolvedUserName = currentUserName?.trim() || authUser?.name?.trim() || "Khách hàng";
 
   const [activeChannel, setActiveChannel] = useState<ChatChannel>(
-    currentUserRole === "ADMIN" ? "ADMIN" : "SHOP"
+    initialChannel ?? (currentUserRole === "ADMIN" ? "ADMIN" : "SHOP")
   );
   const [messages, setMessages] = useState<OrderMessage[]>([]);
   const [inputText, setInputText] = useState("");
@@ -117,8 +119,8 @@ export function OrderChatDrawer({
   });
 
   useEffect(() => {
-    setActiveChannel(currentUserRole === "ADMIN" ? "ADMIN" : "SHOP");
-  }, [orderCode, currentUserRole]);
+    setActiveChannel(initialChannel ?? (currentUserRole === "ADMIN" ? "ADMIN" : "SHOP"));
+  }, [orderCode, currentUserRole, initialChannel]);
 
   useEffect(() => {
     if (isOpen && orderCode) {
@@ -210,11 +212,18 @@ export function OrderChatDrawer({
   if (!isOpen || !order) return null;
 
   const isAdminChannel = activeChannel === "ADMIN";
+  const isDeliveryChannel = activeChannel === "DELIVERY";
   const quickChips = isAdminChannel
     ? [
         "Mình cần Admin kiểm tra tiến độ xử lý đơn này giúp mình.",
         "Hỗ trợ kiểm tra đối soát thanh toán VietQR đơn hàng.",
         "Nhờ Tổng đài hỗ trợ làm việc với nhà vườn về chất lượng rau.",
+      ]
+    : isDeliveryChannel
+    ? [
+        "Tài xế đang di chuyển tới đoạn nào rồi ạ?",
+        "Tới nơi gọi giúp mình trước 10 phút nhé.",
+        "Mình muốn hẹn khung giờ nhận thuận tiện hơn.",
       ]
     : [
         "Rau này hái lúc mấy giờ sáng nay?",
@@ -236,19 +245,31 @@ export function OrderChatDrawer({
         <div className="bg-white text-stone-900 px-5 py-3.5 flex items-center justify-between border-b border-stone-200 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className={`w-10 h-10 rounded-xl text-white flex items-center justify-center font-bold text-sm shrink-0 ${
-              isAdminChannel ? "bg-rose-800" : "bg-emerald-800"
+              isAdminChannel ? "bg-rose-800" : isDeliveryChannel ? "bg-blue-700" : "bg-emerald-800"
             }`}>
-              {isAdminChannel ? "CS" : farmName.charAt(0).toUpperCase()}
+              {isAdminChannel ? "CS" : isDeliveryChannel ? "GH" : farmName.charAt(0).toUpperCase()}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h3 className="font-bold text-sm text-stone-900 truncate">
-                  {isAdminChannel ? "Tổng đài CSKH AgriTrace" : farmName}
+                  {isAdminChannel
+                    ? "Tổng đài CSKH AgriTrace"
+                    : isDeliveryChannel
+                    ? order.driverName
+                      ? `Tài xế ${order.driverName}`
+                      : "Đội xe lạnh Giao nhận"
+                    : farmName}
                 </h3>
               </div>
               <div className="flex items-center gap-1.5 text-[11px] text-stone-500 mt-0.5">
                 <span className={`w-1.5 h-1.5 rounded-full ${socketConnected ? "bg-emerald-500" : "bg-stone-300"}`} />
-                <span>{isAdminChannel ? "Riêng tư Khách & Admin" : "Riêng tư Khách & Nhà vườn"}</span>
+                <span>
+                  {isAdminChannel
+                    ? "Riêng tư Khách & Admin"
+                    : isDeliveryChannel
+                    ? "Riêng tư Khách & Giao hàng"
+                    : "Riêng tư Khách & Nhà vườn"}
+                </span>
               </div>
             </div>
           </div>
@@ -307,7 +328,7 @@ export function OrderChatDrawer({
           </div>
 
           {currentUserRole === "CUSTOMER" && (
-            <div className="grid grid-cols-2 p-0.5 rounded-xl bg-stone-100 text-[11px]">
+            <div className="grid grid-cols-3 p-0.5 rounded-xl bg-stone-100 text-[11px]">
               <button
                 type="button"
                 onClick={() => setActiveChannel("SHOP")}
@@ -317,7 +338,18 @@ export function OrderChatDrawer({
                     : "text-stone-600 hover:text-stone-900"
                 }`}
               >
-                Chat với Shop
+                Nhà vườn
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveChannel("DELIVERY")}
+                className={`py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                  activeChannel === "DELIVERY"
+                    ? "bg-white text-blue-800 shadow-2xs"
+                    : "text-stone-600 hover:text-stone-900"
+                }`}
+              >
+                Tài xế / Giao nhận
               </button>
               <button
                 type="button"
@@ -422,7 +454,11 @@ export function OrderChatDrawer({
               >
                 {!isMe && (
                   <span className="text-[11px] font-medium text-stone-500 mb-1 px-1">
-                    {msg.senderRole === "ADMIN" ? "CSKH AgriTrace" : msg.senderName}
+                    {msg.senderRole === "ADMIN"
+                      ? "CSKH AgriTrace"
+                      : msg.senderRole === "DISTRIBUTOR"
+                      ? `Tài xế / Giao hàng · ${msg.senderName}`
+                      : msg.senderName}
                   </span>
                 )}
 
@@ -496,7 +532,7 @@ export function OrderChatDrawer({
 
           {typingUser && (
             <div className="px-1 text-[11px] text-stone-500 italic">
-              {typingUser.senderName || (isAdminChannel ? "CSKH AgriTrace" : "Nhà vườn")} đang soạn tin...
+              {typingUser.senderName || (isAdminChannel ? "CSKH AgriTrace" : isDeliveryChannel ? "Tài xế / Giao hàng" : "Nhà vườn")} đang soạn tin...
             </div>
           )}
 
@@ -534,6 +570,8 @@ export function OrderChatDrawer({
               placeholder={
                 isAdminChannel
                   ? "Nhắn tin với Tổng đài CSKH..."
+                  : isDeliveryChannel
+                  ? "Nhắn tin với Tài xế / Nhà vận chuyển..."
                   : "Nhắn tin với Shop..."
               }
               className="flex-1 py-2 px-3.5 rounded-xl border border-stone-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 bg-stone-50/70"

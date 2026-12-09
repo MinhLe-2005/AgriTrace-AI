@@ -102,4 +102,34 @@ export const distributorService = {
     const { data } = await api.get<ApiPayload<DistributorShipment[]>>("/distributor/shipments/history");
     return payload(data);
   },
+
+  async getNotifications(unreadOnly = false): Promise<DistributorNotification[]> {
+    const { data } = await api.get<ApiPayload<DistributorNotification[]>>("/distributor/notifications", {
+      params: unreadOnly ? { unreadOnly: true } : undefined,
+    });
+    return payload(data);
+  },
+
+  async markNotificationRead(id: string): Promise<DistributorNotification> {
+    const { data } = await api.post<ApiPayload<DistributorNotification>>(
+      `/distributor/notifications/${encodeURIComponent(id)}/read`
+    );
+    return payload(data);
+  },
+
+  async markAllNotificationsRead(): Promise<number> {
+    const { data } = await api.post<ApiPayload<number>>("/distributor/notifications/read-all");
+    return payload(data);
+  },
+};
+
+export type DistributorNotification = {
+  id: string;
+  type: string;
+  title: string;
+  content: string;
+  referenceCode?: string | null;
+  read: boolean;
+  createdAt: string;
+  readAt?: string | null;
 };

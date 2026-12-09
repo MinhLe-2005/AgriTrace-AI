@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Bell,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -24,7 +25,7 @@ import type {
   DistributorDashboardStats,
   DistributorShipment,
 } from "@/features/distributor/types";
-import { distributorService } from "@/services/distributor.service";
+import { distributorService, type DistributorNotification } from "@/services/distributor.service";
 import { toast } from "@/stores/toast-store";
 
 const emptyStats: DistributorDashboardStats = {
@@ -36,18 +37,21 @@ const emptyStats: DistributorDashboardStats = {
 
 export default function DistributorPortalPage() {
   const [shipments, setShipments] = useState<DistributorShipment[]>([]);
+  const [notifications, setNotifications] = useState<DistributorNotification[]>([]);
   const [dashboardStats, setDashboardStats] =
     useState<DistributorDashboardStats>(emptyStats);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
 
   const refreshDashboard = useCallback(async () => {
     try {
-      const [stats, latestShipments] = await Promise.all([
+      const [stats, latestShipments, latestNotifications] = await Promise.all([
         distributorService.getDashboard(),
         distributorService.getShipments(),
+        distributorService.getNotifications().catch(() => []),
       ]);
       setDashboardStats(stats);
       setShipments(latestShipments);
+      setNotifications(latestNotifications || []);
       setLastSyncedAt(new Date());
     } catch {
       // Retain the last server-confirmed values while a temporary connection issue resolves.
@@ -267,6 +271,91 @@ export default function DistributorPortalPage() {
           {activeShipments.length === 0 && (
             <p className="p-8 text-center text-sm text-gray-500">
               Không có chuyến đang xử lý.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Live Distributor Notifications (Khách xác nhận nhận hàng, tin nhắn, phân công chuyến) */}
+      <div className="bento-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F0ECE1] p-4 bg-[#FBF9F5]">
+          <h3 className="font-serif flex items-center gap-2 text-sm font-bold text-[#16261E]">
+            <Bell size={17} className="text-amber-700" /> Thông Báo Điều Phối & Khách Hàng
+            {notifications.some((n) => !n.read) && (
+              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-mono font-bold">
+                {notifications.filter((n) => !n.read).length} mới
+              </span>
+            )}
+          </h3>
+          {notifications.some((n) => !n.read) && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await distributorService.markAllNotificationsRead();
+                  setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                } catch {}
+              }}
+              className="text-xs font-semibold text-amber-800 hover:underline cursor-pointer"
+            >
+              Đánh dấu đã đọc tất cả
+            </button>
+          )}
+        </div>
+        <div className="divide-y divide-[#F0ECE1]">
+          {notifications.slice(0, 6).map((n) => {
+            const targetHref = n.referenceCode?.startsWith("AGRI-")
+              ? `/dashboard/distributor/orders/${encodeURIComponent(n.referenceCode)}`
+              : n.referenceCode
+              ? `/dashboard/distributor/shipments/${encodeURIComponent(n.referenceCode)}`
+              : "/dashboard/distributor/orders";
+            return (
+              <div
+                key={n.id}
+                className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs transition-colors ${
+                  n.read ? "bg-white" : "bg-amber-50/40"
+                }`}
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2">
+                    {!n.read && <span className="w-2 h-2 rounded-full bg-amber-600 shrink-0" />}
+                    <span className="font-bold text-gray-900">{n.title}</span>
+                    <span className="text-[11px] text-gray-400 font-mono">
+                      {shipmentDate(n.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-gray-600 leading-relaxed">{n.content}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {!n.read && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await distributorService.markNotificationRead(n.id);
+                          setNotifications((prev) =>
+                            prev.map((item) => (item.id === n.id ? { ...item, read: true } : item))
+                          );
+                        } catch {}
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 font-semibold cursor-pointer"
+                    >
+                      Đã đọc
+                    </button>
+                  )}
+                  <Link
+                    href={targetHref}
+                    className="px-3 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold"
+                  >
+                    Xem chi tiết →
+                  </Link>
+                </div>
+              </div>
+            );
+          })}
+          {notifications.length === 0 && (
+            <p className="p-6 text-center text-xs text-gray-500">
+              Chưa có thông báo vận chuyển hoặc tin nhắn mới từ khách hàng.
             </p>
           )}
         </div>

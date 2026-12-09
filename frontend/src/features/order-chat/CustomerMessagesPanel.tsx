@@ -381,11 +381,18 @@ export function CustomerMessagesPanel({
   });
 
   const isAdminChannel = activeChannel === "ADMIN";
+  const isDeliveryChannel = activeChannel === "DELIVERY";
   const customerQuickChips = isAdminChannel
     ? [
         "Nhờ Admin kiểm tra tiến độ đơn hàng giúp mình.",
         "Hỗ trợ đối soát giao dịch thanh toán VietQR.",
         "Yêu cầu hỗ trợ giải quyết khiếu nại đơn hàng.",
+      ]
+    : isDeliveryChannel
+    ? [
+        "Tài xế đang chạy tới đâu rồi ạ?",
+        "Tới nơi gọi trước giúp mình 10 phút nhé.",
+        "Nhờ bên giao giữ nhiệt độ thùng lạnh 2-5°C giúp mình.",
       ]
     : [
         "Rau thu hoạch lúc mấy giờ sáng nay?",
@@ -549,22 +556,36 @@ export function CustomerMessagesPanel({
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   className={`w-10 h-10 rounded-xl text-white flex items-center justify-center font-bold text-sm shrink-0 ${
-                    isAdminChannel ? "bg-rose-800" : "bg-emerald-800"
+                    isAdminChannel ? "bg-rose-800" : isDeliveryChannel ? "bg-blue-700" : "bg-emerald-800"
                   }`}
                 >
-                  {isAdminChannel ? "CS" : (activeConv.farmName || "N").charAt(0).toUpperCase()}
+                  {isAdminChannel ? "CS" : isDeliveryChannel ? "GH" : (activeConv.farmName || "N").charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="font-bold text-sm text-stone-900 truncate">
-                      {isAdminChannel ? "Tổng đài CSKH AgriTrace" : activeConv.farmName}
+                      {isAdminChannel
+                        ? "Tổng đài CSKH AgriTrace"
+                        : isDeliveryChannel
+                        ? activeConv.driverName
+                          ? `Tài xế ${activeConv.driverName}`
+                          : "Đơn vị vận chuyển AgriCold"
+                        : activeConv.farmName}
                     </h3>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
-                        isAdminChannel ? "bg-rose-50 text-rose-800 border border-rose-200" : "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        isAdminChannel
+                          ? "bg-rose-50 text-rose-800 border border-rose-200"
+                          : isDeliveryChannel
+                          ? "bg-blue-50 text-blue-800 border border-blue-200"
+                          : "bg-emerald-50 text-emerald-800 border border-emerald-200"
                       }`}
                     >
-                      {isAdminChannel ? "Riêng tư Khách & Admin" : "Riêng tư Khách & Nhà vườn"}
+                      {isAdminChannel
+                        ? "Riêng tư Khách & Admin"
+                        : isDeliveryChannel
+                        ? "Riêng tư Khách & Giao hàng"
+                        : "Riêng tư Khách & Nhà vườn"}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-stone-500 mt-0.5">
@@ -640,6 +661,17 @@ export function CustomerMessagesPanel({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveChannel("DELIVERY")}
+                  className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                    activeChannel === "DELIVERY"
+                      ? "bg-white text-blue-800 shadow-2xs"
+                      : "text-stone-600 hover:text-stone-900"
+                  }`}
+                >
+                  Giao nhận / Tài xế
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveChannel("ADMIN")}
                   className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
                     activeChannel === "ADMIN"
@@ -661,6 +693,8 @@ export function CustomerMessagesPanel({
               <div className="max-w-lg mx-auto px-4 py-2 rounded-xl bg-white border border-stone-200/80 text-center text-[11px] text-stone-500">
                 {isAdminChannel
                   ? `Hội thoại riêng giữa ${realCustomerName} và Quản trị viên Tổng đài về đơn #${activeConv.orderCode}.`
+                  : isDeliveryChannel
+                  ? `Hội thoại trực tiếp giữa ${realCustomerName} và Đơn vị vận chuyển / Tài xế phụ trách đơn #${activeConv.orderCode}.`
                   : `Hội thoại riêng giữa ${realCustomerName} và ${activeConv.farmName}. Khi cần sàn hỗ trợ, bấm "Hỗ trợ tổng đài".`}
               </div>
 
@@ -668,6 +702,8 @@ export function CustomerMessagesPanel({
                 <div className="text-center py-8 text-xs text-stone-400">
                   {isAdminChannel
                     ? 'Chưa có tin nhắn trên kênh Tổng đài. Bấm "Hỗ trợ tổng đài" hoặc nhập nội dung bên dưới.'
+                    : isDeliveryChannel
+                    ? "Chưa có tin nhắn giao nhận. Nhập lời nhắn gửi cho tài xế / nhà vận chuyển bên dưới."
                     : `Chưa có tin nhắn nào. Hãy gửi câu hỏi cho ${activeConv.farmName} ở bên dưới.`}
                 </div>
               )}
@@ -735,6 +771,8 @@ export function CustomerMessagesPanel({
                       <span className="text-[11px] font-semibold text-stone-500 mb-1 px-1">
                         {m.senderRole === "ADMIN"
                           ? `Quản trị viên · ${m.senderName || "Tổng đài CSKH"}`
+                          : m.senderRole === "DISTRIBUTOR"
+                          ? `Giao nhận · ${m.senderName || "Tài xế xe lạnh"}`
                           : m.senderName || activeConv.farmName}
                       </span>
                     )}
@@ -744,6 +782,8 @@ export function CustomerMessagesPanel({
                         isCustomer
                           ? isAdminChannel
                             ? "bg-rose-800 text-white rounded-br-sm"
+                            : isDeliveryChannel
+                            ? "bg-blue-700 text-white rounded-br-sm"
                             : "bg-emerald-800 text-white rounded-br-sm"
                           : "bg-white text-stone-900 border border-stone-200 rounded-bl-sm"
                       }`}
@@ -809,7 +849,7 @@ export function CustomerMessagesPanel({
 
             {typingUser && (
               <div className="px-5 py-1.5 text-[11px] text-stone-500 italic bg-stone-50 border-t border-stone-100 shrink-0">
-                {typingUser.senderName || (isAdminChannel ? "Quản trị viên CSKH" : "Nhà vườn")} đang nhập tin nhắn...
+                {typingUser.senderName || (isAdminChannel ? "Quản trị viên CSKH" : isDeliveryChannel ? "Tài xế / Giao hàng" : "Nhà vườn")} đang nhập tin nhắn...
               </div>
             )}
 
@@ -848,6 +888,8 @@ export function CustomerMessagesPanel({
                 placeholder={
                   isAdminChannel
                     ? `Nhắn tin cho Tổng đài CSKH về đơn #${activeConv.orderCode}...`
+                    : isDeliveryChannel
+                    ? `Nhắn tin cho Tài xế / Nhà vận chuyển về đơn #${activeConv.orderCode}...`
                     : `Nhắn tin cho ${activeConv.farmName}...`
                 }
                 className="flex-1 text-xs sm:text-sm bg-stone-50 border border-stone-200 rounded-xl px-4 py-2.5 focus:bg-white focus:outline-none focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600 transition-all placeholder:text-stone-400"
@@ -858,7 +900,7 @@ export function CustomerMessagesPanel({
                 onClick={() => handleSendMessage()}
                 disabled={isSending || (!replyText.trim() && !imageAttachment)}
                 className={`px-4 py-2.5 rounded-xl disabled:bg-stone-200 disabled:text-stone-400 text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 ${
-                  isAdminChannel ? "bg-rose-800 hover:bg-rose-900" : "bg-emerald-800 hover:bg-emerald-900"
+                  isAdminChannel ? "bg-rose-800 hover:bg-rose-900" : isDeliveryChannel ? "bg-blue-700 hover:bg-blue-800" : "bg-emerald-800 hover:bg-emerald-900"
                 }`}
               >
                 {isSending ? "Đang gửi..." : "Gửi"}

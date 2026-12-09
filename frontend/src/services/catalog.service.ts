@@ -333,4 +333,71 @@ export const catalogService = {
     const payload = res.data as { data?: ApiOrder };
     return payload?.data || (res.data as ApiOrder);
   },
+
+  async getOrderJourney(orderCode: string, phone?: string): Promise<OrderJourney | null> {
+    try {
+      const res = await api.get<{ data?: OrderJourney }>(`/orders/${encodeURIComponent(orderCode)}/journey`, {
+        params: phone ? { phone } : undefined,
+      });
+      return res.data?.data ?? null;
+    } catch {
+      return null;
+    }
+  },
+};
+
+export type OrderJourney = {
+  orderCode: string;
+  orderStatus: string;
+  lotCode?: string | null;
+  farm?: {
+    farmCode?: string | null;
+    farmName: string;
+    owner?: string | null;
+    province?: string | null;
+    address?: string | null;
+    areaHectares?: number | null;
+    certStandard?: string | null;
+    verificationStatus?: string | null;
+    rating?: number | null;
+    certificates: Array<{
+      certNumber: string;
+      name: string;
+      expiryDate?: string | null;
+      status?: string | null;
+    }>;
+  } | null;
+  warehouse?: {
+    preparationStatus?: string | null;
+    warehouseName?: string | null;
+    warehouseLocation?: string | null;
+    targetTempC?: number | null;
+    latestSensorTempC?: number | null;
+    latestSensorHumidity?: number | null;
+    latestSensorRecordedAt?: string | null;
+    lotSummaries: string[];
+  } | null;
+  distributor?: {
+    shipmentCode?: string | null;
+    status?: string | null;
+    driverName?: string | null;
+    driverPhone?: string | null;
+    vehicleNumber?: string | null;
+    origin?: string | null;
+    destination?: string | null;
+    temperatureC?: number | null;
+    dispatchTime?: string | null;
+    estimatedArrival?: string | null;
+    actualArrival?: string | null;
+    trackingEvents: Array<{
+      location: string;
+      temperatureC?: number | null;
+      humidityPercent?: number | null;
+      latitude?: number | null;
+      longitude?: number | null;
+      status?: string | null;
+      note?: string | null;
+      eventTime?: string | null;
+    }>;
+  } | null;
 };

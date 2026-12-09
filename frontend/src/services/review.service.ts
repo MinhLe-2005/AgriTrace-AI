@@ -48,13 +48,25 @@ export const reviewService = {
     return payload(data);
   },
 
-  async likeReview(id: number): Promise<ApiReview> {
-    const { data } = await api.post<ApiPayload<ApiReview>>(`/reviews/${id}/like`);
+  async getLikedReviewIds(email?: string): Promise<number[]> {
+    const { data } = await api.get<ApiPayload<number[]>>("/reviews/liked-ids", {
+      params: email ? { email } : undefined,
+      skipErrorToast: true,
+    } as never);
+    return payload(data) || [];
+  },
+
+  async likeReview(id: number, email?: string): Promise<ApiReview> {
+    const { data } = await api.post<ApiPayload<ApiReview>>(`/reviews/${id}/like`, null, {
+      params: email ? { email } : undefined,
+    });
     return payload(data);
   },
 
-  async unlikeReview(id: number): Promise<ApiReview> {
-    const { data } = await api.post<ApiPayload<ApiReview>>(`/reviews/${id}/unlike`);
+  async unlikeReview(id: number, email?: string): Promise<ApiReview> {
+    const { data } = await api.post<ApiPayload<ApiReview>>(`/reviews/${id}/unlike`, null, {
+      params: email ? { email } : undefined,
+    });
     return payload(data);
   },
 

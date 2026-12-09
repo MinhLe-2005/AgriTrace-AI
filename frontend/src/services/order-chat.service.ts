@@ -1,8 +1,8 @@
 import { api } from "@/lib/api";
 import type { ApiOrder } from "./catalog.service";
 
-export type ChatChannel = "SHOP" | "ADMIN";
-export type ChatViewerRole = "CUSTOMER" | "FARMER" | "ADMIN";
+export type ChatChannel = "SHOP" | "ADMIN" | "DELIVERY";
+export type ChatViewerRole = "CUSTOMER" | "FARMER" | "ADMIN" | "DISTRIBUTOR";
 
 function normalizeOrderCode(orderCode: string): string {
   return orderCode.replace(/^#/, "").trim().toUpperCase();
@@ -12,7 +12,7 @@ export type OrderMessage = {
   id: number;
   orderCode: string;
   farmName?: string;
-  senderRole: "CUSTOMER" | "FARMER" | "ADMIN";
+  senderRole: "CUSTOMER" | "FARMER" | "ADMIN" | "DISTRIBUTOR";
   senderName: string;
   senderEmail?: string;
   message: string;
@@ -47,10 +47,13 @@ export type ConversationSummary = {
   adminSupportRequested?: boolean;
   adminSupportRequestedAt?: string | null;
   unreadCount?: number;
+  shipmentCode?: string | null;
+  driverName?: string | null;
+  driverPhone?: string | null;
 };
 
 export type SendMessagePayload = {
-  senderRole?: "CUSTOMER" | "FARMER" | "ADMIN";
+  senderRole?: "CUSTOMER" | "FARMER" | "ADMIN" | "DISTRIBUTOR";
   senderName?: string;
   senderEmail?: string;
   message: string;

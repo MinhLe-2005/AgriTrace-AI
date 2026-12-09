@@ -32,6 +32,9 @@ public class ReviewController {
     private final UserRepository userRepository;
     private final com.example.myfullstackapp.service.LoyaltyService loyaltyService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.ReviewLikeRepository reviewLikeRepository;
+
     @GetMapping("/product/{productName}")
     public ApiResponse<List<Review>> getProductReviews(@PathVariable String productName) {
         return ApiResponse.ok("Lấy danh sách đánh giá thành công", reviewRepository.findByProductNameOrderByCreatedAtDesc(productName));
@@ -114,26 +117,82 @@ public class ReviewController {
         return ApiResponse.ok(msg, saved);
     }
 
+    @GetMapping("/liked-ids")
+    public ApiResponse<List<Long>> getLikedReviewIds(
+            @RequestParam(required = false) String email,
+            Authentication authentication
+    ) {
+        String actorEmail = resolveActorEmail(email, authentication);
+        if (actorEmail == null || reviewLikeRepository == null) {
+            return ApiResponse.ok("Liked review IDs", List.of());
+        }
+        List<Long> ids = reviewLikeRepository.findByUserEmailIgnoreCase(actorEmail).stream()
+                .map(com.example.myfullstackapp.entity.ReviewLike::getReviewId)
+                .toList();
+        return ApiResponse.ok("Liked review IDs", ids);
+    }
+
     @PostMapping("/{id}/like")
     @Transactional
-    public ApiResponse<Review> likeReview(@PathVariable Long id) {
+    public ApiResponse<Review> likeReview(
+            @PathVariable Long id,
+            @RequestParam(required = false) String email,
+            Authentication authentication
+    ) {
         Review review = reviewRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đánh giá #" + id));
+        String actorEmail = resolveActorEmail(email, authentication);
         int current = review.getLikesCount() != null ? review.getLikesCount() : 0;
-        review.setLikesCount(current + 1);
+        if (actorEmail != null && reviewLikeRepository != null) {
+            if (!reviewLikeRepository.existsByReviewIdAndUserEmailIgnoreCase(id, actorEmail)) {
+                reviewLikeRepository.save(com.example.myfullstackapp.entity.ReviewLike.builder()
+                        .reviewId(id)
+                        .userEmail(actorEmail)
+                        .createdAt(LocalDateTime.now())
+                        .build());
+                review.setLikesCount(current + 1);
+            }
+        } else {
+            review.setLikesCount(current + 1);
+        }
         Review saved = reviewRepository.save(review);
         return ApiResponse.ok("Đã thích đánh giá!", saved);
     }
 
     @PostMapping("/{id}/unlike")
     @Transactional
-    public ApiResponse<Review> unlikeReview(@PathVariable Long id) {
+    public ApiResponse<Review> unlikeReview(
+            @PathVariable Long id,
+            @RequestParam(required = false) String email,
+            Authentication authentication
+    ) {
         Review review = reviewRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đánh giá #" + id));
+        String actorEmail = resolveActorEmail(email, authentication);
         int current = review.getLikesCount() != null ? review.getLikesCount() : 0;
-        review.setLikesCount(Math.max(0, current - 1));
+        if (actorEmail != null && reviewLikeRepository != null) {
+            var existing = reviewLikeRepository.findByReviewIdAndUserEmailIgnoreCase(id, actorEmail);
+            if (existing.isPresent()) {
+                reviewLikeRepository.delete(existing.get());
+                review.setLikesCount(Math.max(0, current - 1));
+            }
+        } else {
+            review.setLikesCount(Math.max(0, current - 1));
+        }
         Review saved = reviewRepository.save(review);
         return ApiResponse.ok("Đã hủy thích đánh giá!", saved);
+    }
+
+    private String resolveActorEmail(String email, Authentication authentication) {
+        if (authentication != null && authentication.isAuthenticated()
+                && authentication.getName() != null
+                && !"anonymousUser".equalsIgnoreCase(authentication.getName())) {
+            return authentication.getName().trim().toLowerCase(Locale.ROOT);
+        }
+        if (email != null && !email.isBlank()) {
+            return email.trim().toLowerCase(Locale.ROOT);
+        }
+        return null;
     }
 
     @lombok.Data

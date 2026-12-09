@@ -42,6 +42,9 @@ public class OrderController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.repository.WarehouseOrderQuery warehouseOrderQuery;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.OrderDeliverySyncService deliverySyncService;
+
     private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
 
 
@@ -370,6 +373,13 @@ public class OrderController {
             }
         }
         Order saved = orderRepository.save(order);
+        if ("DELIVERED".equals(newStatus) && deliverySyncService != null) {
+            try {
+                deliverySyncService.syncCustomerDelivered(saved);
+            } catch (Exception e) {
+                log.warn("Non-fatal error syncing DELIVERED state for order #{}: {}", saved.getOrderCode(), e.getMessage());
+            }
+        }
         if ("PAID".equals(newStatus) || "DELIVERED".equals(newStatus)
                 || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
             loyaltyService.awardOrderPoints(

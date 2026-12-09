@@ -34,12 +34,13 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { catalogService } from "@/services/catalog.service";
 import { loyaltyService } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
+import { useAddressBookStore } from "@/stores/address-book-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
@@ -81,13 +82,20 @@ function CartContent() {
   const router = useRouter();
   const { user } = useAuthStore();
   const { items, updateQty, removeItem, clearCart, getSubtotal } = useCartStore();
+  const { addresses, syncUser: syncAddressBook, addAddress } = useAddressBookStore();
   const { addNotification } = useNotificationStore();
+  const [hasMounted, setHasMounted] = useState(false);
 
-  // Sync isolated cart whenever logged in user changes or logs out
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+
+  // Sync isolated cart & address book whenever logged in user changes or logs out
   useEffect(() => {
     const owner = user?.id ? `user:${user.id}` : user?.email ? `email:${user.email}` : "guest";
     useCartStore.getState().syncUser(owner);
-  }, [user?.id, user?.email]);
+    syncAddressBook(owner);
+  }, [user?.id, user?.email, syncAddressBook]);
 
   const stepParam = searchParams.get("step");
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(() => {
@@ -102,9 +110,30 @@ function CartContent() {
   }, [stepParam]);
 
   // Shipping & Receiver info (Step 2)
-  const [receiverName, setReceiverName] = useState(user?.name || "Lê Quang Minh");
-  const [receiverPhone, setReceiverPhone] = useState(user?.phone || "0988 776 655");
-  const [receiverAddress, setReceiverAddress] = useState(user?.address || "Số 123 Cầu Giấy, Hà Nội");
+  const [receiverName, setReceiverName] = useState(user?.name || "");
+  const [receiverPhone, setReceiverPhone] = useState(user?.phone || "");
+  const [receiverAddress, setReceiverAddress] = useState(user?.address || "");
+  const hasAutoFilledAddressRef = useRef(false);
+
+  useEffect(() => {
+    hasAutoFilledAddressRef.current = false;
+  }, [user?.id, user?.email]);
+
+  useEffect(() => {
+    const defaultAddr = addresses.find((a) => a.isDefault) || addresses[0];
+    if (defaultAddr && !hasAutoFilledAddressRef.current) {
+      hasAutoFilledAddressRef.current = true;
+      setReceiverName((prev) => (!prev || prev === (user?.name || "") ? defaultAddr.receiverName : prev));
+      setReceiverPhone((prev) => (!prev || prev === (user?.phone || "") ? defaultAddr.receiverPhone : prev));
+      setReceiverAddress((prev) => (!prev || prev === (user?.address || "") ? defaultAddr.address : prev));
+      return;
+    }
+    if (user) {
+      setReceiverName((prev) => prev || user.name || "");
+      setReceiverPhone((prev) => prev || user.phone || "");
+      setReceiverAddress((prev) => prev || user.address || "");
+    }
+  }, [addresses, user]);
   const [deliverySlot, setDeliverySlot] = useState("all_day");
   const [deliveryNote, setDeliveryNote] = useState("Gọi điện trước khi giao 15 phút.");
 
@@ -482,6 +511,16 @@ function CartContent() {
     }
   }
 
+  if (!hasMounted) {
+    return (
+      <div className="bg-[#FBF9F5] text-[#16261E] min-h-screen py-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 p-12 text-center text-xs text-gray-400">
+          Đang tải giỏ hàng...
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-[#FBF9F5] text-[#16261E] min-h-screen py-8">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
@@ -853,6 +892,52 @@ function CartContent() {
 
               {/* Delivery Details Form */}
               <div className="space-y-4">
+                {addresses.length > 0 && (
+                  <div className="space-y-2 p-3.5 rounded-2xl bg-[#FBF9F5] border border-[#E4DFD5]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#16261E]">Chọn nhanh từ Sổ địa chỉ đã lưu:</span>
+                      <Link href="/dashboard/customer?tab=profile" className="text-[11px] font-semibold text-emerald-700 hover:underline">
+                        Quản lý sổ địa chỉ →
+                      </Link>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {addresses.map((addr) => {
+                        const isMatched =
+                          receiverAddress.trim() === addr.address.trim() &&
+                          receiverPhone.trim() === addr.receiverPhone.trim();
+                        return (
+                          <button
+                            key={addr.id}
+                            type="button"
+                            onClick={() => {
+                              setReceiverName(addr.receiverName);
+                              setReceiverPhone(addr.receiverPhone);
+                              setReceiverAddress(addr.address);
+                              toast.info(`Đã chọn địa chỉ: ${addr.label}`);
+                            }}
+                            className={cn(
+                              "px-3 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer",
+                              isMatched
+                                ? "bg-emerald-50 border-emerald-600 text-emerald-950 font-semibold"
+                                : "bg-white border-stone-200 hover:border-emerald-400 text-stone-700"
+                            )}
+                          >
+                            <div className="font-bold flex items-center gap-1.5">
+                              <span>{addr.label}</span>
+                              {addr.isDefault && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-700 text-white">Mặc định</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-stone-500 truncate max-w-[240px]">
+                              {addr.receiverName} · {addr.address}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-gray-700">Họ và tên người nhận *</label>
@@ -888,7 +973,29 @@ function CartContent() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700">Địa chỉ giao hàng chi tiết *</label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-gray-700">Địa chỉ giao hàng chi tiết *</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!receiverName.trim() || !receiverPhone.trim() || !receiverAddress.trim()) {
+                          toast.error("Vui lòng nhập đủ tên, SĐT và địa chỉ trước khi lưu.");
+                          return;
+                        }
+                        addAddress({
+                          label: addresses.length === 0 ? "Nhà riêng" : `Địa chỉ ${addresses.length + 1}`,
+                          receiverName: receiverName.trim(),
+                          receiverPhone: receiverPhone.trim(),
+                          address: receiverAddress.trim(),
+                          isDefault: addresses.length === 0,
+                        });
+                        toast.success("Đã lưu địa chỉ vào Sổ địa chỉ tài khoản.");
+                      }}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      + Lưu vào Sổ địa chỉ
+                    </button>
+                  </div>
                   <div className="relative">
                     <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-gray-400">
                       <MapPin size={16} />

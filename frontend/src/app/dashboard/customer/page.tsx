@@ -17,6 +17,7 @@ import {
   Eye,
   EyeOff,
   Gift,
+  Heart,
   Info,
   KeyRound,
   Lock,
@@ -24,6 +25,7 @@ import {
   MapPin,
   Package,
   Phone,
+  Printer,
   QrCode,
   Receipt,
   RefreshCw,
@@ -53,20 +55,24 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { getApiErrorMessage } from "@/lib/api";
 import { authService } from "@/services/auth.service";
-import { catalogService, type ApiOrder } from "@/services/catalog.service";
+import { catalogService, type ApiOrder, type OrderJourney } from "@/services/catalog.service";
 import { OrderChatDrawer } from "@/features/order-chat/OrderChatDrawer";
 import { OrderDisputeModal } from "@/features/order-chat/OrderDisputeModal";
 import { CustomerMessagesPanel } from "@/features/order-chat/CustomerMessagesPanel";
+import { FarmProfileModal } from "@/components/farm/farm-profile-modal";
 import { orderChatService } from "@/services/order-chat.service";
 import { loyaltyService, type LoyaltyProfile } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { reviewService } from "@/services/review.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
+import { useWishlistStore } from "@/stores/wishlist-store";
+import { useAddressBookStore } from "@/stores/address-book-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 import { compressAvatarImage, formatBytes } from "@/utils/image-compress";
+import { printOrderReceipt } from "@/utils/print-order-receipt";
 
 type OrderItem = {
   name: string;
@@ -414,19 +420,42 @@ function CustomerDashboardContent() {
   const searchParams = useSearchParams();
   const { user, updateUser } = useAuthStore();
   const { addItem } = useCartStore();
+  const { items: wishlistItems, syncUser: syncWishlist, removeFavorite } = useWishlistStore();
+  const {
+    addresses,
+    syncUser: syncAddressBook,
+    addAddress,
+    removeAddress,
+    setDefaultAddress,
+  } = useAddressBookStore();
   const { notifications, addNotification, markAsRead, markAllAsRead, deleteNotification } = useNotificationStore();
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    const owner = user?.id ? `user:${user.id}` : user?.email ? `email:${user.email}` : "guest";
+    syncWishlist(owner);
+    syncAddressBook(owner);
+  }, [user?.id, user?.email, syncWishlist, syncAddressBook]);
 
   const tabParam = searchParams.get("tab");
   const orderParam = searchParams.get("order");
 
-  type TabType = "orders" | "messages" | "profile" | "password" | "vouchers" | "notifications" | "points";
+  type TabType =
+    | "orders"
+    | "messages"
+    | "favorites"
+    | "profile"
+    | "password"
+    | "vouchers"
+    | "notifications"
+    | "points";
 
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (
       tabParam === "profile" ||
       tabParam === "password" ||
       tabParam === "vouchers" ||
+      tabParam === "favorites" ||
       tabParam === "notifications" ||
       tabParam === "points" ||
       tabParam === "messages"
@@ -435,6 +464,13 @@ function CustomerDashboardContent() {
     }
     return "orders";
   });
+
+  const [selectedFarmName, setSelectedFarmName] = useState<string | null>(null);
+  const [selectedOrderJourney, setSelectedOrderJourney] = useState<OrderJourney | null>(null);
+  const [newAddrLabel, setNewAddrLabel] = useState("");
+  const [newAddrReceiver, setNewAddrReceiver] = useState("");
+  const [newAddrPhone, setNewAddrPhone] = useState("");
+  const [newAddrDetail, setNewAddrDetail] = useState("");
 
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
 
@@ -460,6 +496,25 @@ function CustomerDashboardContent() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [usedVoucherCodes, setUsedVoucherCodes] = useState<string[]>([]);
   const [isUpdatingOrderStatus, setIsUpdatingOrderStatus] = useState(false);
+
+  useEffect(() => {
+    if (!selectedOrder?.id) {
+      setSelectedOrderJourney(null);
+      return;
+    }
+    let cancelled = false;
+    catalogService
+      .getOrderJourney(selectedOrder.id, selectedOrder.receiverPhone)
+      .then((res) => {
+        if (!cancelled) setSelectedOrderJourney(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedOrderJourney(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOrder?.id, selectedOrder?.receiverPhone]);
 
   // Avatar upload & client-side compression state
   const [avatarPreview, setAvatarPreview] = useState<string | null>(user?.avatarUrl || null);
@@ -691,6 +746,7 @@ function CustomerDashboardContent() {
       tabParam === "profile" ||
       tabParam === "password" ||
       tabParam === "vouchers" ||
+      tabParam === "favorites" ||
       tabParam === "notifications" ||
       tabParam === "points" ||
       tabParam === "messages" ||
@@ -821,6 +877,7 @@ function CustomerDashboardContent() {
 
   // SHOPEE-STYLE: Chat với Shop & Yêu cầu Trả hàng / Hoàn tiền
   const [chatOrder, setChatOrder] = useState<ApiOrder | null>(null);
+  const [chatInitialChannel, setChatInitialChannel] = useState<"SHOP" | "ADMIN" | "DELIVERY" | undefined>(undefined);
   const [disputeOrder, setDisputeOrder] = useState<ApiOrder | null>(null);
 
   useEffect(() => {
@@ -1283,10 +1340,17 @@ function CustomerDashboardContent() {
   const [voucherFilter, setVoucherFilter] = useState<"ALL" | "ACTIVE" | "SHIPPING" | "DISCOUNT">("ALL");
 
   // Profile form state
-  const [fullName, setFullName] = useState(user?.name || "Lê Quang Minh");
-  const [phone, setPhone] = useState("0988 776 655");
-  const [address, setAddress] = useState("Số 123 Cầu Giấy, Hà Nội");
+  const [fullName, setFullName] = useState(user?.name || "");
+  const [phone, setPhone] = useState(user?.phone || "");
+  const [address, setAddress] = useState(user?.address || "");
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  useEffect(() => {
+    const defaultAddr = addresses.find((a) => a.isDefault) || addresses[0];
+    setFullName((prev) => prev || user?.name || "");
+    setPhone((prev) => prev || user?.phone || defaultAddr?.receiverPhone || "");
+    setAddress((prev) => prev || user?.address || defaultAddr?.address || "");
+  }, [user?.name, user?.phone, user?.address, addresses]);
 
   // Change Password form state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -1301,13 +1365,30 @@ function CustomerDashboardContent() {
   // Notifications filter
   const [notifFilter, setNotifFilter] = useState<"ALL" | "UNREAD" | "ORDER" | "VOUCHER" | "SEASON">("ALL");
 
-  function handleSaveProfile(e: React.FormEvent) {
+  async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
+    if (!fullName.trim()) {
+      toast.error("Vui lòng nhập họ và tên!");
+      return;
+    }
     setIsSavingProfile(true);
-    setTimeout(() => {
+    try {
+      const updated = await authService.updateProfile({
+        fullName: fullName.trim(),
+        phone: phone.trim() || undefined,
+        address: address.trim() || undefined,
+      });
+      updateUser({
+        name: updated.name,
+        phone: updated.phone,
+        address: updated.address,
+      });
+      toast.success("Đã cập nhật thông tin hồ sơ vào hệ thống!");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Không thể cập nhật thông tin hồ sơ."));
+    } finally {
       setIsSavingProfile(false);
-      toast.success("Đã cập nhật thông tin hồ sơ thành công!");
-    }, 600);
+    }
   }
 
   async function handleChangePassword(e: React.FormEvent) {
@@ -1445,9 +1526,23 @@ function CustomerDashboardContent() {
               <h1 className="font-serif text-lg sm:text-xl font-bold text-[#16261E]">
                 {user?.name || "Khách Hàng"}
               </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-amber-100/80 text-amber-900 border border-amber-300">
-                <Star size={11} className="fill-amber-600 text-amber-600" /> Hội Viên Vàng
-              </span>
+              {(() => {
+                const rawTier = (loyaltyProfile?.tier || "BRONZE").toUpperCase();
+                const tierLabel = `Hội Viên ${rawTier}`;
+                const tierStyle =
+                  rawTier === "DIAMOND"
+                    ? "bg-sky-50 text-sky-900 border-sky-300"
+                    : rawTier === "GOLD"
+                    ? "bg-amber-100/80 text-amber-900 border-amber-300"
+                    : rawTier === "SILVER"
+                    ? "bg-slate-100 text-slate-800 border-slate-300"
+                    : "bg-stone-100 text-stone-700 border-stone-300";
+                return (
+                  <span className={cn("inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold border", tierStyle)}>
+                    <Star size={11} className="fill-current" /> {tierLabel}
+                  </span>
+                );
+              })()}
             </div>
             <p className="text-xs text-stone-500 mt-1">
               {user?.email} · Khách hàng thân thiết AgriTrace
@@ -1563,6 +1658,24 @@ function CustomerDashboardContent() {
           <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-bold">
             {savedVouchers.filter((v) => v.status === "active").length}
           </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("favorites")}
+          className={cn(
+            "flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-t-xl transition-all border-b-2 whitespace-nowrap",
+            activeTab === "favorites"
+              ? "border-[#166534] text-[#16261E] bg-white"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
+          )}
+        >
+          <Heart size={16} className={activeTab === "favorites" ? "text-rose-600" : ""} />
+          <span>Yêu thích</span>
+          {wishlistItems.length > 0 && (
+            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+              {wishlistItems.length}
+            </span>
+          )}
         </button>
 
         <button
@@ -2276,7 +2389,10 @@ function CustomerDashboardContent() {
                       {/* FEATURE: Khiếu nại / Trả hàng (Shopee-style) */}
                       {order.refundStatus === "PENDING" ? (
                         <button
-                          onClick={() => setChatOrder({ ...order, orderCode: order.id, total: order.total } as unknown as ApiOrder)}
+                          onClick={() => {
+                            setChatInitialChannel("ADMIN");
+                            setChatOrder({ ...order, orderCode: order.id, total: order.total } as unknown as ApiOrder);
+                          }}
                           className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-amber-950 border border-amber-400 text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer animate-pulse"
                           title="Đang có yêu cầu hoàn tiền, bấm để xem chi tiết trao đổi"
                         >
@@ -2846,6 +2962,218 @@ function CustomerDashboardContent() {
               </button>
             </div>
           </form>
+
+          {/* Sổ địa chỉ nhận hàng */}
+          <div className="pt-6 border-t border-gray-100 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <MapPin size={15} className="text-emerald-700" />
+                  <span>Sổ Địa Chỉ Giao Hàng ({addresses.length})</span>
+                </h3>
+                <p className="text-xs text-gray-500">Lưu sẵn nhiều địa chỉ (Nhà riêng, Công ty...) để chọn nhanh khi thanh toán ở Giỏ hàng.</p>
+              </div>
+            </div>
+
+            {addresses.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {addresses.map((addr) => (
+                  <div
+                    key={addr.id}
+                    className={cn(
+                      "p-3.5 rounded-2xl border space-y-1.5",
+                      addr.isDefault ? "bg-emerald-50/50 border-emerald-300" : "bg-gray-50/60 border-gray-200"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-gray-900">{addr.label}</span>
+                      {addr.isDefault ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold">Mặc định</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDefaultAddress(addr.id)}
+                          className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                        >
+                          Đặt mặc định
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-gray-700 font-medium">{addr.receiverName} · {addr.receiverPhone}</p>
+                    <p className="text-gray-500">{addr.address}</p>
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          removeAddress(addr.id);
+                          toast.info("Đã xóa địa chỉ khỏi sổ.");
+                        }}
+                        className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Xóa địa chỉ
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+              <div className="font-semibold text-stone-800">Thêm địa chỉ mới vào sổ:</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  value={newAddrLabel}
+                  onChange={(e) => setNewAddrLabel(e.target.value)}
+                  placeholder="Nhãn (VD: Nhà riêng, Công ty)"
+                  className="h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+                <input
+                  type="text"
+                  value={newAddrReceiver}
+                  onChange={(e) => setNewAddrReceiver(e.target.value)}
+                  placeholder="Họ tên người nhận"
+                  className="h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+                <input
+                  type="tel"
+                  value={newAddrPhone}
+                  onChange={(e) => setNewAddrPhone(e.target.value)}
+                  placeholder="Số điện thoại"
+                  className="h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={newAddrDetail}
+                  onChange={(e) => setNewAddrDetail(e.target.value)}
+                  placeholder="Địa chỉ chi tiết (số nhà, đường, phường/xã, quận/huyện)..."
+                  className="flex-1 h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newAddrReceiver.trim() || !newAddrPhone.trim() || !newAddrDetail.trim()) {
+                      toast.error("Vui lòng nhập đầy đủ người nhận, SĐT và địa chỉ.");
+                      return;
+                    }
+                    addAddress({
+                      label: newAddrLabel.trim() || `Địa chỉ ${addresses.length + 1}`,
+                      receiverName: newAddrReceiver.trim(),
+                      receiverPhone: newAddrPhone.trim(),
+                      address: newAddrDetail.trim(),
+                      isDefault: addresses.length === 0,
+                    });
+                    setNewAddrLabel("");
+                    setNewAddrReceiver("");
+                    setNewAddrPhone("");
+                    setNewAddrDetail("");
+                    toast.success("Đã lưu địa chỉ mới.");
+                  }}
+                  className="px-4 h-9 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold shrink-0 cursor-pointer"
+                >
+                  + Thêm vào sổ
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB: SẢN PHẨM YÊU THÍCH (WISHLIST)                        */}
+      {/* ========================================================= */}
+      {activeTab === "favorites" && (
+        <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-xs space-y-5 animate-fade-in-up">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-gray-100">
+            <div>
+              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                <Heart size={18} className="text-rose-600 fill-rose-600" />
+                <span>Nông Sản Yêu Thích ({wishlistItems.length})</span>
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Danh sách nông sản bạn đã đánh dấu yêu thích để theo dõi mùa vụ và đặt mua nhanh.
+              </p>
+            </div>
+            <Link
+              href="/products"
+              className="px-4 py-2 rounded-xl bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-xs font-semibold border border-emerald-200 self-start sm:self-auto"
+            >
+              Khám phá thêm sản phẩm →
+            </Link>
+          </div>
+
+          {wishlistItems.length === 0 ? (
+            <div className="py-12 text-center space-y-2 text-xs text-gray-500">
+              <p className="font-semibold text-gray-800">Bạn chưa lưu sản phẩm yêu thích nào.</p>
+              <p>Bấm vào biểu tượng trái tim trên thẻ nông sản ở Cửa hàng để lưu lại tại đây.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {wishlistItems.map((fav) => (
+                <div key={fav.id} className="rounded-2xl border border-stone-200 p-3.5 space-y-3 bg-[#FBF9F5]/60">
+                  <div className="flex items-start gap-3">
+                    <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-stone-100 shrink-0">
+                      <Image
+                        src={fav.image || "/images/products/xa-lach.jpg"}
+                        alt={fav.name}
+                        fill
+                        className="object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-sm text-gray-900 truncate">{fav.name}</div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFarmName(fav.farm)}
+                        className="text-[11px] text-emerald-700 hover:underline truncate block max-w-full cursor-pointer text-left"
+                      >
+                        {fav.farm}
+                      </button>
+                      <div className="text-xs font-extrabold text-emerald-800 font-mono mt-1">
+                        {fav.price.toLocaleString("vi-VN")} đ / {fav.unit}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        addItem(
+                          {
+                            id: fav.id,
+                            name: fav.name,
+                            price: fav.price,
+                            unit: fav.unit,
+                            farm: fav.farm,
+                            cert: fav.cert,
+                            image: fav.image,
+                            batchCode: fav.batchCode,
+                          },
+                          1
+                        );
+                        toast.success(`Đã thêm ${fav.name} vào giỏ hàng!`);
+                      }}
+                      className="flex-1 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      + Thêm vào giỏ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeFavorite(fav.id);
+                        toast.info(`Đã bỏ ${fav.name} khỏi yêu thích.`);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-stone-200 hover:bg-rose-50 hover:text-rose-700 text-xs font-semibold cursor-pointer"
+                    >
+                      Bỏ thích
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -2990,7 +3318,7 @@ function CustomerDashboardContent() {
                 Hạng hội viên AgriClub của bạn
               </span>
               <h2 className="text-2xl font-extrabold mt-0.5 flex items-center gap-2">
-                Hội Viên {loyaltyProfile?.tier || "Vàng"} ({loyaltyProfile?.pointsMultiplier ? `${loyaltyProfile.pointsMultiplier}x` : "1.5x"} Điểm)
+                Hội Viên {(loyaltyProfile?.tier || "BRONZE").toUpperCase()} ({loyaltyProfile?.pointsMultiplier ? `${loyaltyProfile.pointsMultiplier}x` : "1.0x"} Điểm)
               </h2>
               <p className="text-xs text-amber-100 mt-1">
                 Tổng chi tiêu tích lũy: <strong>{(loyaltyProfile?.totalSpent ?? 0).toLocaleString("vi-VN")} đ</strong>
@@ -3251,10 +3579,22 @@ function CustomerDashboardContent() {
                     <span>1. Nông dân / HTX</span>
                   </div>
                   <p className="text-[11px] text-gray-500 leading-tight">
-                    Thu hoạch nông sản sáng sớm, kiểm định dư lượng và cấp mã lô <strong>#{selectedOrder.lotCode}</strong>.
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedFarmName(
+                          selectedOrderJourney?.farm?.farmName || selectedOrder.items?.[0]?.origin || null
+                        )
+                      }
+                      className="font-bold text-emerald-800 hover:underline cursor-pointer text-left"
+                    >
+                      {selectedOrderJourney?.farm?.farmName || selectedOrder.items?.[0]?.origin || "Nông trại liên kết"}
+                    </button>
+                    {selectedOrderJourney?.farm?.province ? ` (${selectedOrderJourney.farm.province})` : ""} · Lô{" "}
+                    <strong>#{selectedOrder.lotCode}</strong>
                   </p>
                   <span className="inline-block text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                    Chuẩn VietGAP/GlobalGAP
+                    {selectedOrderJourney?.farm?.certStandard || "Chuẩn VietGAP/GlobalGAP"}
                   </span>
                 </div>
 
@@ -3262,13 +3602,27 @@ function CustomerDashboardContent() {
                 <div className="p-3 rounded-xl bg-white border border-gray-100 shadow-2xs space-y-1">
                   <div className="flex items-center gap-1.5 font-bold text-indigo-900">
                     <Warehouse size={13} className="text-indigo-600 shrink-0" />
-                    <span>2. Kho lạnh trung tâm</span>
+                    <span>2. Kho lạnh chuẩn bị</span>
                   </div>
                   <p className="text-[11px] text-gray-500 leading-tight">
-                    Sơ chế, đóng gói túi màng khí thở ở 2°C - 5°C, niêm phong tem QR và xuất kho.
+                    <strong>{selectedOrderJourney?.warehouse?.warehouseName || "Kho trung tâm AgriTrace"}</strong>
+                    {selectedOrderJourney?.warehouse?.warehouseLocation
+                      ? ` (${selectedOrderJourney.warehouse.warehouseLocation})`
+                      : ""}
+                    {selectedOrderJourney?.warehouse?.preparationStatus
+                      ? ` · Trạng thái: ${selectedOrderJourney.warehouse.preparationStatus}`
+                      : ""}
                   </p>
                   <span className="inline-block text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                    Bảo quản lạnh 2-5°C
+                    {selectedOrderJourney?.warehouse?.latestSensorTempC != null
+                      ? `Cảm biến kho ${selectedOrderJourney.warehouse.latestSensorTempC}°C${
+                          selectedOrderJourney.warehouse.latestSensorHumidity != null
+                            ? ` / ${selectedOrderJourney.warehouse.latestSensorHumidity}%`
+                            : ""
+                        }`
+                      : selectedOrderJourney?.warehouse?.targetTempC != null
+                      ? `Mục tiêu ${selectedOrderJourney.warehouse.targetTempC}°C`
+                      : "Bảo quản lạnh 2-5°C"}
                   </span>
                 </div>
 
@@ -3276,13 +3630,30 @@ function CustomerDashboardContent() {
                 <div className="p-3 rounded-xl bg-white border border-gray-100 shadow-2xs space-y-1">
                   <div className="flex items-center gap-1.5 font-bold text-blue-900">
                     <Truck size={13} className="text-blue-600 shrink-0" />
-                    <span>3. Xe lạnh vận chuyển</span>
+                    <span>3. Xe lạnh Distributor</span>
                   </div>
                   <p className="text-[11px] text-gray-500 leading-tight">
-                    Tài xế <strong>{selectedOrder.driverName || "Nguyễn Văn Thắng"}</strong> ({selectedOrder.driverPhone || "0912.888.777"}) giao tận tay và đối soát thu tiền COD.
+                    {selectedOrderJourney?.distributor?.driverName || selectedOrder.driverName ? (
+                      <>
+                        Tài xế{" "}
+                        <strong>{selectedOrderJourney?.distributor?.driverName || selectedOrder.driverName}</strong>
+                        {(selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone)
+                          ? ` (${selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone})`
+                          : ""}
+                        {selectedOrderJourney?.distributor?.vehicleNumber
+                          ? ` · Xe ${selectedOrderJourney.distributor.vehicleNumber}`
+                          : ""}
+                      </>
+                    ) : (
+                      "Đang chờ Kho bàn giao & điều phối tài xế xe lạnh"
+                    )}
                   </p>
                   <span className="inline-block text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
-                    Thùng xe lạnh 4.2°C
+                    {selectedOrderJourney?.distributor?.temperatureC != null
+                      ? `Thùng xe ${selectedOrderJourney.distributor.temperatureC}°C`
+                      : selectedOrderJourney?.distributor?.shipmentCode
+                      ? `Chuyến #${selectedOrderJourney.distributor.shipmentCode}`
+                      : "Chưa xuất chuyến"}
                   </span>
                 </div>
 
@@ -3367,27 +3738,96 @@ function CustomerDashboardContent() {
                     <span>Tài xế xe lạnh phụ trách</span>
                   </span>
                   <span className="text-[11px] font-semibold text-blue-800 bg-blue-100/70 px-2 py-0.5 rounded">
-                    AgriCold Fleet
+                    {selectedOrderJourney?.distributor?.shipmentCode
+                      ? `Chuyến #${selectedOrderJourney.distributor.shipmentCode}`
+                      : "AgriCold Fleet"}
                   </span>
                 </div>
                 <div className="space-y-0.5 pt-1">
-                  <p className="font-bold text-gray-900">{selectedOrder.driverName || "Nguyễn Văn Thắng"}</p>
-                  <p className="text-gray-500">Đội xe: AgriCold Hà Nội (Thùng bảo quản 2°C - 5°C)</p>
-                  <p className="text-gray-500">Cảm biến IoT thùng xe: <strong>4.2°C (Đạt chuẩn VietGAP)</strong></p>
+                  <p className="font-bold text-gray-900">
+                    {selectedOrderJourney?.distributor?.driverName ||
+                      selectedOrder.driverName ||
+                      "Chưa phân công tài xế"}
+                  </p>
+                  <p className="text-gray-500">
+                    {selectedOrderJourney?.distributor?.vehicleNumber
+                      ? `Biển số xe: ${selectedOrderJourney.distributor.vehicleNumber}`
+                      : "Đội xe lạnh bảo quản 2°C - 5°C"}
+                  </p>
+                  <p className="text-gray-500">
+                    Cảm biến thùng xe:{" "}
+                    <strong>
+                      {selectedOrderJourney?.distributor?.temperatureC != null
+                        ? `${selectedOrderJourney.distributor.temperatureC}°C (Theo dõi từ Distributor)`
+                        : "Đang cập nhật khi xe xuất phát"}
+                    </strong>
+                  </p>
                 </div>
-                {selectedOrder.driverPhone && (
-                  <div className="pt-1">
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  {(selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone) && (
                     <a
-                      href={`tel:${selectedOrder.driverPhone}`}
+                      href={`tel:${selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone}`}
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 hover:bg-emerald-200 font-semibold transition-colors text-xs"
                     >
                       <Phone size={12} />
-                      <span>Gọi tài xế: {selectedOrder.driverPhone}</span>
+                      <span>
+                        Gọi tài xế: {selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone}
+                      </span>
                     </a>
-                  </div>
-                )}
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedOrder;
+                      setSelectedOrder(null);
+                      setChatInitialChannel("DELIVERY");
+                      setChatOrder({
+                        ...target,
+                        orderCode: target.id,
+                        total: target.total,
+                        driverName: selectedOrderJourney?.distributor?.driverName || target.driverName,
+                      } as unknown as ApiOrder);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-100 text-blue-800 hover:bg-blue-200 font-semibold transition-colors text-xs cursor-pointer"
+                  >
+                    <MessageSquare size={12} />
+                    <span>Nhắn tin Tài xế / Giao nhận</span>
+                  </button>
+                </div>
               </div>
             </div>
+
+            {selectedOrderJourney?.distributor?.trackingEvents &&
+              selectedOrderJourney.distributor.trackingEvents.length > 0 && (
+                <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-200/70 space-y-2 text-xs">
+                  <div className="font-bold text-blue-950 flex items-center justify-between">
+                    <span>Cập nhật điểm dừng thực tế từ Nhà vận chuyển (Distributor)</span>
+                    <span className="font-mono text-[11px] text-blue-700">
+                      {selectedOrderJourney.distributor.status || "LIVE"}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedOrderJourney.distributor.trackingEvents.slice(0, 4).map((ev, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-blue-100"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-gray-900 truncate">{ev.location}</div>
+                          {ev.note && <div className="text-[11px] text-gray-500 truncate">{ev.note}</div>}
+                        </div>
+                        <div className="text-right font-mono text-[11px] text-blue-800 shrink-0">
+                          {ev.temperatureC != null ? `${ev.temperatureC}°C` : ""}
+                          {ev.humidityPercent != null ? ` · ${ev.humidityPercent}%` : ""}
+                          <div className="text-[10px] text-gray-400">
+                            {ev.eventTime ? new Date(ev.eventTime).toLocaleString("vi-VN") : ""}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
             {/* Items in order */}
             <div className="space-y-3">
@@ -3599,6 +4039,18 @@ function CustomerDashboardContent() {
                   </button>
                 )
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = printOrderReceipt(selectedOrder, selectedOrderJourney);
+                  if (!ok) toast.error("Trình duyệt đã chặn cửa sổ in, vui lòng cho phép popup.");
+                }}
+                className="px-4 py-2 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer size={13} />
+                <span>In hóa đơn & biên bản</span>
+              </button>
 
               {/* FEATURE 3: Mua Lại Nhanh */}
               <button
@@ -4045,12 +4497,16 @@ function CustomerDashboardContent() {
       <OrderChatDrawer
         order={chatOrder}
         isOpen={Boolean(chatOrder)}
-        onClose={() => setChatOrder(null)}
+        onClose={() => {
+          setChatOrder(null);
+          setChatInitialChannel(undefined);
+        }}
         onOpenDispute={(ord) => {
           setDisputeOrder(ord);
         }}
         currentUserRole="CUSTOMER"
         currentUserName={user?.name || "Khách hàng"}
+        initialChannel={chatInitialChannel}
       />
 
       {/* SHOPEE-STYLE: Modal Yêu Cầu Trả Hàng / Hoàn Tiền */}
@@ -4074,6 +4530,11 @@ function CustomerDashboardContent() {
             setChatOrder((prev) => (prev ? { ...prev, ...updatedOrder } : null));
           }
         }}
+      />
+
+      <FarmProfileModal
+        farmName={selectedFarmName}
+        onClose={() => setSelectedFarmName(null)}
       />
     </div>
   );

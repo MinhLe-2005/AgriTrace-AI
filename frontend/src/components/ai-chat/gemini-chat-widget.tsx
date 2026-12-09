@@ -3,6 +3,7 @@
 import {
   AlertCircle,
   Bot,
+  Camera,
   Check,
   ChevronRight,
   ExternalLink,
@@ -21,8 +22,10 @@ import {
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
+import { compressAvatarImage } from "@/utils/image-compress";
 
 interface ActionLink {
   label: string;
@@ -33,6 +36,7 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   time?: string;
+  imageUrl?: string;
 }
 
 const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v4";
@@ -60,12 +64,12 @@ const INITIAL_MESSAGES: Message[] = [
 ];
 
 const SUGGESTIONS = [
+  "🥬 Hôm nay còn rau củ gì đang bán?",
+  "📦 Đơn hàng & điểm của tôi hiện tại?",
   "🛡️ Chính sách đổi trả 1-đổi-1 trong 24h?",
   "❄️ Phí ship xe lạnh, freeship & giờ giao?",
   "🔍 Cách quét QR GS1 kiểm định VietGAP?",
-  "💳 Thanh toán VietQR PayOS hay COD?",
   "👑 Hạng hội viên AgriClub & mã giảm giá?",
-  "🍓 Giá Dâu tây Mộc Châu & thực đơn món ngon?",
 ];
 
 interface GeminiChatWidgetProps {
@@ -82,13 +86,17 @@ export function GeminiChatWidget({
   onClose,
 }: GeminiChatWidgetProps) {
   const router = useRouter();
+  const user = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState("");
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [customKey, setCustomKey] = useState("");
   const [isClientLoaded, setIsClientLoaded] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // 1. Load saved messages & custom API Key from localStorage on client mount
   useEffect(() => {
@@ -112,11 +120,16 @@ export function GeminiChatWidget({
     }
   }, []);
 
-  // 2. Persist messages to localStorage whenever messages change
+  // 2. Persist messages to localStorage whenever messages change (omit large base64 images)
   useEffect(() => {
     if (isClientLoaded && typeof window !== "undefined" && messages.length > 0) {
       try {
-        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages));
+        const lightMessages = messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+          time: m.time,
+        }));
+        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(lightMessages));
       } catch (e) {
         console.error("Error saving chat history:", e);
       }
@@ -168,16 +181,46 @@ export function GeminiChatWidget({
     toast.info("Đã làm mới cuộc hội thoại.");
   };
 
+  async function handleImagePick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("Ảnh quá lớn! Vui lòng chọn ảnh dưới 10MB.");
+      return;
+    }
+    try {
+      const compressed = await compressAvatarImage(file, 960, 960, 0.8);
+      setAttachedImage(compressed.dataUrl);
+      toast.success("Đã đính kèm ảnh để AI Vision kiểm tra.");
+    } catch {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        setAttachedImage((ev.target?.result as string) || null);
+      };
+      reader.readAsDataURL(file);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
   const handleSend = async (textToSend?: string) => {
     const text = (textToSend || input).trim();
-    if (!text || loading) return;
+    const imageToSend = textToSend ? null : attachedImage;
+    if ((!text && !imageToSend) || loading) return;
 
     const now = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    const userMsg: Message = { role: "user", content: text, time: now };
+    const displayContent = text || "Kiểm tra giúp tôi chất lượng / độ tươi nông sản trong ảnh này nhé.";
+    const userMsg: Message = {
+      role: "user",
+      content: displayContent,
+      time: now,
+      imageUrl: imageToSend || undefined,
+    };
     const newHistory = [...messages, userMsg];
 
     setMessages(newHistory);
     setInput("");
+    if (!textToSend) setAttachedImage(null);
     setLoading(true);
 
     try {
@@ -185,8 +228,16 @@ export function GeminiChatWidget({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: newHistory.map((m) => ({ role: m.role, content: m.content })),
+          messages: newHistory.map((m) => ({
+            role: m.role,
+            content: m.content,
+            imageDataUrl: m.imageUrl,
+          })),
           apiKey: customKey || undefined,
+          authToken: accessToken || undefined,
+          userEmail: user?.email || undefined,
+          userName: user?.name || undefined,
+          imageDataUrl: imageToSend || undefined,
         }),
       });
 
@@ -224,18 +275,21 @@ export function GeminiChatWidget({
     }
   };
 
-  const formatMarkdown = (text: string) => {
+  const formatMarkdown = (text: string, isUser = false) => {
     const lines = text.split("\n");
     return lines.map((line, idx) => {
       const formattedLine = line
-        .replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-stone-900">$1</strong>')
+        .replace(
+          /\*\*(.*?)\*\*/g,
+          isUser ? '<strong class="font-bold text-white">$1</strong>' : '<strong class="font-bold text-stone-900">$1</strong>'
+        )
         .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[11px] font-mono border border-emerald-200">$1</code>');
       if (line.trim().startsWith("- ") || line.trim().startsWith("+ ") || line.trim().startsWith("* ")) {
         return (
           <div key={idx} className="flex items-start gap-2 ml-1 my-1">
-            <span className="text-emerald-600 text-xs mt-0.5 shrink-0">✦</span>
+            <span className={isUser ? "text-emerald-200 text-xs mt-0.5 shrink-0" : "text-emerald-600 text-xs mt-0.5 shrink-0"}>✦</span>
             <span
-              className="flex-1 text-[12.5px] leading-relaxed text-stone-800"
+              className={`flex-1 text-[12.5px] leading-relaxed ${isUser ? "text-white" : "text-stone-800"}`}
               dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^[-+*]\s/, "") }}
             />
           </div>
@@ -244,7 +298,7 @@ export function GeminiChatWidget({
       return (
         <p
           key={idx}
-          className="min-h-[1.25em] text-[12.5px] leading-relaxed text-stone-800"
+          className={`min-h-[1.25em] text-[12.5px] leading-relaxed ${isUser ? "text-white" : "text-stone-800"}`}
           dangerouslySetInnerHTML={{ __html: formattedLine }}
         />
       );
@@ -363,7 +417,16 @@ export function GeminiChatWidget({
                     : "bg-white text-stone-900 border border-stone-200/90 rounded-tl-xs shadow-2xs"
                 }`}
               >
-                <div className="space-y-1.5">{formatMarkdown(cleanText)}</div>
+                {m.imageUrl && (
+                  <div className="mb-2">
+                    <img
+                      src={m.imageUrl}
+                      alt="Ảnh đính kèm"
+                      className="max-h-40 rounded-xl object-cover border border-black/15"
+                    />
+                  </div>
+                )}
+                <div className="space-y-1.5">{formatMarkdown(cleanText, !isAssistant)}</div>
 
                 {/* ── Interactive Action Buttons (Sleek Modern 2-Column Grid) ── */}
                 {isAssistant && actions.length > 0 && (
@@ -613,27 +676,65 @@ export function GeminiChatWidget({
         </div>
       )}
 
+      {attachedImage && (
+        <div className="px-3.5 py-2 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={attachedImage}
+              alt="Ảnh sắp gửi"
+              className="w-10 h-10 rounded-lg object-cover border border-stone-300 shrink-0"
+            />
+            <span className="text-[11px] font-semibold text-emerald-900 truncate">
+              Đã đính kèm ảnh để AI Vision kiểm tra
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAttachedImage(null)}
+            className="text-xs px-2 py-1 rounded-lg text-stone-500 hover:bg-stone-200 cursor-pointer"
+          >
+            Bỏ ảnh
+          </button>
+        </div>
+      )}
+
       {/* ── Chat Input Bar (Modern Floating Luxe Input) ── */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           handleSend();
         }}
-        className="p-3 bg-white border-t border-stone-200/90 flex items-center gap-2.5 shrink-0 shadow-xs"
+        className="p-3 bg-white border-t border-stone-200/90 flex items-center gap-2 shrink-0 shadow-xs"
       >
+        <input
+          type="file"
+          ref={fileInputRef}
+          accept="image/*"
+          className="hidden"
+          onChange={handleImagePick}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={loading}
+          title="Gửi ảnh nông sản để AI Vision kiểm tra độ tươi"
+          className="w-10 h-10 flex items-center justify-center rounded-2xl border border-stone-200 bg-stone-50 hover:bg-emerald-50 text-stone-600 hover:text-emerald-800 transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+        >
+          <Camera size={16} />
+        </button>
         <div className="flex-1 flex items-center bg-stone-50 focus-within:bg-white border-2 border-stone-200 focus-within:border-emerald-600 rounded-2xl px-3.5 py-2 transition-all shadow-inner focus-within:ring-2 focus-within:ring-emerald-500/20">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Hỏi giá nông sản, chuẩn VietGAP, công thức..."
+            placeholder="Hỏi đơn hàng, tồn kho hôm nay hoặc gửi ảnh rau..."
             disabled={loading}
             className="w-full text-xs bg-transparent focus:outline-none text-stone-900 placeholder:text-stone-400 disabled:opacity-50 font-normal"
           />
         </div>
         <button
           type="submit"
-          disabled={!input.trim() || loading}
+          disabled={(!input.trim() && !attachedImage) || loading}
           className="w-10 h-10 flex items-center justify-center bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 active:scale-95 disabled:bg-stone-200 disabled:from-stone-200 disabled:to-stone-200 disabled:cursor-not-allowed text-white rounded-2xl transition-all shadow-md hover:shadow-lg shrink-0 cursor-pointer"
           title="Gửi câu hỏi"
         >
