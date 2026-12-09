@@ -44,7 +44,7 @@ export function subscribeToDistributorChanges(onChange: () => void) {
         buffer = messages.pop() ?? "";
         for (const message of messages) {
           const eventName = message.match(/^event:\s*(.+)$/m)?.[1]?.trim();
-          if (eventName === "shipment-change") onChange();
+          if (eventName === "shipment-change" || eventName === "notification") onChange();
         }
       }
     } catch (error) {

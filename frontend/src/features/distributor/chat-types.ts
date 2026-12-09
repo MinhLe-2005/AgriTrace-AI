@@ -7,6 +7,7 @@ export type DistributorChatMessage = {
   content: string;
   readByMe: boolean;
   sentAt: string;
+  clientMessageId?: string | null;
 };
 
 export type ShipmentConversation = {
