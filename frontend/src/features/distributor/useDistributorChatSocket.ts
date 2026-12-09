@@ -3,31 +3,22 @@
 import { Client, type IMessage, type StompSubscription } from "@stomp/stompjs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
+import type {
+  ChatConnectionState,
+  ChatConnectionStatus,
+  DistributorChatMessage,
+  SendMessagePayload,
+} from "@/features/distributor/chat-types";
+
+export type {
+  ChatConnectionState,
+  ChatConnectionStatus as DistributorChatConnectionStatus,
+  DistributorChatMessage,
+  SendMessagePayload,
+} from "@/features/distributor/chat-types";
 
 const HEARTBEAT_MS = 10_000;
 const RECONNECT_DELAY_MS = 3_000;
-
-export type DistributorChatMessage = {
-  id: string;
-  shipmentCode: string;
-  senderEmail: string;
-  senderName: string;
-  senderRole: "ADMIN" | "DISTRIBUTOR";
-  content: string;
-  readByMe: boolean;
-  sentAt: string;
-};
-
-export type DistributorChatConnectionStatus =
-  | "disconnected"
-  | "connecting"
-  | "connected"
-  | "reconnecting";
-
-type ConnectionSnapshot = {
-  status: DistributorChatConnectionStatus;
-  error: string | null;
-};
 
 type MessageHandler = (message: DistributorChatMessage) => void;
 
@@ -71,8 +62,8 @@ class DistributorChatSocketManager {
   private accessToken: string | undefined;
   private consumers = 0;
   private generation = 0;
-  private snapshot: ConnectionSnapshot = { status: "disconnected", error: null };
-  private readonly stateListeners = new Set<(next: ConnectionSnapshot) => void>();
+  private snapshot: ChatConnectionState = { status: "disconnected", error: null };
+  private readonly stateListeners = new Set<(next: ChatConnectionState) => void>();
   private readonly handlers = new Map<string, Map<symbol, MessageHandler>>();
   private readonly stompSubscriptions = new Map<string, StompSubscription>();
 
@@ -94,7 +85,7 @@ class DistributorChatSocketManager {
     if (accessToken && this.consumers > 0) this.connect();
   }
 
-  subscribeState(listener: (next: ConnectionSnapshot) => void) {
+  subscribeState(listener: (next: ChatConnectionState) => void) {
     this.stateListeners.add(listener);
     listener(this.snapshot);
     return () => this.stateListeners.delete(listener);
@@ -121,7 +112,7 @@ class DistributorChatSocketManager {
     };
   }
 
-  publish(shipmentCode: string, payload: { content: string; clientMessageId?: string }) {
+  publish(shipmentCode: string, payload: SendMessagePayload) {
     const code = cleanShipmentCode(shipmentCode);
     if (!code || !this.client?.connected) return false;
     try {
@@ -174,7 +165,7 @@ class DistributorChatSocketManager {
     client.activate();
   }
 
-  private deactivate(nextStatus: DistributorChatConnectionStatus) {
+  private deactivate(nextStatus: ChatConnectionStatus) {
     this.generation += 1;
     this.stompSubscriptions.forEach((subscription) => subscription.unsubscribe());
     this.stompSubscriptions.clear();
@@ -200,7 +191,7 @@ class DistributorChatSocketManager {
     return this.client === client && this.generation === generation;
   }
 
-  private setSnapshot(next: ConnectionSnapshot) {
+  private setSnapshot(next: ChatConnectionState) {
     this.snapshot = next;
     this.stateListeners.forEach((listener) => listener(next));
   }
@@ -224,7 +215,7 @@ export function useDistributorChatSocket({
   const accessToken = useAuthStore((state) => state.accessToken);
   const onMessageRef = useRef(onMessageReceived);
   const ownedSubscriptionsRef = useRef(new Map<string, Set<() => void>>());
-  const [connection, setConnection] = useState<ConnectionSnapshot>({ status: "disconnected", error: null });
+  const [connection, setConnection] = useState<ChatConnectionState>({ status: "disconnected", error: null });
   onMessageRef.current = onMessageReceived;
 
   useEffect(() => {
@@ -275,7 +266,7 @@ export function useDistributorChatSocket({
   );
 
   const publish = useCallback(
-    (code: string, payload: { content: string; clientMessageId?: string }) => socketManager.publish(code, payload),
+    (code: string, payload: SendMessagePayload) => socketManager.publish(code, payload),
     []
   );
 
