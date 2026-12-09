@@ -7,6 +7,7 @@ import lombok.Data;
 public class CreatePaymentLinkRequest {
     @NotBlank(message = "Mã đơn hàng không được để trống")
     private String orderCode;
+    private String phone;
     private String returnUrl;
     private String cancelUrl;
 }

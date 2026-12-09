@@ -1,5 +1,6 @@
 package com.example.myfullstackapp.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -60,6 +61,21 @@ public class Product {
 
     @Builder.Default
     private Integer stockLeft = 20;
+
+    @Column(name = "unit_weight_kg")
+    private Double unitWeightKg;
+
+    @Transient
+    private String stockSource;
+
+    @Transient
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    private Integer warehouseStockLeft;
+
+    public Integer getStockLeft() {
+        return warehouseStockLeft != null ? warehouseStockLeft : stockLeft;
+    }
 
     @Column(length = 64)
     private String batchCode;

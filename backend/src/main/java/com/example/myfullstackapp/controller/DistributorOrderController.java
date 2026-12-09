@@ -5,6 +5,7 @@ import com.example.myfullstackapp.dto.distributor.DistributorOrderPageResponse;
 import com.example.myfullstackapp.entity.Order;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.OrderRepository;
+import com.example.myfullstackapp.repository.WarehouseOrderQuery;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -25,6 +26,7 @@ import java.util.Locale;
 public class DistributorOrderController {
     private static final List<String> OPERATIONAL_STATUSES = List.of("CONFIRMED", "PENDING", "PAID", "PROCESSING", "SHIPPING", "DELIVERED", "COMPLETED");
     private final OrderRepository orderRepository;
+    private final WarehouseOrderQuery warehouseOrders;
 
     @GetMapping
     public ApiResponse<DistributorOrderPageResponse> list(
@@ -41,7 +43,8 @@ public class DistributorOrderController {
         Page<Order> orders = orderRepository.findVisibleForDistributor(
                 allowedStatuses, isAdmin, actor(authentication), PageRequest.of(safePage, safeSize));
         return ApiResponse.ok("Distributor orders retrieved", new DistributorOrderPageResponse(
-                orders.getContent(), orders.getNumber(), orders.getSize(), orders.getTotalElements(), orders.getTotalPages()
+                orders.getContent(), orders.getNumber(), orders.getSize(), orders.getTotalElements(), orders.getTotalPages(),
+                warehouseOrders.preparation(orders.getContent().stream().map(Order::getOrderCode).toList())
         ));
     }
 

@@ -34,11 +34,13 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { catalogService } from "@/services/catalog.service";
+import { loyaltyService } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
+import { useAddressBookStore } from "@/stores/address-book-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
@@ -80,13 +82,20 @@ function CartContent() {
   const router = useRouter();
   const { user } = useAuthStore();
   const { items, updateQty, removeItem, clearCart, getSubtotal } = useCartStore();
+  const { addresses, syncUser: syncAddressBook, addAddress } = useAddressBookStore();
   const { addNotification } = useNotificationStore();
+  const [hasMounted, setHasMounted] = useState(false);
 
-  // Sync isolated cart whenever logged in user changes or logs out
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
+
+  // Sync isolated cart & address book whenever logged in user changes or logs out
   useEffect(() => {
     const owner = user?.id ? `user:${user.id}` : user?.email ? `email:${user.email}` : "guest";
     useCartStore.getState().syncUser(owner);
-  }, [user?.id, user?.email]);
+    syncAddressBook(owner);
+  }, [user?.id, user?.email, syncAddressBook]);
 
   const stepParam = searchParams.get("step");
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(() => {
@@ -101,9 +110,30 @@ function CartContent() {
   }, [stepParam]);
 
   // Shipping & Receiver info (Step 2)
-  const [receiverName, setReceiverName] = useState(user?.name || "Lê Quang Minh");
-  const [receiverPhone, setReceiverPhone] = useState(user?.phone || "0988 776 655");
-  const [receiverAddress, setReceiverAddress] = useState(user?.address || "Số 123 Cầu Giấy, Hà Nội");
+  const [receiverName, setReceiverName] = useState(user?.name || "");
+  const [receiverPhone, setReceiverPhone] = useState(user?.phone || "");
+  const [receiverAddress, setReceiverAddress] = useState(user?.address || "");
+  const hasAutoFilledAddressRef = useRef(false);
+
+  useEffect(() => {
+    hasAutoFilledAddressRef.current = false;
+  }, [user?.id, user?.email]);
+
+  useEffect(() => {
+    const defaultAddr = addresses.find((a) => a.isDefault) || addresses[0];
+    if (defaultAddr && !hasAutoFilledAddressRef.current) {
+      hasAutoFilledAddressRef.current = true;
+      setReceiverName((prev) => (!prev || prev === (user?.name || "") ? defaultAddr.receiverName : prev));
+      setReceiverPhone((prev) => (!prev || prev === (user?.phone || "") ? defaultAddr.receiverPhone : prev));
+      setReceiverAddress((prev) => (!prev || prev === (user?.address || "") ? defaultAddr.address : prev));
+      return;
+    }
+    if (user) {
+      setReceiverName((prev) => prev || user.name || "");
+      setReceiverPhone((prev) => prev || user.phone || "");
+      setReceiverAddress((prev) => prev || user.address || "");
+    }
+  }, [addresses, user]);
   const [deliverySlot, setDeliverySlot] = useState("all_day");
   const [deliveryNote, setDeliveryNote] = useState("Gọi điện trước khi giao 15 phút.");
 
@@ -114,19 +144,47 @@ function CartContent() {
   };
 
   // Payment method (Step 3) - Default payOS as recommended
-  const [paymentMethod, setPaymentMethod] = useState<"payos" | "vnpay" | "momo" | "cod" | "bank">("payos");
+  const [paymentMethod, setPaymentMethod] = useState<"payos" | "cod" | "bank">("payos");
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [showPayosModal, setShowPayosModal] = useState(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(1800); // 30 minutes = 1800s
+  const subtotal = getSubtotal();
   const [usedVoucherCodes, setUsedVoucherCodes] = useState<string[]>([]);
+  const [walletVouchers, setWalletVouchers] = useState<VoucherOption[]>(availableVouchers);
+  const [pointsMultiplier, setPointsMultiplier] = useState<number>(1.0);
 
   useEffect(() => {
-    catalogService
-      .getUsedVouchers(user?.email || "customer@gmail.com")
-      .then((used) => setUsedVoucherCodes(used))
-      .catch(() => {});
-  }, [user?.email]);
+    const email = user?.email || "customer@gmail.com";
+    Promise.all([
+      catalogService.getUsedVouchers(email).catch(() => []),
+      catalogService.getWalletVouchers(user?.email).catch(() => []),
+      catalogService.getVouchers(user?.email).catch(() => []),
+      loyaltyService.getLoyaltyMe(user?.email).catch(() => null),
+    ]).then(([used, wallet, activeVouchers, loyalty]) => {
+      setUsedVoucherCodes(used || []);
+      if (loyalty?.pointsMultiplier) {
+        setPointsMultiplier(loyalty.pointsMultiplier);
+      }
+      const map = new Map<string, VoucherOption>();
+      availableVouchers.forEach((v) => map.set(v.code.toUpperCase(), v));
+      [...(wallet || []), ...(activeVouchers || [])].forEach((av) => {
+        const cleanCode = av.code.toUpperCase();
+        const isShip = cleanCode.includes("SHIP");
+        const numDiscount = Number(String(av.discount || "").replace(/[^0-9]/g, "")) || (isShip ? 25000 : 10000);
+        const pctDiscount = String(av.discount || "").includes("%") ? Math.round((subtotal * numDiscount) / 100) : numDiscount;
+        const minNum = Number(String(av.minOrder || "0").replace(/[^0-9]/g, "")) || 0;
+        map.set(cleanCode, {
+          code: cleanCode,
+          title: av.ownerEmail ? `${av.title} (Voucher của bạn)` : av.title,
+          discount: pctDiscount,
+          type: isShip ? "freeship" : "discount",
+          minOrder: minNum,
+        });
+      });
+      setWalletVouchers(Array.from(map.values()));
+    });
+  }, [user?.email, subtotal]);
 
   useEffect(() => {
     if (!showPayosModal) return;
@@ -196,13 +254,12 @@ function CartContent() {
     return () => clearInterval(interval);
   }, [showPayosModal, completedOrderId, clearCart, router, addNotification]);
 
-  const subtotal = getSubtotal();
   const baseShippingFee = items.length > 0 ? 25000 : 0;
   const isFreeship = !!selectedFreeshipVoucher;
   const voucherDiscount = (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0) + (isFreeship ? baseShippingFee : 0);
   const shippingFee = isFreeship ? 0 : baseShippingFee;
   const total = Math.max(0, subtotal + (isFreeship ? 0 : baseShippingFee) - (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0));
-  const pointsEarned = Math.max(10, Math.round(total / 5000));
+  const pointsEarned = total > 0 ? Math.max(1, Math.round(Math.floor(total / 10000) * pointsMultiplier)) : 0;
 
   async function handleSelectVoucher(v: VoucherOption) {
     if (v.type === "freeship" && selectedFreeshipVoucher?.code === v.code) {
@@ -337,8 +394,9 @@ function CartContent() {
         discount: voucherDiscount,
         total,
         pointsAwarded: pointsEarned,
-        lotCode: items[0]?.batchCode || "XL-2026-08",
+        lotCode: items.length && items.every(item => item.batchCode === items[0].batchCode) ? items[0].batchCode || undefined : undefined,
         items: items.map((it) => ({
+          productId: it.id,
           name: it.name,
           origin: it.farm,
           cert: it.cert,
@@ -388,23 +446,18 @@ function CartContent() {
           setShowPayosModal(true);
           return;
         } catch {
-          const fallbackPayosData: PaymentLinkResponse = {
-            orderCode: code,
-            amount: total,
-            checkoutUrl: "",
-            qrCode: `https://img.vietqr.io/image/MB-0389926888-compact2.png?amount=${total}&addInfo=${encodeURIComponent(code)}&accountName=AGRITRACE%20VIETNAM`,
-            paymentLinkId: code,
-            status: "PENDING",
-            accountNumber: "0389926888",
-            accountName: "AGRITRACE VIETNAM CORP",
-            bankName: "MB Bank (Napas 24/7)",
-            bin: "970422",
-            description: code,
-          };
-          setPayosData(fallbackPayosData);
-          setShowPayosModal(true);
+          toast.error("Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
+          clearCart();
+          router.push(`/dashboard/customer?tab=orders&order=${code}`);
           return;
         }
+      }
+
+      if (paymentMethod === "bank") {
+        clearCart();
+        toast.info("Đơn đã được lưu và đang chờ đối soát chuyển khoản.");
+        router.push(`/dashboard/customer?tab=orders&order=${code}`);
+        return;
       }
 
       addNotification({
@@ -427,7 +480,11 @@ function CartContent() {
     setIsProcessingPayment(true);
     try {
       if (completedOrderId) {
-        await paymentService.simulatePaymentSuccess(completedOrderId);
+        const { status } = await paymentService.checkPaymentStatus(completedOrderId);
+        if (status !== "PAID") {
+          toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
+          return;
+        }
       }
       addNotification({
         id: `notif-paid-${completedOrderId}`,
@@ -454,30 +511,40 @@ function CartContent() {
     }
   }
 
+  if (!hasMounted) {
+    return (
+      <div className="bg-[#FBF9F5] text-[#16261E] min-h-screen py-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 p-12 text-center text-xs text-gray-400">
+          Đang tải giỏ hàng...
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-[#f8faf8] min-h-screen py-8">
+    <div className="bg-[#FBF9F5] text-[#16261E] min-h-screen py-8">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
         {/* ── Breadcrumb ── */}
-        <div className="flex items-center gap-2 text-xs text-gray-500">
-          <Link href="/" className="hover:text-emerald-700 transition-colors">
+        <div className="flex items-center gap-2 text-xs text-stone-500">
+          <Link href="/" className="hover:text-[#166534] transition-colors">
             Trang chủ
           </Link>
           <span>/</span>
-          <Link href="/products" className="hover:text-emerald-700 transition-colors">
+          <Link href="/products" className="hover:text-[#166534] transition-colors">
             Nông sản sạch
           </Link>
           <span>/</span>
-          <span className="font-semibold text-gray-800">Đặt hàng & Thanh toán</span>
+          <span className="font-semibold text-[#16261E]">Đặt hàng & Thanh toán</span>
         </div>
 
         {/* ── 3-Step Checkout Stepper Header ── */}
         {currentStep !== 4 && (
-          <div className="bg-white rounded-3xl p-4 sm:p-6 border border-gray-200/80 shadow-xs">
+          <div className="bento-card p-4 sm:p-6">
             <div className="flex items-center justify-between max-w-3xl mx-auto relative">
               {/* Stepper Connect Bar */}
-              <div className="absolute left-8 right-8 top-1/2 -translate-y-1/2 h-1 bg-gray-100 z-0">
+              <div className="absolute left-8 right-8 top-1/2 -translate-y-1/2 h-1 bg-[#E4DFD5] z-0">
                 <div
-                  className="h-full bg-emerald-600 transition-all duration-500"
+                  className="h-full bg-[#166534] transition-all duration-500"
                   style={{
                     width: currentStep === 1 ? "0%" : currentStep === 2 ? "50%" : "100%",
                   }}
@@ -487,24 +554,24 @@ function CartContent() {
               {/* Step 1 Pill */}
               <button
                 onClick={() => setCurrentStep(1)}
-                className="relative z-10 flex flex-col items-center gap-1.5 focus:outline-none"
+                className="relative z-10 flex flex-col items-center gap-1.5 focus:outline-none cursor-pointer"
               >
                 <div
                   className={cn(
-                    "w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center font-bold text-xs sm:text-sm transition-all shadow-xs",
+                    "w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center font-mono font-bold text-xs sm:text-sm transition-all shadow-xs",
                     currentStep === 1
-                      ? "bg-emerald-700 text-white ring-4 ring-emerald-100"
+                      ? "bg-[#16261E] text-amber-300 ring-4 ring-[#F3EFE6]"
                       : currentStep > 1
-                      ? "bg-emerald-600 text-white"
-                      : "bg-gray-100 text-gray-400 border border-gray-200"
+                      ? "bg-[#166534] text-white"
+                      : "bg-[#F3EFE6] text-stone-400 border border-[#E4DFD5]"
                   )}
                 >
-                  {currentStep > 1 ? <Check size={16} /> : "1"}
+                  {currentStep > 1 ? <Check size={16} /> : "01"}
                 </div>
                 <span
                   className={cn(
                     "text-xs font-bold transition-colors whitespace-nowrap",
-                    currentStep === 1 ? "text-emerald-800" : "text-gray-500"
+                    currentStep === 1 ? "text-[#16261E]" : "text-stone-500"
                   )}
                 >
                   1. Giỏ Hàng
@@ -517,24 +584,24 @@ function CartContent() {
                   if (items.length > 0) setCurrentStep(2);
                 }}
                 disabled={items.length === 0}
-                className="relative z-10 flex flex-col items-center gap-1.5 focus:outline-none"
+                className="relative z-10 flex flex-col items-center gap-1.5 focus:outline-none cursor-pointer"
               >
                 <div
                   className={cn(
-                    "w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center font-bold text-xs sm:text-sm transition-all shadow-xs",
+                    "w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center font-mono font-bold text-xs sm:text-sm transition-all shadow-xs",
                     currentStep === 2
-                      ? "bg-emerald-700 text-white ring-4 ring-emerald-100"
+                      ? "bg-[#16261E] text-amber-300 ring-4 ring-[#F3EFE6]"
                       : currentStep > 2
-                      ? "bg-emerald-600 text-white"
-                      : "bg-gray-100 text-gray-400 border border-gray-200"
+                      ? "bg-[#166534] text-white"
+                      : "bg-[#F3EFE6] text-stone-400 border border-[#E4DFD5]"
                   )}
                 >
-                  {currentStep > 2 ? <Check size={16} /> : "2"}
+                  {currentStep > 2 ? <Check size={16} /> : "02"}
                 </div>
                 <span
                   className={cn(
                     "text-xs font-bold transition-colors whitespace-nowrap",
-                    currentStep === 2 ? "text-emerald-800" : "text-gray-500"
+                    currentStep === 2 ? "text-[#16261E]" : "text-stone-500"
                   )}
                 >
                   2. Giao Hàng & Xe Lạnh
@@ -547,7 +614,7 @@ function CartContent() {
                   if (items.length > 0 && receiverAddress) setCurrentStep(3);
                 }}
                 disabled={items.length === 0}
-                className="relative z-10 flex flex-col items-center gap-1.5 focus:outline-none"
+                className="relative z-10 flex flex-col items-center gap-1.5 focus:outline-none cursor-pointer"
               >
                 <div
                   className={cn(
@@ -694,8 +761,8 @@ function CartContent() {
                     Mã ưu đãi áp dụng:
                   </span>
 
-                  <div className="space-y-1.5">
-                    {availableVouchers.map((v) => {
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {walletVouchers.map((v) => {
                       const isUsed = usedVoucherCodes.includes(v.code.toUpperCase());
                       const isChosen =
                         (v.type === "freeship" && selectedFreeshipVoucher?.code === v.code) ||
@@ -825,6 +892,52 @@ function CartContent() {
 
               {/* Delivery Details Form */}
               <div className="space-y-4">
+                {addresses.length > 0 && (
+                  <div className="space-y-2 p-3.5 rounded-2xl bg-[#FBF9F5] border border-[#E4DFD5]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#16261E]">Chọn nhanh từ Sổ địa chỉ đã lưu:</span>
+                      <Link href="/dashboard/customer?tab=profile" className="text-[11px] font-semibold text-emerald-700 hover:underline">
+                        Quản lý sổ địa chỉ →
+                      </Link>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {addresses.map((addr) => {
+                        const isMatched =
+                          receiverAddress.trim() === addr.address.trim() &&
+                          receiverPhone.trim() === addr.receiverPhone.trim();
+                        return (
+                          <button
+                            key={addr.id}
+                            type="button"
+                            onClick={() => {
+                              setReceiverName(addr.receiverName);
+                              setReceiverPhone(addr.receiverPhone);
+                              setReceiverAddress(addr.address);
+                              toast.info(`Đã chọn địa chỉ: ${addr.label}`);
+                            }}
+                            className={cn(
+                              "px-3 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer",
+                              isMatched
+                                ? "bg-emerald-50 border-emerald-600 text-emerald-950 font-semibold"
+                                : "bg-white border-stone-200 hover:border-emerald-400 text-stone-700"
+                            )}
+                          >
+                            <div className="font-bold flex items-center gap-1.5">
+                              <span>{addr.label}</span>
+                              {addr.isDefault && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-700 text-white">Mặc định</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-stone-500 truncate max-w-[240px]">
+                              {addr.receiverName} · {addr.address}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-gray-700">Họ và tên người nhận *</label>
@@ -860,7 +973,29 @@ function CartContent() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-gray-700">Địa chỉ giao hàng chi tiết *</label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-gray-700">Địa chỉ giao hàng chi tiết *</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!receiverName.trim() || !receiverPhone.trim() || !receiverAddress.trim()) {
+                          toast.error("Vui lòng nhập đủ tên, SĐT và địa chỉ trước khi lưu.");
+                          return;
+                        }
+                        addAddress({
+                          label: addresses.length === 0 ? "Nhà riêng" : `Địa chỉ ${addresses.length + 1}`,
+                          receiverName: receiverName.trim(),
+                          receiverPhone: receiverPhone.trim(),
+                          address: receiverAddress.trim(),
+                          isDefault: addresses.length === 0,
+                        });
+                        toast.success("Đã lưu địa chỉ vào Sổ địa chỉ tài khoản.");
+                      }}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      + Lưu vào Sổ địa chỉ
+                    </button>
+                  </div>
                   <div className="relative">
                     <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-gray-400">
                       <MapPin size={16} />
@@ -1069,18 +1204,6 @@ function CartContent() {
                       badge: "Khuyên dùng • Tự động",
                     },
                     {
-                      key: "vnpay",
-                      title: "Cổng Thanh Toán VNPay QR",
-                      desc: "Quét mã QR qua ứng dụng Ví VNPAY",
-                      badge: "Ví điện tử",
-                    },
-                    {
-                      key: "momo",
-                      title: "Ví Điện Tử MoMo",
-                      desc: "Thanh toán an toàn, tích lũy điểm thưởng MoMo",
-                      badge: "Ví điện tử",
-                    },
-                    {
                       key: "cod",
                       title: "Thanh Toán Khi Nhận Hàng (COD)",
                       desc: "Kiểm tra độ tươi ngon của nông sản rồi mới trả tiền",
@@ -1097,7 +1220,7 @@ function CartContent() {
                     return (
                       <div
                         key={pm.key}
-                        onClick={() => setPaymentMethod(pm.key as "payos" | "vnpay" | "momo" | "cod" | "bank")}
+                        onClick={() => setPaymentMethod(pm.key as "payos" | "cod" | "bank")}
                         className={cn(
                           "p-4 rounded-2xl border cursor-pointer transition-all space-y-1 relative",
                           isSelected
@@ -1347,7 +1470,7 @@ function CartContent() {
                   className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Sparkles size={15} />
-                  {isProcessingPayment ? "Đang xác thực giao dịch..." : "Đã Quét Mã & Thanh Toán Thành Công"}
+                  {isProcessingPayment ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
                 </button>
                 <div className="flex gap-2">
                   {payosData.checkoutUrl && (

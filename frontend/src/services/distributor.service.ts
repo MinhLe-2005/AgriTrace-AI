@@ -4,18 +4,48 @@ import type {
   CreateShipmentInput,
   DistributorDashboardStats,
   DistributorShipment,
+  OrderWarehousePreparation,
   ShipmentReceipt,
   ShipmentStatus,
   TrackingEvent,
 } from "@/features/distributor/types";
+import type { ApiOrder } from "@/services/catalog.service";
 
 type ApiPayload<T> = ApiResponse<T> | T;
+type OrderPage = {
+  content: ApiOrder[];
+  totalPages: number;
+  warehousePreparation: Record<string, OrderWarehousePreparation>;
+};
 
 function payload<T>(value: ApiPayload<T>) {
   return unpack(value);
 }
 
 export const distributorService = {
+  async getOrders() {
+    const getPage = async (page: number) => {
+      const { data } = await api.get<ApiPayload<OrderPage>>("/distributor/orders", {
+        params: { page, size: 100 },
+      });
+      return payload(data);
+    };
+    const first = await getPage(0);
+    const pages = [first];
+    for (let page = 1; page < first.totalPages; page++) {
+      pages.push(await getPage(page));
+    }
+    return {
+      orders: pages.flatMap((page) => page.content),
+      warehousePreparation: Object.assign({}, ...pages.map((page) => page.warehousePreparation)) as Record<string, OrderWarehousePreparation>,
+    };
+  },
+
+  async getOrder(code: string) {
+    const { data } = await api.get<ApiPayload<ApiOrder>>(`/distributor/orders/${encodeURIComponent(code)}`);
+    return payload(data);
+  },
+
   async getDashboard(): Promise<DistributorDashboardStats> {
     const { data } = await api.get<ApiPayload<DistributorDashboardStats>>("/distributor/dashboard");
     return payload(data);
@@ -72,4 +102,34 @@ export const distributorService = {
     const { data } = await api.get<ApiPayload<DistributorShipment[]>>("/distributor/shipments/history");
     return payload(data);
   },
+
+  async getNotifications(unreadOnly = false): Promise<DistributorNotification[]> {
+    const { data } = await api.get<ApiPayload<DistributorNotification[]>>("/distributor/notifications", {
+      params: unreadOnly ? { unreadOnly: true } : undefined,
+    });
+    return payload(data);
+  },
+
+  async markNotificationRead(id: string): Promise<DistributorNotification> {
+    const { data } = await api.post<ApiPayload<DistributorNotification>>(
+      `/distributor/notifications/${encodeURIComponent(id)}/read`
+    );
+    return payload(data);
+  },
+
+  async markAllNotificationsRead(): Promise<number> {
+    const { data } = await api.post<ApiPayload<number>>("/distributor/notifications/read-all");
+    return payload(data);
+  },
+};
+
+export type DistributorNotification = {
+  id: string;
+  type: string;
+  title: string;
+  content: string;
+  referenceCode?: string | null;
+  read: boolean;
+  createdAt: string;
+  readAt?: string | null;
 };

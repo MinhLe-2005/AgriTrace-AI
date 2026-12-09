@@ -12,9 +12,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { DistributorPageHeader } from "@/components/distributor/distributor-ui";
-import { distributorSeedOrders } from "@/features/distributor/mock-data";
+import { DeliveryCustomerChatPanel } from "@/features/distributor/DeliveryCustomerChatPanel";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
-import { catalogService, type ApiOrder } from "@/services/catalog.service";
+import type { ApiOrder } from "@/services/catalog.service";
 import { distributorService } from "@/services/distributor.service";
 
 function money(value: number) {
@@ -28,17 +28,23 @@ function money(value: number) {
 export default function DistributorOrderDetailPage() {
   const params = useParams<{ orderCode: string }>();
   const orderCode = decodeURIComponent(params.orderCode);
-  const [orders, setOrders] = useState<ApiOrder[]>(distributorSeedOrders);
+  const [order, setOrder] = useState<ApiOrder | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [shipments, setShipments] = useState<
     Awaited<ReturnType<typeof distributorService.getShipments>>
   >([]);
 
   useEffect(() => {
-    catalogService
-      .getOrders()
-      .then((result) => result.length > 0 && setOrders(result))
-      .catch(() => undefined);
-  }, []);
+    let stale = false;
+    distributorService.getOrder(orderCode).then((data) => {
+      if (stale) return;
+      setOrder(data);
+      setLoadState("ready");
+    }).catch(() => {
+      if (!stale) setLoadState("error");
+    });
+    return () => { stale = true; };
+  }, [orderCode]);
 
   useEffect(() => {
     const refresh = () =>
@@ -50,16 +56,13 @@ export default function DistributorOrderDetailPage() {
     return subscribeToDistributorChanges(refresh);
   }, []);
 
-  const order = useMemo(
-    () => orders.find((item) => item.orderCode === orderCode),
-    [orderCode, orders]
-  );
   const shipment = useMemo(
     () => shipments.find((item) => item.orderCodes.includes(orderCode)),
     [orderCode, shipments]
   );
 
-  if (!order) {
+  if (loadState === "loading") return <p role="status">Đang tải chi tiết đơn hàng…</p>;
+  if (!order || order.orderCode !== orderCode) {
     return (
       <div className="space-y-5">
         <Link
@@ -69,7 +72,7 @@ export default function DistributorOrderDetailPage() {
           <ArrowLeft size={15} /> Quay lại danh sách đơn
         </Link>
         <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
-          Không tìm thấy đơn hàng <strong>{orderCode}</strong>.
+          Không tải được chi tiết đơn hàng <strong>{orderCode}</strong>.
         </div>
       </div>
     );
@@ -212,6 +215,12 @@ export default function DistributorOrderDetailPage() {
           </section>
         </div>
       </div>
+
+      <DeliveryCustomerChatPanel
+        orderCode={order.orderCode}
+        receiverName={order.receiverName}
+        driverName={shipment?.driverName || order.driverName}
+      />
     </div>
   );
 }

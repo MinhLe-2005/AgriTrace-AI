@@ -31,6 +31,7 @@ import java.util.concurrent.*;
 @ActiveProfiles("warehouse-test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({
+    WarehousePostgresSupport.Collaborators.class,
     WarehouseService.class,
     StorageLocationService.class,
     CapacityValidationService.class,
@@ -66,6 +67,10 @@ class WarehouseInboundIntegrationTest {
     private InventoryService inventory;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private ShipmentRepository shipments;
+    @Autowired
+    private WarehouseLotQuery lotQueries;
     private UUID warehouseId;
     private UUID locationId;
 
@@ -121,6 +126,48 @@ class WarehouseInboundIntegrationTest {
 
     private long movementCount() {
         return jdbc.queryForObject("select count(*) from wh_stock_movements", Long.class);
+    }
+
+    @Test
+    void plannedLotsAppearOnlyAtTheDestinationAndUseTheRemainingShipmentQuantity() {
+        UUID west = warehouse();
+        UUID another = warehouse();
+        var eastShipment = Shipment.builder()
+                .shipmentCode("PLANNED-EAST")
+                .driverName("Test driver")
+                .vehicleNumber("Test vehicle")
+                .origin("Farm")
+                .destination("Previous warehouse name")
+                .destinationWarehouseId(warehouseId)
+                .productSummary("Rau test")
+                .lotCode("LOT-1")
+                .status("IN_TRANSIT")
+                .plannedQuantityKg(new BigDecimal("400"))
+                .receivedQuantityKg(BigDecimal.ZERO)
+                .build();
+        var westShipment = Shipment.builder()
+                .shipmentCode("PLANNED-WEST")
+                .driverName("Test driver")
+                .vehicleNumber("Test vehicle")
+                .origin("Farm")
+                .destination("Kho test")
+                .destinationWarehouseId(west)
+                .productSummary("Rau test")
+                .lotCode("LOT-1")
+                .status("PREPARING")
+                .plannedQuantityKg(new BigDecimal("600"))
+                .receivedQuantityKg(BigDecimal.ZERO)
+                .build();
+        try {
+            shipments.saveAllAndFlush(List.of(eastShipment, westShipment));
+            var east = lotQueries.eligibleByCode("LOT-1", inventory.requireWarehouse(warehouseId));
+            assertEquals("PLANNED-EAST", east.shipmentCode());
+            assertEquals(0, east.remainingReceivableKg().compareTo(new BigDecimal("400")));
+            assertTrue(lotQueries.approved("LOT-1", inventory.requireWarehouse(west)).isEmpty());
+            assertTrue(lotQueries.approved("LOT-1", inventory.requireWarehouse(another)).isEmpty());
+        } finally {
+            shipments.deleteAll(List.of(eastShipment, westShipment));
+        }
     }
 
     @Test

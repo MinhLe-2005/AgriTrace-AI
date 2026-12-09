@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, CheckCircle2, Clock, MapPin, Package, PackageCheck, QrCode, ScanLine, Truck, Upload } from "lucide-react";
+import { Camera, CheckCircle2, PackageCheck, QrCode, ScanLine, Truck, Upload } from "lucide-react";
 import jsQR from "jsqr";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -55,29 +55,73 @@ export default function DistributorReceivePage() {
   }, [searchParams]);
 
   useEffect(() => {
-    const refresh = () => distributorService.getShipments().then(setShipments).catch(() => undefined);
+    const refresh = () => {
+      distributorService.getShipments().then(setShipments).catch(() => undefined);
+      farmerService
+        .getBatches()
+        .then((lots) => {
+          if (lots) setFarmerBatches(lots);
+        })
+        .catch(() => undefined);
+    };
     void refresh();
 
-    farmerService
-      .getBatches()
-      .then((lots) => {
-        if (lots) setFarmerBatches(lots);
-      })
-      .catch(() => undefined);
-
-    return subscribeToDistributorChanges(refresh);
+    const unsubscribeDistributor = subscribeToDistributorChanges(refresh);
+    const intervalId = window.setInterval(refresh, 15_000);
+    return () => {
+      unsubscribeDistributor();
+      window.clearInterval(intervalId);
+    };
   }, []);
 
-  const handleFarmerBatchPickup = async (code: string) => {
+  const shipmentByLotCode = useMemo(() => {
+    const map = new Map<string, DistributorShipment>();
+    for (const shipment of shipments) {
+      const lotKey = (shipment.lotCode || "").trim().toUpperCase();
+      if (!lotKey || shipment.status === "CANCELLED") continue;
+      if (!map.has(lotKey)) {
+        map.set(lotKey, shipment);
+      }
+    }
+    return map;
+  }, [shipments]);
+
+  const handleFarmerBatchPickup = async (lot: ApiHarvestLot) => {
     setIsPickingUpBatch(true);
     try {
-      const updated = await farmerService.driverPickup(code, {
-        driverName: user?.name || "Tài xế Chuỗi Lạnh AgriTrace",
-      });
+      const driverName = user?.name || "Tài xế Chuỗi Lạnh AgriTrace";
+      const updated = await farmerService.driverPickup(lot.code, { driverName });
       setFarmerBatches((prev) => prev.map((b) => (b.code === updated.code ? updated : b)));
-      toast.success(`🚚 Tài xế đã quét mã QR tiếp nhận lô ${code} thành công! Trạng thái đã chuyển sang "Đang vận chuyển".`);
+
+      const existingShipment = shipmentByLotCode.get(lot.code.toUpperCase());
+      if (!existingShipment) {
+        const origin = lot.farmName || lot.farmCode || "Nông trại nguồn gốc";
+        const destination = lot.transportDestination || "Kho phân phối";
+        const created = await distributorService.createShipment({
+          shipmentCode: `SHIP-${lot.code.replace(/[^A-Za-z0-9-]/g, "").slice(-12)}-${String(Date.now()).slice(-4)}`,
+          orderCodes: [],
+          driverName,
+          driverPhone: user?.phone || "",
+          vehicleNumber: "XE-LANH-01",
+          origin,
+          destination,
+          productSummary: `${lot.qty} ${lot.unit || "kg"} ${lot.product}`,
+          lotCode: lot.code,
+          temperatureC: 4.5,
+        });
+        const inTransit = await distributorService.updateShipmentStatus(created.shipmentCode, {
+          status: "IN_TRANSIT",
+          location: origin,
+          temperatureC: 4.5,
+          note: `Tài xế ${driverName} đã quét QR nhận lô ${lot.code} tại vườn, đang giao tới ${destination}.`,
+        });
+        setShipments((prev) => [inTransit, ...prev.filter((s) => s.shipmentCode !== inTransit.shipmentCode)]);
+        toast.success(`🚚 Đã nhận lô ${lot.code} và tạo chuyến ${inTransit.shipmentCode} (Đang vận chuyển)!`);
+      } else {
+        toast.success(`🚚 Đã cập nhật tiếp nhận lô ${lot.code} (chuyến ${existingShipment.shipmentCode}).`);
+      }
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Không thể tiếp nhận lô hàng");
+      toast.error(getApiErrorMessage(err, "Không thể tiếp nhận lô hàng"));
     } finally {
       setIsPickingUpBatch(false);
     }
@@ -88,12 +132,15 @@ export default function DistributorReceivePage() {
     [selectedShipmentCode, shipments]
   );
 
+  const selectedShipmentDestination = selectedShipment?.destination;
+  const selectedShipmentKey = selectedShipment?.shipmentCode;
+
   useEffect(() => {
-    if (!selectedShipment) return;
-    const recipient = recipientFromDestination(selectedShipment.destination);
+    if (!selectedShipmentKey || !selectedShipmentDestination) return;
+    const recipient = recipientFromDestination(selectedShipmentDestination);
     setReceiverName(recipient.name ?? user?.name ?? "");
     setReceiverPhone(recipient.phone ?? user?.phone ?? "");
-  }, [selectedShipment?.shipmentCode, user?.name, user?.phone]);
+  }, [selectedShipmentKey, selectedShipmentDestination, user?.name, user?.phone]);
 
   function applyQrValue(value: string) {
     const rawVal = value.trim();
@@ -109,6 +156,7 @@ export default function DistributorReceivePage() {
     if (foundBatch) {
       setSelectedBatchCode(foundBatch.code);
       toast.success(`Đã nhận diện mã QR lô nông sản ${foundBatch.code} (${foundBatch.product}).`);
+      document.getElementById(`farmer-lot-${foundBatch.code}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     toast.error(`Không tìm thấy chuyến hoặc lô ${rawVal}. Vui lòng kiểm tra mã QR.`);
@@ -244,11 +292,16 @@ export default function DistributorReceivePage() {
             .map((lot) => {
               const isMoving = lot.transportStatus === "Đang vận chuyển";
               const isAtDest = lot.transportStatus === "Đã nhập kho đích";
+              const isHighlighted = selectedBatchCode.toUpperCase() === lot.code.toUpperCase();
+              const linkedShipment = shipmentByLotCode.get(lot.code.toUpperCase());
 
               return (
                 <div
+                  id={`farmer-lot-${lot.code}`}
                   key={lot.code}
                   className={`p-4 rounded-xl border transition-all ${
+                    isHighlighted ? "ring-2 ring-amber-500 border-amber-500 shadow-sm " : ""
+                  }${
                     isMoving
                       ? "bg-blue-50/70 border-blue-200"
                       : isAtDest
@@ -280,18 +333,38 @@ export default function DistributorReceivePage() {
 
                   <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
                     {isMoving ? (
-                      <span className="text-[11px] font-bold text-blue-700 flex items-center gap-1">
-                        <Truck size={12} className="animate-pulse" /> Đang vận chuyển chuỗi lạnh
-                      </span>
+                      <div className="w-full flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-blue-700 flex items-center gap-1">
+                          <Truck size={12} className="animate-pulse" /> Đang vận chuyển
+                        </span>
+                        {linkedShipment && (
+                          <Link
+                            href={`/dashboard/distributor/shipments/${encodeURIComponent(linkedShipment.shipmentCode)}`}
+                            className="text-[11px] font-bold text-amber-700 hover:underline"
+                          >
+                            {linkedShipment.shipmentCode} →
+                          </Link>
+                        )}
+                      </div>
                     ) : isAtDest ? (
-                      <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
-                        <CheckCircle2 size={12} /> Đã giao kho đích
-                      </span>
+                      <div className="w-full flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
+                          <CheckCircle2 size={12} /> Đã giao kho đích
+                        </span>
+                        {linkedShipment && (
+                          <Link
+                            href={`/dashboard/distributor/shipments/${encodeURIComponent(linkedShipment.shipmentCode)}`}
+                            className="text-[11px] font-bold text-emerald-700 hover:underline"
+                          >
+                            {linkedShipment.shipmentCode} →
+                          </Link>
+                        )}
+                      </div>
                     ) : (
                       <button
                         type="button"
                         disabled={isPickingUpBatch}
-                        onClick={() => handleFarmerBatchPickup(lot.code)}
+                        onClick={() => handleFarmerBatchPickup(lot)}
                         className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <QrCode size={13} />
