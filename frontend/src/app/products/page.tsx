@@ -53,6 +53,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { QuickBuyModal } from "@/components/cart/quick-buy-modal";
+import { FarmProfileModal } from "@/components/farm/farm-profile-modal";
 import { useEffect, useState, useMemo, Suspense } from "react";
 import {
   catalogService,
@@ -63,6 +64,7 @@ import { loyaltyService, type LoyaltyProfile } from "@/services/loyalty.service"
 import { reviewService, type ApiReview } from "@/services/review.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCampaignStore } from "@/stores/campaign-store";
+import { useWishlistStore } from "@/stores/wishlist-store";
 import { useCartStore } from "@/stores/cart-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
@@ -136,12 +138,20 @@ function ProductsContent() {
 
   const { addItem } = useCartStore();
   const { user } = useAuthStore();
+  const { items: wishlistItems, syncUser: syncWishlistUser, toggleFavorite } = useWishlistStore();
   // Đăng ký theo `campaigns` để danh sách giá được tính lại khi sự kiện tải xong
   const { getProductDiscount, loadCampaigns, campaigns } = useCampaignStore();
 
   useEffect(() => {
     loadCampaigns();
   }, [loadCampaigns]);
+
+  useEffect(() => {
+    const owner = user?.id ? `user:${user.id}` : user?.email ? `email:${user.email}` : "guest";
+    syncWishlistUser(owner);
+  }, [user?.id, user?.email, syncWishlistUser]);
+
+  const [selectedFarmName, setSelectedFarmName] = useState<string | null>(null);
   const [loyaltyProfile, setLoyaltyProfile] = useState<LoyaltyProfile | null>(null);
 
   const [products, setProducts] = useState<ApiProduct[]>([]);
@@ -182,49 +192,7 @@ function ProductsContent() {
 
   const displayedReviews = useMemo(() => {
     if (!selectedProduct) return [];
-    if (productReviews && productReviews.length > 0) return productReviews;
-
-    return [
-      {
-        id: 101,
-        orderCode: "AGRI-8EXE4SNA",
-        productName: selectedProduct.name,
-        userEmail: "customer@gmail.com",
-        userName: "Quang Minh Lê",
-        rating: 5,
-        comment: `[Đồng kiểm: Rau giòn tươi nguyên vẹn · Thùng lạnh 4.2°C đạt chuẩn · Tài xế thân thiện & đúng hẹn] Nông sản giao tới đóng thùng giữ nhiệt rất tốt, rau củ tươi giòn chuẩn VietGAP, cuống mới hái! [Ảnh thực tế: ${selectedProduct.image}]`,
-        likesCount: 3,
-        reply: "Dạ Nông Trại xin chân thành cảm ơn anh Quang Minh đã tin tưởng và đồng hành cùng nông sản tươi của vườn! Chúc anh và gia đình có những bữa ăn thơm ngon, trọn vẹn dinh dưỡng.",
-        replyAuthor: selectedProduct.farm || "Đại diện Nhà Vườn",
-        repliedAt: "2026-11-26T11:00:00Z",
-        createdAt: "2026-11-26T10:15:00Z",
-      },
-      {
-        id: 102,
-        orderCode: "AGRI-5975",
-        productName: selectedProduct.name,
-        userEmail: "hoangnam@gmail.com",
-        userName: "Hoàng Nam",
-        rating: 5,
-        comment: `[Đồng kiểm: Rau giòn tươi nguyên vẹn · Thùng lạnh 4.2°C đạt chuẩn] Nhận hàng mở thùng kiểm tra ngay với tài xế, tươi hơn hẳn rau mua ở siêu thị. Sẽ ủng hộ dài lâu.`,
-        likesCount: 1,
-        createdAt: "2026-11-25T16:40:00Z",
-      },
-      {
-        id: 103,
-        orderCode: "AGRI-8597",
-        productName: selectedProduct.name,
-        userEmail: "thuhuong@gmail.com",
-        userName: "Thu Hường",
-        rating: 5,
-        comment: `[Đồng kiểm: Rau giòn tươi nguyên vẹn · Tài xế thân thiện & đúng hẹn] Đóng gói sạch sẽ, quét mã QR ra ngay nhật ký nông trại rất an tâm cho các bé nhỏ ăn.`,
-        likesCount: 2,
-        reply: "Cảm ơn chị Hường nhiều ạ! Vườn luôn tuân thủ quy trình canh tác an toàn sinh học để mang đến chất lượng tốt nhất.",
-        replyAuthor: selectedProduct.farm || "Hợp Tác Xã Nông Sản",
-        repliedAt: "2026-11-24T14:30:00Z",
-        createdAt: "2026-11-24T09:20:00Z",
-      },
-    ];
+    return productReviews || [];
   }, [productReviews, selectedProduct]);
 
   // Review Interactions: Lightbox, Likes, Farmer Replies & Delete
@@ -234,31 +202,34 @@ function ProductsContent() {
   const [replyText, setReplyText] = useState<string>("");
   const [replyAuthor, setReplyAuthor] = useState<string>("");
 
-  // Role detection: Only FARMER or ADMIN can reply as the owner
-  const [activeUserRole, setActiveUserRole] = useState<"CUSTOMER" | "FARMER" | "ADMIN">(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("agritrace_test_role");
-      if (saved === "FARMER" || saved === "ADMIN") return saved;
-    }
-    return "CUSTOMER";
-  });
+  const isOwnerOrAdmin = !!user?.roles?.some(
+    (r) => r.toUpperCase().includes("FARMER") || r.toUpperCase().includes("ADMIN")
+  );
 
-  const isOwnerOrAdmin = activeUserRole === "FARMER" || activeUserRole === "ADMIN" || !!user?.roles?.some((r) => r.toUpperCase().includes("FARMER") || r.toUpperCase().includes("ADMIN"));
-
-  // Load liked reviews from localStorage
+  // Load liked reviews from DB when signed in (localStorage fallback only for guests)
   useEffect(() => {
+    if (user?.email) {
+      reviewService
+        .getLikedReviewIds(user.email)
+        .then((ids) => {
+          if (Array.isArray(ids)) setLikedReviewIds(ids);
+        })
+        .catch(() => {});
+      return;
+    }
     try {
       const saved = localStorage.getItem("agritrace_liked_review_ids");
       if (saved) setLikedReviewIds(JSON.parse(saved));
     } catch {}
-  }, []);
+  }, [user?.email]);
 
-  // Save liked reviews to localStorage
+  // Save liked reviews to localStorage only for guest sessions
   useEffect(() => {
+    if (user?.email) return;
     try {
       localStorage.setItem("agritrace_liked_review_ids", JSON.stringify(likedReviewIds));
     } catch {}
-  }, [likedReviewIds]);
+  }, [likedReviewIds, user?.email]);
 
   async function handleLikeReview(reviewId: number) {
     const isLiked = likedReviewIds.includes(reviewId);
@@ -266,7 +237,7 @@ function ProductsContent() {
       // HỦY THÍCH (Unlike) - Giảm số lượt thích, cho phép hủy tự do
       setLikedReviewIds((prev) => prev.filter((id) => id !== reviewId));
       try {
-        const updated = await reviewService.unlikeReview(reviewId);
+        const updated = await reviewService.unlikeReview(reviewId, user?.email);
         setProductReviews((prev) =>
           prev.map((r) => (r.id === reviewId ? { ...r, likesCount: updated.likesCount } : r))
         );
@@ -281,7 +252,7 @@ function ProductsContent() {
       // THÍCH (Like) - Tăng số lượt thích
       setLikedReviewIds((prev) => [...prev, reviewId]);
       try {
-        const updated = await reviewService.likeReview(reviewId);
+        const updated = await reviewService.likeReview(reviewId, user?.email);
         setProductReviews((prev) =>
           prev.map((r) => (r.id === reviewId ? { ...r, likesCount: updated.likesCount } : r))
         );
@@ -915,31 +886,31 @@ function ProductsContent() {
       {/* ── 2 Cột: Sidebar Bộ Lọc Chuyên Nghiệp + Danh Sách Sản Phẩm ── */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 items-start">
         {/* ── CỘT TRÁI: SIDEBAR BỘ LỌC (Desktop) ── */}
-        <aside className="hidden lg:block lg:col-span-1 bg-white p-5 rounded-3xl border border-gray-200/90 shadow-xs sticky top-24">
+        <aside className="hidden lg:block lg:col-span-1 bento-card p-5 sticky top-24">
           {FilterSidebarContent}
         </aside>
 
         {/* ── CỘT PHẢI: KHU VỰC TOOLBAR & DANH SÁCH SẢN PHẨM ── */}
         <main className="lg:col-span-3 space-y-5">
           {/* ── Top Toolbar: Tìm kiếm, Nút Mobile Filter, Sắp xếp ── */}
-          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div className="bento-card p-3.5 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             {/* Search Input */}
             <div className="relative flex-1">
               <Search
                 size={16}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400"
               />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm nông sản, nông trại, mã lô (VD: Xà lách, DT-MC-2026-11)..."
-                className="w-full h-10 pl-10 pr-9 text-xs sm:text-sm rounded-xl border border-gray-200 bg-gray-50/60 outline-none focus:bg-white focus:border-emerald-600 transition-all font-medium"
+                className="w-full h-10 pl-10 pr-9 text-xs sm:text-sm rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] outline-none focus:bg-white focus:border-[#166534] transition-all font-medium text-[#16261E]"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
                 >
                   <X size={14} />
                 </button>
@@ -951,12 +922,12 @@ function ProductsContent() {
               {/* Nút bật bộ lọc trên Mobile */}
               <button
                 onClick={() => setIsMobileFilterOpen(true)}
-                className="lg:hidden px-3.5 h-10 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold flex items-center gap-2 transition-colors shrink-0"
+                className="lg:hidden px-3.5 h-10 rounded-xl border border-[#E4DFD5] bg-white hover:bg-[#F3EFE6] text-[#16261E] text-xs font-bold flex items-center gap-2 transition-colors shrink-0"
               >
-                <Filter size={15} className="text-emerald-700" />
+                <Filter size={15} className="text-[#166534]" />
                 <span>Bộ Lọc</span>
                 {activeFiltersCount > 0 && (
-                  <span className="w-5 h-5 rounded-full bg-emerald-700 text-white text-[10px] font-bold flex items-center justify-center">
+                  <span className="w-5 h-5 rounded-full bg-[#16261E] text-amber-300 text-[10px] font-bold flex items-center justify-center">
                     {activeFiltersCount}
                   </span>
                 )}
@@ -964,11 +935,11 @@ function ProductsContent() {
 
               {/* Sắp xếp */}
               <div className="relative flex items-center shrink-0">
-                <span className="hidden sm:inline-block text-xs text-gray-500 mr-2 font-medium">Sắp xếp:</span>
+                <span className="hidden sm:inline-block text-xs text-stone-500 mr-2 font-medium">Sắp xếp:</span>
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
-                  className="h-10 pl-3 pr-8 text-xs font-semibold rounded-xl border border-gray-200 bg-gray-50/60 focus:bg-white focus:border-emerald-600 text-gray-800 outline-none cursor-pointer"
+                  className="h-10 pl-3 pr-8 text-xs font-semibold rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] focus:bg-white focus:border-[#166534] text-[#16261E] outline-none cursor-pointer"
                 >
                   <option value="featured">Nổi bật nhất</option>
                   <option value="price_asc">Giá: Thấp đến Cao</option>
@@ -1145,6 +1116,40 @@ function ProductsContent() {
                           className="object-cover group-hover:scale-105 transition-transform duration-500"
                         />
 
+                        {/* Wishlist heart button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const added = toggleFavorite({
+                              id: p.id,
+                              name: p.name,
+                              price: p.price,
+                              oldPrice: p.oldPrice,
+                              unit: p.unit,
+                              farm: p.farm || p.origin,
+                              origin: p.origin,
+                              cert: p.cert,
+                              image: p.image,
+                              batchCode: p.batchCode,
+                              stockLeft: p.stockLeft,
+                            });
+                            toast.success(added ? `Đã lưu ${p.name} vào Yêu thích` : `Đã bỏ ${p.name} khỏi Yêu thích`);
+                          }}
+                          title={wishlistItems.some((w) => w.id === p.id) ? "Bỏ khỏi yêu thích" : "Thêm vào yêu thích"}
+                          className={cn(
+                            "absolute top-2.5 left-2.5 w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md transition-all cursor-pointer shadow-xs",
+                            wishlistItems.some((w) => w.id === p.id)
+                              ? "bg-rose-600 text-white"
+                              : "bg-white/90 text-stone-600 hover:text-rose-600 hover:bg-white"
+                          )}
+                        >
+                          <Heart
+                            size={14}
+                            className={wishlistItems.some((w) => w.id === p.id) ? "fill-white" : ""}
+                          />
+                        </button>
+
                         {discountPercent > 0 && (
                           <button
                             type="button"
@@ -1176,10 +1181,20 @@ function ProductsContent() {
                       {/* Content */}
                       <div className="p-4 space-y-2.5">
                         <div>
-                          <div className="flex items-center gap-1 text-[11px] text-stone-500 mb-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedFarmName(p.farm || p.origin);
+                            }}
+                            className="flex items-center gap-1 text-[11px] text-stone-500 hover:text-[#166534] mb-1 transition-colors cursor-pointer text-left max-w-full"
+                            title="Xem hồ sơ & chứng nhận nhà vườn"
+                          >
                             <MapPin size={12} className="text-[#166534] shrink-0" />
-                            <span className="truncate font-medium">{p.farm || p.origin}</span>
-                          </div>
+                            <span className="truncate font-medium underline-offset-2 hover:underline">
+                              {p.farm || p.origin}
+                            </span>
+                          </button>
                           <h3 className="font-serif font-bold text-base text-[#16261E] group-hover:text-[#166534] transition-colors line-clamp-1">
                             {p.name}
                           </h3>
@@ -1193,9 +1208,19 @@ function ProductsContent() {
                             <span className="text-stone-400">({p.reviews} đánh giá)</span>
                           </div>
 
-                          <span className="font-mono text-[10px] text-[#166534] font-bold bg-emerald-50/80 px-2 py-0.5 rounded border border-emerald-200">
-                            CÒN {p.stockLeft} {p.unit || "KG"}
-                          </span>
+                          {p.stockLeft <= 0 ? (
+                            <span className="font-mono text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                              HẾT HÀNG (0)
+                            </span>
+                          ) : p.stockSource === "FARM" ? (
+                            <span className="font-mono text-[10px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                              TẠI VƯỜN: {p.stockLeft} {p.unit || "KG"}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[10px] text-[#166534] font-bold bg-emerald-50/80 px-2 py-0.5 rounded border border-emerald-200">
+                              KHO LẠNH: {p.stockLeft} {p.unit || "KG"}
+                            </span>
+                          )}
                         </div>
 
                         {/* Price Section */}
@@ -1403,9 +1428,21 @@ function ProductsContent() {
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
                       <MapPin size={13} className="shrink-0" />
-                      <span className="truncate">{selectedProduct.origin || selectedProduct.farm || "Nông Trại Xanh"}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFarmName(selectedProduct.farm || selectedProduct.origin)}
+                        className="truncate hover:underline cursor-pointer"
+                      >
+                        {selectedProduct.farm || selectedProduct.origin || "Nông Trại Xanh"}
+                      </button>
                       <span className="text-gray-300">·</span>
-                      <span className="text-gray-500 font-normal">Hợp tác xã đối tác</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFarmName(selectedProduct.farm || selectedProduct.origin)}
+                        className="text-emerald-800 hover:underline font-medium cursor-pointer shrink-0"
+                      >
+                        Xem hồ sơ vườn →
+                      </button>
                     </div>
 
                     <h3 className="text-xl sm:text-2xl font-black text-gray-950 leading-tight">
@@ -1413,7 +1450,7 @@ function ProductsContent() {
                     </h3>
 
                     {/* Rating & reviews */}
-                    <div className="flex items-center gap-2 text-xs pt-0.5">
+                    <div className="flex items-center gap-2 text-xs pt-0.5 flex-wrap">
                       <div className="flex items-center text-amber-500 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
                         <Star size={13} className="fill-amber-400 text-amber-400" />
                         <span className="ml-1 font-bold text-amber-900">
@@ -1421,11 +1458,52 @@ function ProductsContent() {
                         </span>
                       </div>
                       <span className="text-gray-500">
-                        ({selectedProduct.reviews || 25} đánh giá của người mua)
+                        ({productReviews.length} đánh giá từ người mua)
                       </span>
-                      <span className="text-emerald-700 font-semibold text-[11px] ml-auto">
-                        ● Còn hàng
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const added = toggleFavorite({
+                            id: selectedProduct.id,
+                            name: selectedProduct.name,
+                            price: selectedProduct.price,
+                            oldPrice: selectedProduct.oldPrice,
+                            unit: selectedProduct.unit,
+                            farm: selectedProduct.farm || selectedProduct.origin,
+                            origin: selectedProduct.origin,
+                            cert: selectedProduct.cert,
+                            image: selectedProduct.image,
+                            batchCode: selectedProduct.batchCode,
+                            stockLeft: selectedProduct.stockLeft,
+                          });
+                          toast.success(added ? "Đã lưu vào Yêu thích" : "Đã bỏ khỏi Yêu thích");
+                        }}
+                        className={cn(
+                          "ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-semibold cursor-pointer transition-colors",
+                          wishlistItems.some((w) => w.id === selectedProduct.id)
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : "bg-stone-50 text-stone-600 border-stone-200 hover:text-rose-700"
+                        )}
+                      >
+                        <Heart
+                          size={12}
+                          className={wishlistItems.some((w) => w.id === selectedProduct.id) ? "fill-rose-600 text-rose-600" : ""}
+                        />
+                        <span>{wishlistItems.some((w) => w.id === selectedProduct.id) ? "Đã yêu thích" : "Yêu thích"}</span>
+                      </button>
+                      {selectedProduct.stockLeft <= 0 ? (
+                        <span className="text-rose-600 font-semibold text-[11px] ml-auto">
+                          ● Hết hàng
+                        </span>
+                      ) : selectedProduct.stockSource === "FARM" ? (
+                        <span className="text-amber-700 font-semibold text-[11px] ml-auto">
+                          ● Sẵn tại vườn ({selectedProduct.stockLeft} {selectedProduct.unit})
+                        </span>
+                      ) : (
+                        <span className="text-emerald-700 font-semibold text-[11px] ml-auto">
+                          ● Sẵn kho lạnh ({selectedProduct.stockLeft} {selectedProduct.unit})
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -1604,39 +1682,17 @@ function ProductsContent() {
                   </div>
                 </div>
 
-                {/* Role Status & Simulator Bar (Chủ vào rep cmt thông qua các vai trò) */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-stone-100/90 border border-stone-200 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className={cn("w-2 h-2 rounded-full", isOwnerOrAdmin ? "bg-emerald-500 animate-pulse" : "bg-blue-500")} />
-                    <span className="text-stone-700">
-                      Vai trò hiện tại: <strong className={isOwnerOrAdmin ? "text-emerald-800 font-bold" : "text-stone-900 font-bold"}>
-                        {isOwnerOrAdmin ? `Chủ Nhà Vườn (${user?.name || "Nguyễn Văn Hùng"} · ${selectedProduct.farm || "Hợp Tác Xã Mộc Châu"})` : "Khách Hàng (Người Mua)"}
-                      </strong>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 ml-auto">
-                    <span className="text-[10px] text-stone-500">Chuyển vai trò thử nghiệm:</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextRole = isOwnerOrAdmin ? "CUSTOMER" : "FARMER";
-                        setActiveUserRole(nextRole);
-                        try { localStorage.setItem("agritrace_test_role", nextRole); } catch {}
-                        toast.info(nextRole === "FARMER" ? "Đã chuyển sang vai trò: Chủ Nhà Vườn (Được quyền phản hồi đánh giá)" : "Đã chuyển sang vai trò: Khách Hàng (Chỉ xem và bấm Hữu ích)");
-                      }}
-                      className={cn(
-                        "px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs",
-                        isOwnerOrAdmin
-                          ? "bg-white text-stone-700 border-stone-300 hover:bg-stone-50"
-                          : "bg-emerald-700 text-white border-emerald-800 hover:bg-emerald-800"
-                      )}
-                    >
-                      {isOwnerOrAdmin ? "👤 Trở lại vai trò Khách Hàng" : "🌿 Vào vai trò Chủ Vườn để Trả lời"}
-                    </button>
-                  </div>
-                </div>
-
                 <div className="space-y-4">
+                  {isLoadingReviews ? (
+                    <div className="p-6 text-center text-xs text-stone-500 bg-stone-50 rounded-2xl border border-stone-200">
+                      Đang tải đánh giá thực tế...
+                    </div>
+                  ) : displayedReviews.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-stone-500 bg-stone-50 rounded-2xl border border-stone-200 space-y-1">
+                      <p className="font-semibold text-stone-700">Chưa có đánh giá nào từ người mua cho sản phẩm này</p>
+                      <p>Khách hàng sau khi nhận hàng & đồng kiểm mở thùng có thể gửi đánh giá 5★ kèm ảnh thực tế.</p>
+                    </div>
+                  ) : null}
                   {displayedReviews.map((rev, idx) => {
                     const photoMatch = rev.comment?.match(/\[Ảnh thực tế: ([^\]]+)\]/);
                     const photoUrl = photoMatch ? photoMatch[1] : null;
@@ -2180,6 +2236,11 @@ function ProductsContent() {
         onClose={() => setQuickBuyProduct(null)}
         product={quickBuyProduct}
         initialQty={quickBuyQty}
+      />
+
+      <FarmProfileModal
+        farmName={selectedFarmName}
+        onClose={() => setSelectedFarmName(null)}
       />
     </div>
   );

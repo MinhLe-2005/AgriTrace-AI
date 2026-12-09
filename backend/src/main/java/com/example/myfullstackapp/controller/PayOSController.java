@@ -4,11 +4,12 @@ import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.payment.CreatePaymentLinkRequest;
 import com.example.myfullstackapp.dto.payment.PaymentLinkResponse;
 import com.example.myfullstackapp.dto.payment.PayOSWebhookRequest;
-import com.example.myfullstackapp.entity.Order;
+import com.example.myfullstackapp.exception.ResourceNotFoundException;
+import com.example.myfullstackapp.repository.OrderRepository;
 import com.example.myfullstackapp.service.PayOSService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -19,9 +20,12 @@ import java.util.Map;
 public class PayOSController {
 
     private final PayOSService payOSService;
+    private final OrderRepository orders;
 
     @PostMapping("/create-payment-link")
-    public ApiResponse<PaymentLinkResponse> createPaymentLink(@Valid @RequestBody CreatePaymentLinkRequest request) {
+    public ApiResponse<PaymentLinkResponse> createPaymentLink(@Valid @RequestBody CreatePaymentLinkRequest request,
+            Authentication authentication) {
+        requireOrderAccess(request.getOrderCode(), request.getPhone(), authentication);
         PaymentLinkResponse response = payOSService.createPaymentLink(
                 request.getOrderCode(),
                 request.getReturnUrl(),
@@ -36,15 +40,16 @@ public class PayOSController {
         return ApiResponse.ok("Xử lý webhook payOS thành công", Map.of("processed", processed));
     }
 
-    @PostMapping("/simulate-success/{orderCode}")
-    public ApiResponse<Order> simulatePaymentSuccess(@PathVariable String orderCode) {
-        Order updated = payOSService.simulatePaymentSuccess(orderCode);
-        return ApiResponse.ok("Giả lập thanh toán payOS thành công cho đơn hàng #" + orderCode, updated);
-    }
-
     @GetMapping("/check-status/{orderCode}")
-    public ApiResponse<Map<String, String>> checkStatus(@PathVariable String orderCode) {
+    public ApiResponse<Map<String, String>> checkStatus(@PathVariable String orderCode,
+            @RequestParam(required = false) String phone, Authentication authentication) {
+        requireOrderAccess(orderCode, phone, authentication);
         String status = payOSService.checkStatus(orderCode);
         return ApiResponse.ok("Lấy trạng thái đơn hàng thành công", Map.of("orderCode", orderCode, "status", status));
+    }
+
+    private void requireOrderAccess(String code, String phone, Authentication authentication) {
+        orders.findByOrderCode(code).filter(order -> OrderController.canViewOrder(order, phone, authentication))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng."));
     }
 }

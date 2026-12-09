@@ -47,7 +47,9 @@ public class SecurityConfig {
                         // verifies the current password and clears self-locks only.
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/users/me/lock").permitAll()
                         .requestMatchers("/api/v1/users/**", "/api/v1/verifications/**").authenticated()
-                        .requestMatchers("/api/v1/payment/payos/**", "/api/v1/loyalty/**", "/api/v1/campaigns/**", "/api/v1/blog-posts/**", "/api/v1/vouchers/**", "/api/v1/contact/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/payment/payos/webhook", "/api/v1/payment/payos/create-payment-link").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/payment/payos/check-status/*").permitAll()
+                        .requestMatchers("/api/v1/loyalty/**", "/api/v1/campaigns/**", "/api/v1/blog-posts/**", "/api/v1/vouchers/**", "/api/v1/contact/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/categories/**", "/api/v1/products/**", "/api/v1/vouchers/**", "/api/v1/traceability/**", "/api/v1/orders/**", "/api/v1/reviews/**", "/api/v1/loyalty/**", "/api/v1/campaigns/**", "/api/v1/blog-posts/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/**", "/api/v1/farmer/**", "/api/v1/products/**", "/api/v1/reviews/**", "/api/v1/loyalty/**").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/**", "/api/v1/farmer/**").permitAll()
@@ -79,7 +81,15 @@ public class SecurityConfig {
     @Bean
     CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(Arrays.stream(properties.getCors().getAllowedOrigins().split(",")).map(String::trim).toList());
+        List<String> originPatterns = new java.util.ArrayList<>(
+                Arrays.stream(properties.getCors().getAllowedOrigins().split(",")).map(String::trim).toList()
+        );
+        originPatterns.add("http://192.168.*:*");
+        originPatterns.add("http://10.*:*");
+        originPatterns.add("http://172.*:*");
+        originPatterns.add("https://*.lhr.life");
+        originPatterns.add("https://*.trycloudflare.com");
+        configuration.setAllowedOriginPatterns(originPatterns);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         configuration.setExposedHeaders(List.of("Authorization"));

@@ -65,8 +65,15 @@ public class InboundReceiptController {
     }
 
     @GetMapping("/eligible-lots")
-    public ApiResponse<List<LotSummary>> lots(@PathVariable UUID warehouseId) {
-        inventory.requireWarehouse(warehouseId);
-        return ApiResponse.ok("Eligible lots retrieved", lots.approved());
+    public ApiResponse<List<LotSummary>> lots(
+            @PathVariable UUID warehouseId,
+            @RequestParam(required = false) @jakarta.validation.constraints.Size(max = 128) String q) {
+        return ApiResponse.ok("Eligible lots retrieved", lots.approved(q, inventory.requireWarehouse(warehouseId)));
+    }
+
+    @GetMapping("/eligible-lots/by-code")
+    public ApiResponse<LotSummary> lookup(@PathVariable UUID warehouseId,
+            @RequestParam @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 128) String code) {
+        return ApiResponse.ok("Eligible lot retrieved", lots.eligibleByCode(code, inventory.requireWarehouse(warehouseId)));
     }
 }

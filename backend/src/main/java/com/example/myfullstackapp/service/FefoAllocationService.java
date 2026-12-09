@@ -13,6 +13,11 @@ import java.util.*;
 public class FefoAllocationService {
     public List<AllocationView> allocate(
             List<BalanceView> balances, String productId, BigDecimal quantity, LocalDate today) {
+        return allocate(balances, Set.of(productId), quantity, today);
+    }
+
+    public List<AllocationView> allocate(
+            List<BalanceView> balances, Set<String> productKeys, BigDecimal quantity, LocalDate today) {
         if (quantity == null || quantity.signum() <= 0)
             throw new IllegalArgumentException("Quantity must be positive");
         BigDecimal remaining = quantity;
@@ -21,7 +26,7 @@ public class FefoAllocationService {
                 balances.stream()
                         .filter(
                                 b ->
-                                        productId.equals(b.productId())
+                                        productKeys.contains(b.productId())
                                                 && !b.held()
                                                 && WarehouseExpiryPolicy.usableOn(
                                                         b.expiryDate(), today)

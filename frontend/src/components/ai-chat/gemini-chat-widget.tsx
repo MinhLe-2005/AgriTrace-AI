@@ -3,6 +3,7 @@
 import {
   AlertCircle,
   Bot,
+  Camera,
   Check,
   ChevronRight,
   ExternalLink,
@@ -21,8 +22,10 @@ import {
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
+import { compressAvatarImage } from "@/utils/image-compress";
 
 interface ActionLink {
   label: string;
@@ -33,6 +36,7 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   time?: string;
+  imageUrl?: string;
 }
 
 const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v4";
@@ -60,11 +64,12 @@ const INITIAL_MESSAGES: Message[] = [
 ];
 
 const SUGGESTIONS = [
-  "🍓 Dâu tây Mộc Châu giá bao nhiêu?",
-  "🍳 Gợi ý thực đơn món ngon từ rau củ?",
-  "❄️ Cách bảo quản dâu tây trong tủ lạnh?",
-  "🥬 Xà lách thủy canh có an toàn không?",
-  "🎁 Áp mã freeship xe lạnh như thế nào?",
+  "🥬 Hôm nay còn rau củ gì đang bán?",
+  "📦 Đơn hàng & điểm của tôi hiện tại?",
+  "🛡️ Chính sách đổi trả 1-đổi-1 trong 24h?",
+  "❄️ Phí ship xe lạnh, freeship & giờ giao?",
+  "🔍 Cách quét QR GS1 kiểm định VietGAP?",
+  "👑 Hạng hội viên AgriClub & mã giảm giá?",
 ];
 
 interface GeminiChatWidgetProps {
@@ -81,13 +86,17 @@ export function GeminiChatWidget({
   onClose,
 }: GeminiChatWidgetProps) {
   const router = useRouter();
+  const user = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState("");
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [customKey, setCustomKey] = useState("");
   const [isClientLoaded, setIsClientLoaded] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // 1. Load saved messages & custom API Key from localStorage on client mount
   useEffect(() => {
@@ -111,11 +120,16 @@ export function GeminiChatWidget({
     }
   }, []);
 
-  // 2. Persist messages to localStorage whenever messages change
+  // 2. Persist messages to localStorage whenever messages change (omit large base64 images)
   useEffect(() => {
     if (isClientLoaded && typeof window !== "undefined" && messages.length > 0) {
       try {
-        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages));
+        const lightMessages = messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+          time: m.time,
+        }));
+        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(lightMessages));
       } catch (e) {
         console.error("Error saving chat history:", e);
       }
@@ -167,16 +181,46 @@ export function GeminiChatWidget({
     toast.info("Đã làm mới cuộc hội thoại.");
   };
 
+  async function handleImagePick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("Ảnh quá lớn! Vui lòng chọn ảnh dưới 10MB.");
+      return;
+    }
+    try {
+      const compressed = await compressAvatarImage(file, 960, 960, 0.8);
+      setAttachedImage(compressed.dataUrl);
+      toast.success("Đã đính kèm ảnh để AI Vision kiểm tra.");
+    } catch {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        setAttachedImage((ev.target?.result as string) || null);
+      };
+      reader.readAsDataURL(file);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
   const handleSend = async (textToSend?: string) => {
     const text = (textToSend || input).trim();
-    if (!text || loading) return;
+    const imageToSend = textToSend ? null : attachedImage;
+    if ((!text && !imageToSend) || loading) return;
 
     const now = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    const userMsg: Message = { role: "user", content: text, time: now };
+    const displayContent = text || "Kiểm tra giúp tôi chất lượng / độ tươi nông sản trong ảnh này nhé.";
+    const userMsg: Message = {
+      role: "user",
+      content: displayContent,
+      time: now,
+      imageUrl: imageToSend || undefined,
+    };
     const newHistory = [...messages, userMsg];
 
     setMessages(newHistory);
     setInput("");
+    if (!textToSend) setAttachedImage(null);
     setLoading(true);
 
     try {
@@ -184,8 +228,16 @@ export function GeminiChatWidget({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: newHistory.map((m) => ({ role: m.role, content: m.content })),
+          messages: newHistory.map((m) => ({
+            role: m.role,
+            content: m.content,
+            imageDataUrl: m.imageUrl,
+          })),
           apiKey: customKey || undefined,
+          authToken: accessToken || undefined,
+          userEmail: user?.email || undefined,
+          userName: user?.name || undefined,
+          imageDataUrl: imageToSend || undefined,
         }),
       });
 
@@ -223,18 +275,21 @@ export function GeminiChatWidget({
     }
   };
 
-  const formatMarkdown = (text: string) => {
+  const formatMarkdown = (text: string, isUser = false) => {
     const lines = text.split("\n");
     return lines.map((line, idx) => {
       const formattedLine = line
-        .replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-stone-900">$1</strong>')
+        .replace(
+          /\*\*(.*?)\*\*/g,
+          isUser ? '<strong class="font-bold text-white">$1</strong>' : '<strong class="font-bold text-stone-900">$1</strong>'
+        )
         .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[11px] font-mono border border-emerald-200">$1</code>');
       if (line.trim().startsWith("- ") || line.trim().startsWith("+ ") || line.trim().startsWith("* ")) {
         return (
           <div key={idx} className="flex items-start gap-2 ml-1 my-1">
-            <span className="text-emerald-600 text-xs mt-0.5 shrink-0">✦</span>
+            <span className={isUser ? "text-emerald-200 text-xs mt-0.5 shrink-0" : "text-emerald-600 text-xs mt-0.5 shrink-0"}>✦</span>
             <span
-              className="flex-1 text-[12.5px] leading-relaxed text-stone-800"
+              className={`flex-1 text-[12.5px] leading-relaxed ${isUser ? "text-white" : "text-stone-800"}`}
               dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^[-+*]\s/, "") }}
             />
           </div>
@@ -243,7 +298,7 @@ export function GeminiChatWidget({
       return (
         <p
           key={idx}
-          className="min-h-[1.25em] text-[12.5px] leading-relaxed text-stone-800"
+          className={`min-h-[1.25em] text-[12.5px] leading-relaxed ${isUser ? "text-white" : "text-stone-800"}`}
           dangerouslySetInnerHTML={{ __html: formattedLine }}
         />
       );
@@ -362,7 +417,16 @@ export function GeminiChatWidget({
                     : "bg-white text-stone-900 border border-stone-200/90 rounded-tl-xs shadow-2xs"
                 }`}
               >
-                <div className="space-y-1.5">{formatMarkdown(cleanText)}</div>
+                {m.imageUrl && (
+                  <div className="mb-2">
+                    <img
+                      src={m.imageUrl}
+                      alt="Ảnh đính kèm"
+                      className="max-h-40 rounded-xl object-cover border border-black/15"
+                    />
+                  </div>
+                )}
+                <div className="space-y-1.5">{formatMarkdown(cleanText, !isAssistant)}</div>
 
                 {/* ── Interactive Action Buttons (Sleek Modern 2-Column Grid) ── */}
                 {isAssistant && actions.length > 0 && (
@@ -377,30 +441,78 @@ export function GeminiChatWidget({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {actions.map((act, aIdx) => {
-                        const isTraCuu = act.label.toLowerCase().includes("tra cứu") || act.label.toLowerCase().includes("lô") || act.label.toLowerCase().includes("nhật ký");
-                        const isVoucher = act.label.toLowerCase().includes("voucher") || act.label.toLowerCase().includes("điểm") || act.label.toLowerCase().includes("ví");
-                        const isDauTay = act.label.toLowerCase().includes("dâu");
-                        const isCam = act.label.toLowerCase().includes("cam");
-                        const isRau = act.label.toLowerCase().includes("rau") || act.label.toLowerCase().includes("cải") || act.label.toLowerCase().includes("thủy canh");
+                        const lowerLabel = act.label.toLowerCase();
+                        const lowerUrl = act.url.toLowerCase();
+                        const isFaq =
+                          lowerUrl.includes("/faq") ||
+                          lowerUrl.includes("/terms") ||
+                          lowerUrl.includes("/about") ||
+                          lowerUrl.includes("/contact");
+                        const isLoyalty = lowerUrl.includes("/loyalty");
+                        const isOrderOrSupport =
+                          lowerUrl.includes("tab=orders") ||
+                          lowerUrl.includes("tab=messages") ||
+                          lowerUrl.includes("/cart");
+                        const isTraCuu =
+                          !isFaq &&
+                          (lowerUrl.includes("/traceability") ||
+                            lowerLabel.includes("tra cứu") ||
+                            lowerLabel.includes("quét"));
+                        const isVoucher =
+                          !isFaq &&
+                          (lowerUrl.includes("tab=vouchers") || lowerLabel.includes("voucher"));
+                        const isProductUrl = lowerUrl.includes("/products");
+                        const isDauTay = isProductUrl && lowerLabel.includes("dâu");
+                        const isCam = isProductUrl && lowerLabel.includes("cam sành");
+                        const isRau =
+                          isProductUrl &&
+                          (lowerLabel.includes("rau") ||
+                            lowerLabel.includes("cải") ||
+                            lowerLabel.includes("xà lách") ||
+                            lowerLabel.includes("thủy canh"));
 
                         let cardStyle = "bg-white border-stone-200/90 hover:border-emerald-500 hover:bg-emerald-50/50 text-stone-900 shadow-2xs";
                         let icon = "⚡";
                         let iconBg = "bg-emerald-100 text-emerald-800 border-emerald-200";
                         let tagBadge = "Chuẩn VietGAP";
                         let tagBadgeStyle = "bg-emerald-50 text-emerald-800 border-emerald-200";
+                        let footerLabel = "Chính hãng";
 
-                        if (isTraCuu) {
+                        if (isFaq) {
+                          cardStyle = "bg-gradient-to-br from-amber-50/85 via-white to-orange-50/40 border-amber-200/90 hover:border-amber-500 hover:shadow-xs text-stone-900 shadow-2xs";
+                          icon = lowerUrl.includes("/terms") ? "📜" : lowerUrl.includes("/contact") ? "📞" : "❓";
+                          iconBg = "bg-amber-100 text-amber-800 border-amber-200";
+                          tagBadge = "Hỗ trợ 24/7";
+                          tagBadgeStyle = "bg-amber-50 text-amber-800 border-amber-200";
+                          footerLabel = "Chính sách sàn";
+                        } else if (isLoyalty) {
+                          cardStyle = "bg-gradient-to-br from-purple-50/90 via-white to-amber-50/40 border-purple-200/90 hover:border-purple-500 hover:shadow-xs text-stone-900 shadow-2xs";
+                          icon = "👑";
+                          iconBg = "bg-purple-100 text-purple-800 border-purple-200";
+                          tagBadge = "AgriClub VIP";
+                          tagBadgeStyle = "bg-purple-50 text-purple-800 border-purple-200";
+                          footerLabel = "4 Cấp hạng";
+                        } else if (isOrderOrSupport) {
+                          cardStyle = "bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/40 border-emerald-200/90 hover:border-emerald-500 hover:shadow-xs text-stone-900 shadow-2xs";
+                          icon = lowerUrl.includes("messages") ? "🎧" : lowerUrl.includes("/cart") ? "🛍️" : "📦";
+                          iconBg = "bg-emerald-100 text-emerald-800 border-emerald-200";
+                          tagBadge = lowerUrl.includes("messages") ? "Chat & Khiếu nại" : "Đơn hàng";
+                          tagBadgeStyle = "bg-emerald-50 text-emerald-800 border-emerald-200";
+                          footerLabel = lowerUrl.includes("messages") ? "Shop & Tổng đài" : "Theo dõi đơn";
+                        } else if (isTraCuu) {
                           cardStyle = "bg-gradient-to-br from-cyan-50/90 via-white to-sky-50/40 border-cyan-200/90 hover:border-cyan-500 hover:shadow-xs text-stone-900 shadow-2xs";
                           icon = "🔍";
                           iconBg = "bg-cyan-100 text-cyan-800 border-cyan-200";
                           tagBadge = "Minh bạch KCS";
                           tagBadgeStyle = "bg-cyan-50 text-cyan-800 border-cyan-200";
+                          footerLabel = "Chuẩn QR GS1";
                         } else if (isVoucher) {
                           cardStyle = "bg-gradient-to-br from-purple-50/90 via-white to-indigo-50/40 border-purple-200/90 hover:border-purple-500 hover:shadow-xs text-stone-900 shadow-2xs col-span-1 sm:col-span-2";
                           icon = "🎁";
                           iconBg = "bg-purple-100 text-purple-800 border-purple-200";
                           tagBadge = "Đặc quyền VIP";
                           tagBadgeStyle = "bg-purple-50 text-purple-800 border-purple-200";
+                          footerLabel = "Ví Voucher";
                         } else if (isDauTay) {
                           cardStyle = "bg-gradient-to-br from-rose-50/90 via-white to-pink-50/40 border-rose-200/90 hover:border-rose-400 hover:shadow-xs text-stone-900 shadow-2xs";
                           icon = "🍓";
@@ -421,20 +533,14 @@ export function GeminiChatWidget({
                           tagBadgeStyle = "bg-emerald-50 text-emerald-800 border-emerald-200";
                         }
 
-                        const priceMatch = act.label.match(/\(([^)]+)\)/);
+                        const priceMatch = act.label.match(/\(([\d.,]+\s*đ[^)]*)\)/i);
                         const price = priceMatch ? priceMatch[1] : null;
 
-                        let displayTitle = act.label
-                          .replace(/^[⚡🥦🥬🔍🎁\s]+/, "")
-                          .replace(/\([^)]+\)/, "")
+                        const displayTitle = act.label
+                          .replace(/^[\s⚡🥦🥬🔍🎁🍓🍊🥑🍅📦🛒🛍️❓📜📞🌿👑🛡️❄️💳🧑‍🌾🎧]+/u, "")
+                          .replace(/\(([\d.,]+\s*đ[^)]*)\)/i, "")
                           .replace(/^(Mua Ngay|Mua)\s*/i, "")
                           .trim();
-
-                        if (isTraCuu) displayTitle = "Tra Cứu Lô Nông Sản";
-                        else if (isVoucher) displayTitle = "Ví Voucher & Điểm VIP";
-                        else if (isDauTay) displayTitle = "Dâu Tây Mộc Châu";
-                        else if (isCam) displayTitle = "Cam Sành Hàm Yên";
-                        else if (isRau) displayTitle = "Rau Củ Thủy Canh";
 
                         // If Voucher (full-width row layout)
                         if (isVoucher) {
@@ -455,7 +561,7 @@ export function GeminiChatWidget({
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5">
                                     <span className="font-bold text-[11.5px] text-stone-900 group-hover:text-purple-950 whitespace-nowrap">
-                                      {displayTitle}
+                                      {displayTitle || "Ví Voucher & Điểm VIP"}
                                     </span>
                                     <span className={cn("text-[8.5px] font-bold px-1.5 py-0.2 rounded border shrink-0 whitespace-nowrap", tagBadgeStyle)}>
                                       AgriClub
@@ -473,7 +579,7 @@ export function GeminiChatWidget({
                           );
                         }
 
-                        // 2-column vertical card layout for products and lookup
+                        // 2-column vertical card layout for products, FAQ, and lookup
                         return (
                           <button
                             key={aIdx}
@@ -495,11 +601,11 @@ export function GeminiChatWidget({
 
                             <div>
                               <div className="font-bold text-[11px] text-stone-900 group-hover:text-emerald-950 leading-tight">
-                                {displayTitle}
+                                {displayTitle || act.label}
                               </div>
                               <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-stone-200/60">
                                 <span className="text-[10.5px] font-extrabold text-emerald-800">
-                                  {price || (isTraCuu ? "LOT-DT-2026-11" : "VietGAP")}
+                                  {price || footerLabel}
                                 </span>
                                 <span className="text-[9px] font-bold text-emerald-700 group-hover:text-emerald-900 flex items-center gap-0.5">
                                   {price ? "Mua" : "Xem"} <ArrowRight size={9} className="group-hover:translate-x-0.5 transition-transform" />
@@ -570,27 +676,65 @@ export function GeminiChatWidget({
         </div>
       )}
 
+      {attachedImage && (
+        <div className="px-3.5 py-2 bg-stone-50 border-t border-stone-200 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={attachedImage}
+              alt="Ảnh sắp gửi"
+              className="w-10 h-10 rounded-lg object-cover border border-stone-300 shrink-0"
+            />
+            <span className="text-[11px] font-semibold text-emerald-900 truncate">
+              Đã đính kèm ảnh để AI Vision kiểm tra
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAttachedImage(null)}
+            className="text-xs px-2 py-1 rounded-lg text-stone-500 hover:bg-stone-200 cursor-pointer"
+          >
+            Bỏ ảnh
+          </button>
+        </div>
+      )}
+
       {/* ── Chat Input Bar (Modern Floating Luxe Input) ── */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           handleSend();
         }}
-        className="p-3 bg-white border-t border-stone-200/90 flex items-center gap-2.5 shrink-0 shadow-xs"
+        className="p-3 bg-white border-t border-stone-200/90 flex items-center gap-2 shrink-0 shadow-xs"
       >
+        <input
+          type="file"
+          ref={fileInputRef}
+          accept="image/*"
+          className="hidden"
+          onChange={handleImagePick}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={loading}
+          title="Gửi ảnh nông sản để AI Vision kiểm tra độ tươi"
+          className="w-10 h-10 flex items-center justify-center rounded-2xl border border-stone-200 bg-stone-50 hover:bg-emerald-50 text-stone-600 hover:text-emerald-800 transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+        >
+          <Camera size={16} />
+        </button>
         <div className="flex-1 flex items-center bg-stone-50 focus-within:bg-white border-2 border-stone-200 focus-within:border-emerald-600 rounded-2xl px-3.5 py-2 transition-all shadow-inner focus-within:ring-2 focus-within:ring-emerald-500/20">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Hỏi giá nông sản, chuẩn VietGAP, công thức..."
+            placeholder="Hỏi đơn hàng, tồn kho hôm nay hoặc gửi ảnh rau..."
             disabled={loading}
             className="w-full text-xs bg-transparent focus:outline-none text-stone-900 placeholder:text-stone-400 disabled:opacity-50 font-normal"
           />
         </div>
         <button
           type="submit"
-          disabled={!input.trim() || loading}
+          disabled={(!input.trim() && !attachedImage) || loading}
           className="w-10 h-10 flex items-center justify-center bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 active:scale-95 disabled:bg-stone-200 disabled:from-stone-200 disabled:to-stone-200 disabled:cursor-not-allowed text-white rounded-2xl transition-all shadow-md hover:shadow-lg shrink-0 cursor-pointer"
           title="Gửi câu hỏi"
         >

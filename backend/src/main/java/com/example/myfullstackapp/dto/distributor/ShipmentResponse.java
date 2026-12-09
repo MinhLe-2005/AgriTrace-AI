@@ -1,7 +1,10 @@
 package com.example.myfullstackapp.dto.distributor;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 public record ShipmentResponse(
         Long id,
@@ -21,5 +24,9 @@ public record ShipmentResponse(
         Instant actualArrival,
         Instant createdAt,
         List<TrackingEventResponse> trackingEvents,
-        ShipmentReceiptResponse receipt
+        ShipmentReceiptResponse receipt,
+        Map<String, OrderWarehousePreparation> warehousePreparation,
+        UUID destinationWarehouseId,
+        BigDecimal plannedQuantityKg,
+        BigDecimal receivedQuantityKg
 ) { }

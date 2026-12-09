@@ -4,8 +4,10 @@ import { ClipboardList, Eye, MapPin, Package, Search, Truck } from "lucide-react
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { DistributorPageHeader } from "@/components/distributor/distributor-ui";
-import { distributorSeedOrders } from "@/features/distributor/mock-data";
-import { catalogService, type ApiOrder } from "@/services/catalog.service";
+import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
+import { shipmentStatusLabel, warehousePreparationLabel, type DistributorShipment, type OrderWarehousePreparation } from "@/features/distributor/types";
+import type { ApiOrder } from "@/services/catalog.service";
+import { distributorService } from "@/services/distributor.service";
 
 type Filter = "ALL" | "PENDING" | "SHIPPING" | "COMPLETED";
 
@@ -28,20 +30,39 @@ function currency(value: number) {
 }
 
 export default function DistributorOrdersPage() {
-  const [orders, setOrders] = useState<ApiOrder[]>(distributorSeedOrders);
+  const [orders, setOrders] = useState<ApiOrder[]>([]);
+  const [shipments, setShipments] = useState<DistributorShipment[]>([]);
+  const [warehousePreparation, setWarehousePreparation] =
+    useState<Record<string, OrderWarehousePreparation>>({});
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [filter, setFilter] = useState<Filter>("ALL");
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    catalogService
-      .getOrders()
-      .then((result) => {
-        if (result.length > 0) setOrders(result);
-      })
-      .catch(() => {
-        // Keep the existing demo data visible when the API is not running.
-      });
+    const refresh = () => {
+      distributorService.getOrders().then((result) => {
+        setOrders(result.orders);
+        setWarehousePreparation(result.warehousePreparation);
+        setLoadState("ready");
+      }).catch(() => setLoadState("error"));
+      distributorService.getShipments().then(setShipments).catch(() => undefined);
+    };
+    refresh();
+    return subscribeToDistributorChanges(refresh);
   }, []);
+
+  const shipmentsByOrderCode = useMemo(() => {
+    const map = new Map<string, DistributorShipment[]>();
+    for (const shipment of shipments) {
+      if (shipment.status === "CANCELLED") continue;
+      for (const code of shipment.orderCodes || []) {
+        const list = map.get(code) || [];
+        list.push(shipment);
+        map.set(code, list);
+      }
+    }
+    return map;
+  }, [shipments]);
 
   const visibleOrders = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -117,6 +138,7 @@ export default function DistributorOrdersPage() {
                 <th className="py-3 px-4">Hàng hóa</th>
                 <th className="py-3 px-4">Khung giao</th>
                 <th className="py-3 px-4">Tổng tiền</th>
+                <th className="py-3 px-4">Chuyến xe</th>
                 <th className="py-3 px-4">Trạng thái</th>
                 <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
@@ -124,6 +146,13 @@ export default function DistributorOrdersPage() {
             <tbody className="divide-y divide-gray-100">
               {visibleOrders.map((order) => {
                 const status = statusInfo(order.status);
+                const linkedShipments = shipmentsByOrderCode.get(order.orderCode) || [];
+                const prep = warehousePreparation[order.orderCode];
+                const totalWh = Math.max(1, prep?.totalWarehouses ?? 1);
+                const isOpenOrder = !["CANCELLED", "COMPLETED", "DELIVERED"].includes(
+                  (order.status || "").toUpperCase()
+                );
+                const canAssignShipment = isOpenOrder && linkedShipments.length < totalWh;
                 return (
                   <tr key={order.orderCode} className="hover:bg-gray-50/70">
                     <td className="py-3.5 px-4">
@@ -137,9 +166,42 @@ export default function DistributorOrdersPage() {
                     <td className="py-3.5 px-4">
                       <p className="font-medium text-gray-800 max-w-[190px] truncate">{order.items.map((item) => item.name).join(", ")}</p>
                       <p className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1"><Package size={12} />{order.items.length} sản phẩm</p>
+                      <p className="mt-1 text-[11px] font-medium text-emerald-800">
+                        {warehousePreparationLabel(warehousePreparation[order.orderCode])}
+                      </p>
                     </td>
                     <td className="py-3.5 px-4 text-gray-600">{order.deliverySlot || "Linh hoạt"}</td>
                     <td className="py-3.5 px-4 font-bold text-gray-900">{currency(order.total)}</td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex flex-col gap-1.5">
+                        {linkedShipments.map((sh) => (
+                          <Link
+                            key={sh.shipmentCode}
+                            href={`/dashboard/distributor/shipments/${encodeURIComponent(sh.shipmentCode)}`}
+                            className="inline-flex flex-col gap-0.5 text-[11px] font-bold text-amber-800 hover:underline"
+                          >
+                            <span className="font-mono">{sh.shipmentCode}</span>
+                            <span className="text-[10px] font-medium text-gray-500">
+                              {shipmentStatusLabel[sh.status]}
+                            </span>
+                          </Link>
+                        ))}
+                        {canAssignShipment && (
+                          <Link
+                            href={`/dashboard/distributor/shipments?order=${encodeURIComponent(order.orderCode)}`}
+                            className="inline-flex w-fit items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                          >
+                            <Truck size={12} />
+                            {linkedShipments.length > 0
+                              ? `+ Chuyến kho #${linkedShipments.length + 1}`
+                              : "Tạo chuyến"}
+                          </Link>
+                        )}
+                        {!linkedShipments.length && !canAssignShipment && (
+                          <span className="text-[11px] text-gray-400">—</span>
+                        )}
+                      </div>
+                    </td>
                     <td className="py-3.5 px-4"><span className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${status.className}`}>{status.label}</span></td>
                     <td className="py-3.5 px-4 text-right">
                       <Link href={`/dashboard/distributor/orders/${encodeURIComponent(order.orderCode)}`} className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:underline">
@@ -153,7 +215,9 @@ export default function DistributorOrdersPage() {
           </table>
         </div>
 
-        {visibleOrders.length === 0 && <p className="p-8 text-center text-sm text-gray-500">Không tìm thấy đơn hàng phù hợp.</p>}
+        {loadState === "error" && <p role="alert" className="p-8 text-center text-sm text-rose-700">Không tải được đơn hàng. Vui lòng tải lại trang.</p>}
+        {loadState === "loading" && <p role="status" className="p-8 text-center text-sm text-gray-500">Đang tải đơn hàng…</p>}
+        {loadState === "ready" && visibleOrders.length === 0 && <p className="p-8 text-center text-sm text-gray-500">{orders.length ? "Không tìm thấy đơn hàng phù hợp." : "Chưa có đơn hàng."}</p>}
       </div>
     </div>
   );

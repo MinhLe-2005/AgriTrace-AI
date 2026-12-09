@@ -13,6 +13,7 @@ import com.example.myfullstackapp.repository.FarmRepository;
 import com.example.myfullstackapp.repository.FarmerCertificateRepository;
 import com.example.myfullstackapp.repository.FarmingLogRepository;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
+import com.example.myfullstackapp.repository.ProductRepository;
 import com.example.myfullstackapp.repository.TraceabilityRecordRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import com.example.myfullstackapp.service.EmailService;
@@ -34,6 +35,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -46,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -59,6 +62,7 @@ public class FarmerController {
     private static final String DEFAULT_FARM_NAME = "Nông Trại Xanh Đà Lạt (Mã: NT-DL-01)";
 
     private final HarvestLotRepository harvestLotRepository;
+    private final ProductRepository products;
     private final TraceabilityRecordRepository traceabilityRecordRepository;
     private final ObjectMapper objectMapper;
     private final EmailService emailService;
@@ -71,11 +75,20 @@ public class FarmerController {
     private final FarmerMediaStorageService mediaStorageService;
     private final FarmerOwnershipResolver ownershipResolver;
 
+    @org.springframework.beans.factory.annotation.Value("${app.demo.trace-samples:false}")
+    private boolean traceSamples;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.FarmerDemandForecastService demandForecastService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.repository.CropSeasonRepository cropSeasonRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.FarmerWarehouseInventoryService warehouseInventoryService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.FarmerCropSeasonAiService cropSeasonAiService;
 
     @PostMapping(value = "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<FarmerMediaStorageService.StoredMediaResult>> uploadProofImage(
@@ -207,6 +220,51 @@ public class FarmerController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(ApiResponse.error("Bạn không có quyền chỉnh sửa nông trại của chủ vườn khác!"));
         }
+
+        List<String> changedFields = new ArrayList<>();
+        if (req.getName() != null && !req.getName().isBlank()
+                && !req.getName().trim().equals(existing.getName())) {
+            changedFields.add("Tên nông trại: " + existing.getName() + " → " + req.getName().trim());
+        }
+        if (req.getOwner() != null && !req.getOwner().isBlank()
+                && !req.getOwner().trim().equals(existing.getOwner())) {
+            changedFields.add("Chủ trang trại: " + existing.getOwner() + " → " + req.getOwner().trim());
+        }
+        if (req.getPhone() != null
+                && !req.getPhone().trim().equals(existing.getPhone() != null ? existing.getPhone().trim() : "")) {
+            changedFields.add("Số điện thoại: " + (existing.getPhone() != null ? existing.getPhone() : "—") + " → " + req.getPhone().trim());
+        }
+        if (req.getAddress() != null && !req.getAddress().isBlank()
+                && !req.getAddress().trim().equals(existing.getAddress())) {
+            changedFields.add("Địa chỉ: " + existing.getAddress() + " → " + req.getAddress().trim());
+        }
+        if (req.getProvince() != null
+                && !req.getProvince().trim().equals(existing.getProvince() != null ? existing.getProvince().trim() : "")) {
+            changedFields.add("Tỉnh/Thành: " + (existing.getProvince() != null ? existing.getProvince() : "—") + " → " + req.getProvince().trim());
+        }
+        if (req.getAreaHectares() != null && req.getAreaHectares() > 0
+                && (existing.getAreaHectares() == null || Math.abs(req.getAreaHectares() - existing.getAreaHectares()) > 0.0001)) {
+            changedFields.add("Diện tích: " + existing.getAreaHectares() + " ha → " + req.getAreaHectares() + " ha");
+        }
+        if (req.getCertStandard() != null && !req.getCertStandard().isBlank()
+                && !req.getCertStandard().trim().equals(existing.getCertStandard())) {
+            changedFields.add("Tiêu chuẩn canh tác: " + existing.getCertStandard() + " → " + req.getCertStandard().trim());
+        }
+
+        List<String> oldDocs = extractDocUrls(existing.getVerificationDocUrl());
+        List<String> incomingDocs = extractDocUrls(req.getVerificationDocUrl());
+        boolean hasAnyIncomingDocs = !incomingDocs.isEmpty();
+        boolean hasNewAddedDocs = incomingDocs.stream().anyMatch(u -> !oldDocs.contains(u));
+
+        if (!changedFields.isEmpty()) {
+            if (!hasAnyIncomingDocs || (!oldDocs.isEmpty() && !hasNewAddedDocs)) {
+                return ResponseEntity.badRequest().body(ApiResponse.error(
+                        "Khi thay đổi thông tin nông trại (" + String.join(", ", changedFields)
+                                + "), vui lòng tải thêm ít nhất 1 ảnh chứng minh mới để gửi Admin xét duyệt lại!"
+                ));
+            }
+        }
+
         if (req.getName() != null && !req.getName().isBlank()) existing.setName(req.getName().trim());
         if (req.getOwner() != null && !req.getOwner().isBlank()) existing.setOwner(req.getOwner().trim());
         if (req.getPhone() != null) existing.setPhone(req.getPhone().trim());
@@ -215,8 +273,37 @@ public class FarmerController {
         if (req.getAreaHectares() != null && req.getAreaHectares() > 0) existing.setAreaHectares(req.getAreaHectares());
         if (req.getCertStandard() != null && !req.getCertStandard().isBlank()) existing.setCertStandard(req.getCertStandard().trim());
 
+        if (hasAnyIncomingDocs) {
+            List<String> merged = new ArrayList<>(oldDocs);
+            for (String u : incomingDocs) {
+                if (!merged.contains(u)) merged.add(u);
+            }
+            existing.setVerificationDocUrl(serializeDocUrls(merged));
+            existing.setVerificationDocType(
+                    req.getVerificationDocType() != null && !req.getVerificationDocType().isBlank()
+                            ? req.getVerificationDocType().trim()
+                            : (existing.getVerificationDocType() != null && !existing.getVerificationDocType().isBlank()
+                                    ? existing.getVerificationDocType()
+                                    : "Hồ sơ cập nhật thông tin nông trại & chứng nhận")
+            );
+        }
+
+        boolean requiresAdminReapproval = !changedFields.isEmpty() || hasNewAddedDocs;
+        if (requiresAdminReapproval) {
+            String userNote = req.getVerificationNote() != null ? req.getVerificationNote().trim() : "";
+            String summaryPrefix = !changedFields.isEmpty()
+                    ? "[Cập nhật hồ sơ] " + String.join("; ", changedFields)
+                    : "[Bổ sung ảnh minh chứng]";
+            existing.setVerificationNote(userNote.isBlank() ? summaryPrefix : summaryPrefix + " — Ghi chú: " + userNote);
+            existing.setVerificationStatus("PENDING");
+            existing.setVerificationDecisionReason(null);
+        }
+
         Farm saved = farmRepository.save(existing);
-        return ResponseEntity.ok(ApiResponse.ok("Đã cập nhật thông tin nông trại!", saved));
+        String msg = requiresAdminReapproval
+                ? "Đã lưu thay đổi thông tin nông trại kèm ảnh chứng minh và gửi Admin xem xét, duyệt lại hồ sơ!"
+                : "Đã cập nhật thông tin nông trại!";
+        return ResponseEntity.ok(ApiResponse.ok(msg, saved));
     }
 
     @DeleteMapping("/farms/{idOrCode}")
@@ -340,6 +427,32 @@ public class FarmerController {
         return ResponseEntity.ok(ApiResponse.ok(msg, saved));
     }
 
+    private List<String> extractDocUrls(String raw) {
+        if (raw == null || raw.isBlank()) return List.of();
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("[")) {
+            try {
+                List<String> parsed = objectMapper.readValue(trimmed, new TypeReference<List<String>>() {});
+                return parsed.stream().filter(s -> s != null && !s.isBlank()).map(String::trim).distinct().toList();
+            } catch (Exception ignored) {
+                // fallback
+            }
+        }
+        return List.of(trimmed);
+    }
+
+    private String serializeDocUrls(List<String> urls) {
+        if (urls == null || urls.isEmpty()) return null;
+        List<String> cleaned = urls.stream().filter(s -> s != null && !s.isBlank()).map(String::trim).distinct().toList();
+        if (cleaned.isEmpty()) return null;
+        if (cleaned.size() == 1) return cleaned.get(0);
+        try {
+            return objectMapper.writeValueAsString(cleaned);
+        } catch (Exception e) {
+            return String.join(",", cleaned);
+        }
+    }
+
     private static String firstNonBlank(String primary, String secondary) {
         if (primary != null && !primary.isBlank()) return primary.trim();
         if (secondary != null && !secondary.isBlank()) return secondary.trim();
@@ -418,7 +531,7 @@ public class FarmerController {
             @RequestParam(required = false) String farmCode
     ) {
         List<HarvestLot> lots = harvestLotRepository.findAllByOrderByCreatedAtDesc();
-        if (lots.isEmpty()) {
+        if (traceSamples && lots.isEmpty()) {
             initSampleLots();
             lots = harvestLotRepository.findAllByOrderByCreatedAtDesc();
         }
@@ -440,6 +553,24 @@ public class FarmerController {
         return ResponseEntity.ok(lots);
     }
 
+    @GetMapping("/warehouse-inventory")
+    public ResponseEntity<ApiResponse<com.example.myfullstackapp.service.FarmerWarehouseInventoryService.FarmerWarehouseInventoryResponse>> getWarehouseInventory(
+            @RequestParam(required = false) String ownerId,
+            @RequestParam(required = false) String farmCode
+    ) {
+        if (warehouseInventoryService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ tồn kho nông sản chưa sẵn sàng."));
+        }
+        Authentication auth = ownershipResolver.currentAuthentication();
+        String effectiveOwner = null;
+        if (ownershipResolver.isStrictFarmerSession(auth) || (ownerId != null && !ownerId.isBlank())) {
+            effectiveOwner = ownershipResolver.resolveEffectiveOwnerId(ownerId, farmCode);
+        }
+        var data = warehouseInventoryService.getInventoryForFarmer(effectiveOwner, farmCode);
+        return ResponseEntity.ok(ApiResponse.ok("Tải tồn kho nông sản thành công", data));
+    }
+
     @GetMapping("/batches/{code}")
     public ResponseEntity<HarvestLot> getBatchByCode(@PathVariable String code) {
         return harvestLotRepository.findByCodeIgnoreCase(code)
@@ -448,6 +579,7 @@ public class FarmerController {
     }
 
     @PostMapping("/batches")
+    @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<HarvestLot>> createBatch(@RequestBody HarvestLot req) {
         if (req.getCode() == null || req.getCode().isBlank()) {
@@ -470,15 +602,15 @@ public class FarmerController {
                     .body(ApiResponse.error("Mã lô " + codeUpper + " đã tồn tại!"));
         }
 
+        req.setId(null);
+        req.setRemainingQty(null);
         req.setCode(codeUpper);
         req.setProduct(req.getProduct().trim());
         req.setQty(req.getQty().trim());
         if (req.getUnit() == null || req.getUnit().isBlank()) {
             req.setUnit("kg");
         }
-        if (req.getStatus() == null || req.getStatus().isBlank()) {
-            req.setStatus("Chờ duyệt xuất kho");
-        }
+        req.setStatus("Chờ duyệt xuất kho");
         if (req.getStatusColor() == null || req.getStatusColor().isBlank()) {
             req.setStatusColor(resolveStatusColor(req.getStatus()));
         }
@@ -492,9 +624,20 @@ public class FarmerController {
             req.setFarmCode(resolveFarmCode(req.getFarmName()));
         }
         req.setOwnerId(ownershipResolver.resolveEffectiveOwnerId(req.getOwnerId(), req.getFarmCode()));
-        if (req.getTransportStatus() == null || req.getTransportStatus().isBlank()) {
-            req.setTransportStatus("Chưa vận chuyển");
+        if (req.getProductId() != null && !req.getProductId().isBlank()) {
+            var product = products.findById(req.getProductId().trim()).filter(p -> Boolean.TRUE.equals(p.getActive()));
+            if (product.isEmpty() || product.get().getOwnerId() == null
+                    || !product.get().getOwnerId().equalsIgnoreCase(req.getOwnerId())
+                    || (product.get().getFarmCode() != null
+                            && !product.get().getFarmCode().equalsIgnoreCase(req.getFarmCode()))) {
+                return ResponseEntity.badRequest().body(ApiResponse.error("Mặt hàng phải thuộc Farmer và nông trại của lô."));
+            }
+            req.setProductId(product.get().getId());
+            req.setProduct(product.get().getName());
+        } else {
+            req.setProductId(null);
         }
+        req.setTransportStatus("Chưa vận chuyển");
         if (req.getTransportDestination() != null) {
             req.setTransportDestination(req.getTransportDestination().trim());
         }
@@ -701,6 +844,7 @@ public class FarmerController {
     }
 
     @PatchMapping("/batches/{code}/status")
+    @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<HarvestLot>> updateBatchStatus(
             @PathVariable String code,
@@ -712,8 +856,25 @@ public class FarmerController {
                     .body(ApiResponse.error("Không tìm thấy lô thu hoạch " + code));
         }
 
+        if (!ownershipResolver.canModifyOwnedResource(lot.getOwnerId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("Bạn không quản lý lô này."));
+        }
+        if (req.getStatus() != null && !req.getStatus().isBlank()
+                && ownershipResolver.isStrictFarmerSession(ownershipResolver.currentAuthentication())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("Chỉ quản trị viên duyệt xuất kho."));
+        }
+
         String oldStatus = lot.getStatus();
         String oldTransport = lot.getTransportStatus();
+        String requestedTransport = req.getTransportStatus() == null ? "" : req.getTransportStatus().trim();
+        if ((!requestedTransport.isBlank() && !requestedTransport.equalsIgnoreCase(oldTransport)
+                && (isWarehouseReceiptStatus(oldTransport)
+                    || !Set.of("Chưa vận chuyển", "Đang vận chuyển").contains(requestedTransport)))
+                || (isWarehouseReceiptStatus(oldTransport) && req.getTransportDestination() != null
+                && !req.getTransportDestination().trim().equalsIgnoreCase(lot.getTransportDestination()))) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Trạng thái và kho tiếp nhận được ghi từ phiếu nhập kho."));
+        }
 
         if (req.getStatus() != null && !req.getStatus().isBlank()) {
             lot.setStatus(req.getStatus().trim());
@@ -823,6 +984,7 @@ public class FarmerController {
     }
 
     @PostMapping("/batches/{code}/driver-pickup")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<HarvestLot>> driverPickup(
             @PathVariable String code,
@@ -834,6 +996,10 @@ public class FarmerController {
                     .body(ApiResponse.error("Không tìm thấy lô thu hoạch " + code));
         }
 
+        if (isWarehouseReceiptStatus(lot.getTransportStatus())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Lô đã có hàng được xác nhận tại kho."));
+        }
         lot.setTransportStatus("Đang vận chuyển");
         String driverName = body != null && body.get("driverName") != null && !body.get("driverName").isBlank()
                 ? body.get("driverName").trim()
@@ -865,46 +1031,8 @@ public class FarmerController {
         return ResponseEntity.ok(ApiResponse.ok("Tài xế đã quét mã QR và tiếp nhận lô hàng thành công!", saved));
     }
 
-    @PostMapping("/batches/{code}/warehouse-inbound")
-    @Transactional
-    public ResponseEntity<ApiResponse<HarvestLot>> warehouseInbound(
-            @PathVariable String code,
-            @RequestBody(required = false) Map<String, String> body
-    ) {
-        HarvestLot lot = harvestLotRepository.findByCodeIgnoreCase(code.trim()).orElse(null);
-        if (lot == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body(ApiResponse.error("Không tìm thấy lô thu hoạch " + code));
-        }
-
-        lot.setTransportStatus("Đã nhập kho đích");
-        String warehouseStaff = body != null && body.get("warehouseStaff") != null && !body.get("warehouseStaff").isBlank()
-                ? body.get("warehouseStaff").trim()
-                : "Thủ kho KCS Trần Quang Vinh";
-        String warehouseName = body != null && body.get("warehouseName") != null && !body.get("warehouseName").isBlank()
-                ? body.get("warehouseName").trim()
-                : (lot.getTransportDestination() != null && !lot.getTransportDestination().isBlank()
-                    ? lot.getTransportDestination()
-                    : "Kho Lạnh Phân Phối Hà Nội");
-        String temperature = body != null && body.get("temperature") != null && !body.get("temperature").isBlank()
-                ? body.get("temperature").trim()
-                : "3.8°C (Độ ẩm 86%)";
-
-        HarvestLot saved = harvestLotRepository.save(lot);
-
-        String nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"));
-        String note = String.format("Thủ kho %s đã quét mã QR tiếp nhận lô hàng tại %s. Nhiệt độ kiểm định: %s. Hàng đạt chuẩn lưu kho.",
-                warehouseStaff, warehouseName, temperature);
-
-        appendTimelineEvent(saved, "Nhập kho đích", nowStr, "Đã nhập kho đích", note);
-
-        try {
-            batchEventStream.broadcastBatchChanged(saved, "WAREHOUSE_INBOUND", "Thủ kho " + warehouseStaff + " đã quét QR nhập kho", "WAREHOUSE");
-        } catch (Exception ex) {
-            log.warn("Lỗi broadcast SSE warehouse-inbound: {}", ex.getMessage());
-        }
-
-        return ResponseEntity.ok(ApiResponse.ok("Thủ kho đã quét mã QR và nhập kho đích thành công!", saved));
+    private boolean isWarehouseReceiptStatus(String status) {
+        return status != null && (status.startsWith("Đã nhập") || status.equalsIgnoreCase("Đã giao kho"));
     }
 
     private void appendTimelineEvent(HarvestLot lot, String stage, String time, String badge, String note) {
@@ -940,6 +1068,7 @@ public class FarmerController {
     }
 
     @PostMapping("/batches/{code}/timeline-events")
+    @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
     @Transactional
     public ResponseEntity<ApiResponse<Map<String, String>>> addBatchTimelineEvent(
             @PathVariable String code,
@@ -953,6 +1082,9 @@ public class FarmerController {
 
         if (req.getStage() == null || req.getStage().isBlank()) {
             return ResponseEntity.badRequest().body(ApiResponse.error("Tên giai đoạn sự kiện không được để trống"));
+        }
+        if (!ownershipResolver.canModifyOwnedResource(lot.getOwnerId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("Bạn không quản lý lô này."));
         }
 
         TraceabilityRecord record = traceabilityRecordRepository
@@ -976,7 +1108,7 @@ public class FarmerController {
                 : LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"));
 
         Map<String, String> entry = new LinkedHashMap<>();
-        entry.put("stage", req.getStage().trim());
+        entry.put("stage", "Ghi chú Farmer · " + req.getStage().trim());
         entry.put("time", time);
         entry.put("note", req.getNote() != null ? req.getNote().trim() : "");
         if (req.getBadge() != null && !req.getBadge().isBlank()) {
@@ -1439,6 +1571,14 @@ public class FarmerController {
             @PathVariable String certNumber,
             @RequestBody CertificateDecisionRequest req
     ) {
+        Authentication auth = ownershipResolver.currentAuthentication();
+        boolean isAdmin = auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        if (!isAdmin) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error("Chỉ Quản trị viên (ADMIN) mới có quyền duyệt chứng nhận nông trại!"));
+        }
+
         FarmerCertificate cert = certificateRepository.findByCertNumberIgnoreCase(certNumber.trim()).orElse(null);
         if (cert == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error("Không tìm thấy chứng chỉ " + certNumber));
@@ -1446,17 +1586,19 @@ public class FarmerController {
 
         boolean isApprove = "approve".equalsIgnoreCase(req.getAction());
         if (isApprove) {
-            if (cert.getPendingRequestedExpiryDate() != null && !cert.getPendingRequestedExpiryDate().isBlank()) {
-                cert.setExpiryDate(cert.getPendingRequestedExpiryDate());
-            } else if (req.getApprovedExpiryDate() != null && !req.getApprovedExpiryDate().isBlank()) {
+            if (req.getApprovedExpiryDate() != null && !req.getApprovedExpiryDate().isBlank()) {
                 cert.setExpiryDate(req.getApprovedExpiryDate().trim());
+            } else if (cert.getPendingRequestedExpiryDate() != null && !cert.getPendingRequestedExpiryDate().isBlank()) {
+                cert.setExpiryDate(cert.getPendingRequestedExpiryDate().trim());
             }
-            if (cert.getPendingNewCertNumber() != null && !cert.getPendingNewCertNumber().isBlank()) {
-                cert.setCertNumber(cert.getPendingNewCertNumber());
-            } else if (req.getNewCertNumber() != null && !req.getNewCertNumber().isBlank()) {
+            if (req.getNewCertNumber() != null && !req.getNewCertNumber().isBlank()) {
                 cert.setCertNumber(req.getNewCertNumber().trim().toUpperCase());
+            } else if (cert.getPendingNewCertNumber() != null && !cert.getPendingNewCertNumber().isBlank()) {
+                cert.setCertNumber(cert.getPendingNewCertNumber().trim().toUpperCase());
             }
-            cert.setStatus("VALID");
+            cert.setPendingRequestedExpiryDate(null);
+            cert.setPendingNewCertNumber(null);
+            cert.setStatus(cert.evaluateValidityStatus());
             cert.setApprovalStatus("APPROVED");
             cert.setLastAlertSentDate(null); // Reset để lịch quét ngầm hiểu chứng chỉ đã mới
             String note = req.getAdminNote() != null && !req.getAdminNote().isBlank()
@@ -1516,7 +1658,7 @@ public class FarmerController {
             @RequestParam(required = false) String batchCode
     ) {
         List<FarmingLog> logs = farmingLogRepository.findAllByOrderByCreatedAtDesc();
-        if (logs.isEmpty()) {
+        if (traceSamples && logs.isEmpty()) {
             initSampleLogs();
             logs = farmingLogRepository.findAllByOrderByCreatedAtDesc();
         }
@@ -1819,6 +1961,40 @@ public class FarmerController {
         }
         cropSeasonRepository.delete(existing);
         return ResponseEntity.ok(ApiResponse.ok("Đã xóa cấu hình mùa vụ!", null));
+    }
+
+    @GetMapping("/seasons/ai-plan")
+    public ResponseEntity<ApiResponse<com.example.myfullstackapp.dto.farmer.CropSeasonPlanResponse>> generateAiSeasonPlan(
+            @RequestParam(required = false) String ownerId,
+            @RequestParam(required = false) String farmCode
+    ) {
+        if (cropSeasonAiService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ AI lập lịch mùa vụ chưa sẵn sàng."));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Đã phân tích & lập đề xuất lịch trình mùa vụ bằng AI",
+                cropSeasonAiService.generatePlan(ownerId, farmCode)
+        ));
+    }
+
+    @PostMapping("/seasons/ai-apply")
+    public ResponseEntity<ApiResponse<List<com.example.myfullstackapp.entity.CropSeason>>> applyAiSeasonPlan(
+            @RequestBody com.example.myfullstackapp.dto.farmer.ApplyCropSeasonPlanRequest request
+    ) {
+        if (cropSeasonAiService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ AI lập lịch mùa vụ chưa sẵn sàng."));
+        }
+        try {
+            var saved = cropSeasonAiService.applyPlan(request);
+            return ResponseEntity.ok(ApiResponse.ok(
+                    "Đã áp dụng lịch trình mùa vụ AI cho nông trại (" + saved.size() + " nông sản)!",
+                    saved
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(ex.getMessage()));
+        }
     }
 
     private void initSampleCropSeasons() {
