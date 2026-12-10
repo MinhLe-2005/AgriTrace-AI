@@ -2,6 +2,8 @@ package com.example.myfullstackapp.entity;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class OrderStatusRulesTest {
@@ -38,5 +40,20 @@ class OrderStatusRulesTest {
     void legacyStatusCanStillBeConfirmedOrCancelled() {
         assertEquals(java.util.List.of("CONFIRMED", "CANCELLED"), OrderStatusRules.nextStatuses("PENDING"));
         assertEquals(java.util.List.of("CONFIRMED", "CANCELLED"), OrderStatusRules.nextStatuses(null));
+    }
+
+    @Test
+    void paymentHoldExpiresAtExactlyThirtyMinutesUnlessExemptOrPaid() {
+        LocalDateTime created = LocalDateTime.of(2026, 12, 9, 10, 0, 0);
+        assertEquals(created.plusMinutes(30), OrderStatusRules.paymentExpiresAt(created));
+
+        assertFalse(OrderStatusRules.isPaymentHoldExpired(
+                "PENDING_PAYMENT", created, null, null, created.plusMinutes(29).plusSeconds(59)));
+        assertTrue(OrderStatusRules.isPaymentHoldExpired(
+                "PENDING_PAYMENT", created, null, null, created.plusMinutes(30)));
+        assertFalse(OrderStatusRules.isPaymentHoldExpired(
+                "PENDING_PAYMENT", created, null, "PENDING_ADMIN_APPROVAL", created.plusHours(2)));
+        assertFalse(OrderStatusRules.isPaymentHoldExpired(
+                "PAID", created, created.plusMinutes(5), "PAYOS-123", created.plusHours(2)));
     }
 }

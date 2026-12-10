@@ -21,6 +21,19 @@ public class Order {
         return OrderStatusRules.nextStatuses(status).stream().filter(next -> !"SHIPPING".equals(next)).toList();
     }
 
+    @Transient
+    public LocalDateTime getPaymentExpiresAt() {
+        return "PENDING_PAYMENT".equals(OrderStatusRules.normalize(status))
+                ? OrderStatusRules.paymentExpiresAt(createdAt)
+                : null;
+    }
+
+    @Transient
+    public boolean isPaymentExpired() {
+        return OrderStatusRules.isPaymentHoldExpired(
+                status, createdAt, paidAt, paymentRef, LocalDateTime.now());
+    }
+
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

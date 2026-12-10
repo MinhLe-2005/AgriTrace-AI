@@ -35,14 +35,17 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     Optional<Order> findPayosPaymentForUpdate(@Param("code") Long code, @Param("linkId") String linkId);
     List<Order> findByOrderCodeIn(List<String> orderCodes);
     List<Order> findByLotCodeIgnoreCaseOrderByCreatedAtAsc(String lotCode);
+    @Query("select o from Order o order by o.createdAt desc nulls last, o.id desc")
     Page<Order> findAllByOrderByCreatedAtDesc(Pageable pageable);
-    Page<Order> findByStatusInOrderByCreatedAtDesc(List<String> statuses, Pageable pageable);
+
+    @Query("select o from Order o where o.status in :statuses order by o.createdAt desc nulls last, o.id desc")
+    Page<Order> findByStatusInOrderByCreatedAtDesc(@Param("statuses") List<String> statuses, Pageable pageable);
 
     @Query("""
             select o from Order o
             where o.status in :statuses
               and (:isAdmin = true or o.distributorEmail is null or lower(o.distributorEmail) = lower(:actorEmail))
-            order by o.createdAt desc
+            order by o.createdAt desc nulls last, o.id desc
             """)
     Page<Order> findVisibleForDistributor(
             @Param("statuses") List<String> statuses,
@@ -66,4 +69,15 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     long countByStatusIgnoreCaseAndDistributorEmailIgnoreCase(String status, String distributorEmail);
 
     long countByStatusIgnoreCase(String status);
+
+    @Query("""
+            select o from Order o
+            where upper(coalesce(o.status, '')) = 'PENDING_PAYMENT'
+              and o.paidAt is null
+              and o.createdAt is not null
+              and o.createdAt <= :cutoff
+              and (o.paymentRef is null or upper(o.paymentRef) not like '%PENDING_ADMIN_APPROVAL%')
+            order by o.createdAt asc
+            """)
+    List<Order> findExpiredPendingPayments(@Param("cutoff") java.time.LocalDateTime cutoff);
 }

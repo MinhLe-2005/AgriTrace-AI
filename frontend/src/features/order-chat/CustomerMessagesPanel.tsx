@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Search, Image as ImageIcon, RefreshCw } from "lucide-react";
+import { Search, Image as ImageIcon, RefreshCw, Flag, Headset } from "lucide-react";
 import {
   orderChatService,
   type ChatChannel,
@@ -13,6 +13,7 @@ import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 import { compressAvatarImage } from "@/utils/image-compress";
 import { OrderDisputeModal } from "./OrderDisputeModal";
+import { ReportChatModal, type ReportChatMode } from "./ReportChatModal";
 import { useOrderChatSocket } from "./useOrderChatSocket";
 import type { ApiOrder } from "@/services/catalog.service";
 
@@ -111,9 +112,13 @@ export function CustomerMessagesPanel({
   const [filterType, setFilterType] = useState<"ALL" | "UNREAD" | "DISPUTE">("ALL");
   const [replyText, setReplyText] = useState("");
   const [isSending, setIsSending] = useState(false);
-  const [isEscalating, setIsEscalating] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showDisputeModal, setShowDisputeModal] = useState(false);
+  const [reportModal, setReportModal] = useState<{
+    open: boolean;
+    mode: ReportChatMode;
+    message: OrderMessage | null;
+  }>({ open: false, mode: "REPORT", message: null });
   const [imageAttachment, setImageAttachment] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -291,29 +296,8 @@ export function CustomerMessagesPanel({
     onMessageReceived: handleIncomingMessage,
   });
 
-  async function handleEscalateToAdmin() {
-    if (!selectedOrderCode || isEscalating) return;
-    setIsEscalating(true);
-    try {
-      await orderChatService.escalateToAdmin(selectedOrderCode, {
-        customerName: realCustomerName,
-        customerEmail: effectiveEmail,
-      });
-      setActiveChannel("ADMIN");
-      setConversations((prev) =>
-        prev.map((c) =>
-          normalizeCode(c.orderCode) === selectedOrderCode
-            ? { ...c, adminSupportRequested: true }
-            : c
-        )
-      );
-      await loadMessages(selectedOrderCode, "ADMIN");
-      toast.success("Đã kết nối Tổng đài CSKH cho đơn #" + selectedOrderCode);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err));
-    } finally {
-      setIsEscalating(false);
-    }
+  function openReportOrContact(mode: ReportChatMode, targetMsg: OrderMessage | null = null) {
+    setReportModal({ open: true, mode, message: targetMsg });
   }
 
   async function handleFileAttachment(e: React.ChangeEvent<HTMLInputElement>) {
@@ -381,11 +365,23 @@ export function CustomerMessagesPanel({
   });
 
   const isAdminChannel = activeChannel === "ADMIN";
+  const isDeliveryChannel = activeChannel === "DELIVERY";
+  const hasAdminThread =
+    isAdminChannel ||
+    Boolean(activeConv?.adminThreadActive) ||
+    Boolean(activeConv?.adminSupportRequested) ||
+    Boolean(activeConv?.hasPendingDispute);
   const customerQuickChips = isAdminChannel
     ? [
         "Nhờ Admin kiểm tra tiến độ đơn hàng giúp mình.",
         "Hỗ trợ đối soát giao dịch thanh toán VietQR.",
         "Yêu cầu hỗ trợ giải quyết khiếu nại đơn hàng.",
+      ]
+    : isDeliveryChannel
+    ? [
+        "Tài xế đang chạy tới đâu rồi ạ?",
+        "Tới nơi gọi trước giúp mình 10 phút nhé.",
+        "Nhờ bên giao giữ nhiệt độ thùng lạnh 2-5°C giúp mình.",
       ]
     : [
         "Rau thu hoạch lúc mấy giờ sáng nay?",
@@ -549,22 +545,36 @@ export function CustomerMessagesPanel({
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   className={`w-10 h-10 rounded-xl text-white flex items-center justify-center font-bold text-sm shrink-0 ${
-                    isAdminChannel ? "bg-rose-800" : "bg-emerald-800"
+                    isAdminChannel ? "bg-rose-800" : isDeliveryChannel ? "bg-blue-700" : "bg-emerald-800"
                   }`}
                 >
-                  {isAdminChannel ? "CS" : (activeConv.farmName || "N").charAt(0).toUpperCase()}
+                  {isAdminChannel ? "CS" : isDeliveryChannel ? "GH" : (activeConv.farmName || "N").charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="font-bold text-sm text-stone-900 truncate">
-                      {isAdminChannel ? "Tổng đài CSKH AgriTrace" : activeConv.farmName}
+                      {isAdminChannel
+                        ? "Tổng đài CSKH AgriTrace"
+                        : isDeliveryChannel
+                        ? activeConv.driverName
+                          ? `Tài xế ${activeConv.driverName}`
+                          : "Đơn vị vận chuyển AgriCold"
+                        : activeConv.farmName}
                     </h3>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
-                        isAdminChannel ? "bg-rose-50 text-rose-800 border border-rose-200" : "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        isAdminChannel
+                          ? "bg-rose-50 text-rose-800 border border-rose-200"
+                          : isDeliveryChannel
+                          ? "bg-blue-50 text-blue-800 border border-blue-200"
+                          : "bg-emerald-50 text-emerald-800 border border-emerald-200"
                       }`}
                     >
-                      {isAdminChannel ? "Riêng tư Khách & Admin" : "Riêng tư Khách & Nhà vườn"}
+                      {isAdminChannel
+                        ? "Riêng tư Khách & Admin"
+                        : isDeliveryChannel
+                        ? "Riêng tư Khách & Giao hàng"
+                        : "Riêng tư Khách & Nhà vườn"}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-stone-500 mt-0.5">
@@ -588,17 +598,31 @@ export function CustomerMessagesPanel({
                   </button>
                 )}
 
+                {!isAdminChannel && (
+                  <button
+                    type="button"
+                    onClick={() => openReportOrContact("REPORT")}
+                    className="px-3 py-1.5 rounded-xl bg-white text-rose-700 border border-rose-200 hover:bg-rose-50 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                    title="Báo cáo nội dung đoạn chat này gửi qua Admin"
+                  >
+                    <Flag size={13} />
+                    <span>Báo cáo đoạn chat</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={handleEscalateToAdmin}
-                  disabled={isEscalating}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer border ${
+                  onClick={() =>
+                    hasAdminThread ? setActiveChannel("ADMIN") : openReportOrContact("CONTACT")
+                  }
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer border inline-flex items-center gap-1.5 ${
                     isAdminChannel
                       ? "bg-rose-700 text-white border-rose-700"
-                      : "bg-white text-rose-700 border-rose-200 hover:bg-rose-50"
+                      : "bg-white text-stone-800 border-stone-200 hover:bg-stone-100"
                   }`}
                 >
-                  {isEscalating ? "Đang kết nối..." : "Hỗ trợ tổng đài"}
+                  <Headset size={13} />
+                  <span>{hasAdminThread ? "Kênh Admin" : "Liên hệ Admin"}</span>
                 </button>
 
                 <button
@@ -614,7 +638,7 @@ export function CustomerMessagesPanel({
               </div>
             </div>
 
-            {/* Slim Order Context + 2-Channel Switcher */}
+            {/* Slim Order Context + 2-Channel Switcher (Admin tab only appears when needed/active) */}
             <div className="px-5 py-2.5 bg-stone-50/70 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2.5 text-xs shrink-0">
               <div className="flex items-center gap-2 min-w-0 text-stone-700">
                 <span className="font-mono font-bold text-stone-900">#{activeConv.orderCode}</span>
@@ -636,19 +660,32 @@ export function CustomerMessagesPanel({
                       : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  Chat với Shop
+                  Nhà vườn (2 người)
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveChannel("ADMIN")}
+                  onClick={() => setActiveChannel("DELIVERY")}
                   className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
-                    activeChannel === "ADMIN"
-                      ? "bg-white text-rose-800 shadow-2xs"
+                    activeChannel === "DELIVERY"
+                      ? "bg-white text-blue-800 shadow-2xs"
                       : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  Tổng đài CSKH
+                  Giao nhận (2 người)
                 </button>
+                {hasAdminThread && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveChannel("ADMIN")}
+                    className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      activeChannel === "ADMIN"
+                        ? "bg-white text-rose-800 shadow-2xs"
+                        : "text-stone-600 hover:text-stone-900"
+                    }`}
+                  >
+                    Admin hỗ trợ
+                  </button>
+                )}
               </div>
             </div>
 
@@ -660,14 +697,18 @@ export function CustomerMessagesPanel({
             >
               <div className="max-w-lg mx-auto px-4 py-2 rounded-xl bg-white border border-stone-200/80 text-center text-[11px] text-stone-500">
                 {isAdminChannel
-                  ? `Hội thoại riêng giữa ${realCustomerName} và Quản trị viên Tổng đài về đơn #${activeConv.orderCode}.`
-                  : `Hội thoại riêng giữa ${realCustomerName} và ${activeConv.farmName}. Khi cần sàn hỗ trợ, bấm "Hỗ trợ tổng đài".`}
+                  ? `Hội thoại riêng 2 người giữa ${realCustomerName} và Quản trị viên (Admin) về đơn #${activeConv.orderCode}.`
+                  : isDeliveryChannel
+                  ? `Hội thoại riêng 2 người giữa ${realCustomerName} và Giao nhận / Tài xế. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`
+                  : `Hội thoại riêng 2 người giữa ${realCustomerName} và ${activeConv.farmName}. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`}
               </div>
 
               {messages.length === 0 && (
                 <div className="text-center py-8 text-xs text-stone-400">
                   {isAdminChannel
-                    ? 'Chưa có tin nhắn trên kênh Tổng đài. Bấm "Hỗ trợ tổng đài" hoặc nhập nội dung bên dưới.'
+                    ? 'Chưa có tin nhắn trên kênh Admin. Hãy nhập nội dung trao đổi bên dưới.'
+                    : isDeliveryChannel
+                    ? "Chưa có tin nhắn giao nhận. Nhập lời nhắn gửi cho tài xế / nhà vận chuyển bên dưới."
                     : `Chưa có tin nhắn nào. Hãy gửi câu hỏi cho ${activeConv.farmName} ở bên dưới.`}
                 </div>
               )}
@@ -675,29 +716,34 @@ export function CustomerMessagesPanel({
               {messages.map((m) => {
                 const isCustomer = m.senderRole === "CUSTOMER";
                 const isNotice =
-                  m.messageType?.startsWith("DISPUTE_") || m.messageType === "SUPPORT_ESCALATED";
+                  m.messageType?.startsWith("DISPUTE_") ||
+                  m.messageType === "SUPPORT_ESCALATED" ||
+                  m.messageType === "CHAT_REPORTED";
 
                 if (isNotice) {
                   const isApproved = m.messageType === "DISPUTE_APPROVED";
                   const isRejected = m.messageType === "DISPUTE_REJECTED";
                   const isEscalation = m.messageType === "SUPPORT_ESCALATED";
+                  const isReport = m.messageType === "CHAT_REPORTED";
                   return (
                     <div
                       key={m.id}
                       className={`max-w-lg mx-auto p-3.5 rounded-xl bg-white border border-stone-200 border-l-4 text-xs shadow-2xs space-y-1.5 ${
                         isApproved
                           ? "border-l-emerald-600"
-                          : isRejected
-                          ? "border-l-red-600"
-                          : isEscalation
+                          : isRejected || isReport
                           ? "border-l-rose-600"
+                          : isEscalation
+                          ? "border-l-sky-600"
                           : "border-l-amber-500"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 font-bold text-stone-900">
                         <span>
-                          {isEscalation
-                            ? "Kết nối Tổng đài CSKH"
+                          {isReport
+                            ? "Đã báo cáo đoạn chat gửi Admin"
+                            : isEscalation
+                            ? "Kết nối Tổng đài Admin"
                             : isApproved
                             ? "Đã duyệt hoàn tiền"
                             : isRejected
@@ -729,14 +775,29 @@ export function CustomerMessagesPanel({
                 return (
                   <div
                     key={m.id}
-                    className={`flex flex-col ${isCustomer ? "items-end" : "items-start"}`}
+                    className={`group flex flex-col ${isCustomer ? "items-end" : "items-start"}`}
                   >
                     {!isCustomer && (
-                      <span className="text-[11px] font-semibold text-stone-500 mb-1 px-1">
-                        {m.senderRole === "ADMIN"
-                          ? `Quản trị viên · ${m.senderName || "Tổng đài CSKH"}`
-                          : m.senderName || activeConv.farmName}
-                      </span>
+                      <div className="flex items-center gap-2 mb-1 px-1">
+                        <span className="text-[11px] font-semibold text-stone-500">
+                          {m.senderRole === "ADMIN"
+                            ? `Quản trị viên · ${m.senderName || "Tổng đài CSKH"}`
+                            : m.senderRole === "DISTRIBUTOR"
+                            ? `Giao nhận · ${m.senderName || "Tài xế xe lạnh"}`
+                            : m.senderName || activeConv.farmName}
+                        </span>
+                        {!isAdminChannel && (
+                          <button
+                            type="button"
+                            onClick={() => openReportOrContact("REPORT", m)}
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[10px] text-rose-600 hover:underline inline-flex items-center gap-0.5 transition-opacity cursor-pointer"
+                            title="Báo cáo tin nhắn này gửi qua Admin"
+                          >
+                            <Flag size={10} />
+                            <span>Báo cáo</span>
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     <div
@@ -744,6 +805,8 @@ export function CustomerMessagesPanel({
                         isCustomer
                           ? isAdminChannel
                             ? "bg-rose-800 text-white rounded-br-sm"
+                            : isDeliveryChannel
+                            ? "bg-blue-700 text-white rounded-br-sm"
                             : "bg-emerald-800 text-white rounded-br-sm"
                           : "bg-white text-stone-900 border border-stone-200 rounded-bl-sm"
                       }`}
@@ -809,7 +872,7 @@ export function CustomerMessagesPanel({
 
             {typingUser && (
               <div className="px-5 py-1.5 text-[11px] text-stone-500 italic bg-stone-50 border-t border-stone-100 shrink-0">
-                {typingUser.senderName || (isAdminChannel ? "Quản trị viên CSKH" : "Nhà vườn")} đang nhập tin nhắn...
+                {typingUser.senderName || (isAdminChannel ? "Quản trị viên CSKH" : isDeliveryChannel ? "Tài xế / Giao hàng" : "Nhà vườn")} đang nhập tin nhắn...
               </div>
             )}
 
@@ -848,6 +911,8 @@ export function CustomerMessagesPanel({
                 placeholder={
                   isAdminChannel
                     ? `Nhắn tin cho Tổng đài CSKH về đơn #${activeConv.orderCode}...`
+                    : isDeliveryChannel
+                    ? `Nhắn tin cho Tài xế / Nhà vận chuyển về đơn #${activeConv.orderCode}...`
                     : `Nhắn tin cho ${activeConv.farmName}...`
                 }
                 className="flex-1 text-xs sm:text-sm bg-stone-50 border border-stone-200 rounded-xl px-4 py-2.5 focus:bg-white focus:outline-none focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600 transition-all placeholder:text-stone-400"
@@ -858,7 +923,7 @@ export function CustomerMessagesPanel({
                 onClick={() => handleSendMessage()}
                 disabled={isSending || (!replyText.trim() && !imageAttachment)}
                 className={`px-4 py-2.5 rounded-xl disabled:bg-stone-200 disabled:text-stone-400 text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 ${
-                  isAdminChannel ? "bg-rose-800 hover:bg-rose-900" : "bg-emerald-800 hover:bg-emerald-900"
+                  isAdminChannel ? "bg-rose-800 hover:bg-rose-900" : isDeliveryChannel ? "bg-blue-700 hover:bg-blue-800" : "bg-emerald-800 hover:bg-emerald-900"
                 }`}
               >
                 {isSending ? "Đang gửi..." : "Gửi"}
@@ -889,6 +954,32 @@ export function CustomerMessagesPanel({
             setShowDisputeModal(false);
             loadInbox();
             if (selectedOrderCode) loadMessages(selectedOrderCode);
+          }}
+        />
+      )}
+
+      {selectedOrderCode && (
+        <ReportChatModal
+          isOpen={reportModal.open}
+          onClose={() => setReportModal((prev) => ({ ...prev, open: false }))}
+          orderCode={selectedOrderCode}
+          reporterRole="CUSTOMER"
+          reporterName={realCustomerName}
+          reporterEmail={effectiveEmail}
+          sourceChannel={activeChannel === "DELIVERY" ? "DELIVERY" : "SHOP"}
+          initialMode={reportModal.mode}
+          reportedMessage={reportModal.message}
+          onSuccess={(adminChannel) => {
+            setActiveChannel(adminChannel);
+            setConversations((prev) =>
+              prev.map((c) =>
+                normalizeCode(c.orderCode) === selectedOrderCode
+                  ? { ...c, adminSupportRequested: true, adminThreadActive: true }
+                  : c
+              )
+            );
+            loadMessages(selectedOrderCode, adminChannel);
+            loadInbox();
           }}
         />
       )}

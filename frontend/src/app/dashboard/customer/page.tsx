@@ -17,6 +17,7 @@ import {
   Eye,
   EyeOff,
   Gift,
+  Heart,
   Info,
   KeyRound,
   Lock,
@@ -24,6 +25,7 @@ import {
   MapPin,
   Package,
   Phone,
+  Printer,
   QrCode,
   Receipt,
   RefreshCw,
@@ -52,23 +54,35 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { getApiErrorMessage } from "@/lib/api";
+import {
+  buildDirectBankTransferData,
+  computePaymentRemainingSeconds,
+  formatPaymentHoldClock,
+  isDirectBankTransferData,
+  PAYMENT_HOLD_SECONDS,
+} from "@/lib/bank-transfer";
 import { authService } from "@/services/auth.service";
-import { catalogService, type ApiOrder } from "@/services/catalog.service";
+import { catalogService, type ApiOrder, type ApiProduct, type OrderJourney } from "@/services/catalog.service";
 import { OrderChatDrawer } from "@/features/order-chat/OrderChatDrawer";
 import { OrderDisputeModal } from "@/features/order-chat/OrderDisputeModal";
 import { CustomerMessagesPanel } from "@/features/order-chat/CustomerMessagesPanel";
+import { FarmProfileModal } from "@/components/farm/farm-profile-modal";
 import { orderChatService } from "@/services/order-chat.service";
 import { loyaltyService, type LoyaltyProfile } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { reviewService } from "@/services/review.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
+import { useWishlistStore } from "@/stores/wishlist-store";
+import { useAddressBookStore } from "@/stores/address-book-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 import { compressAvatarImage, formatBytes } from "@/utils/image-compress";
+import { printOrderReceipt } from "@/utils/print-order-receipt";
 
 type OrderItem = {
+  productId?: string;
   name: string;
   origin: string;
   cert: string;
@@ -89,6 +103,7 @@ type Order = {
   paymentStatusText: string;
   paymentStatusColor: string;
   holdMinutesLeft?: number;
+  isHoldExpired?: boolean;
   lotCode: string;
   items: OrderItem[];
   voucherUsed?: string;
@@ -125,15 +140,15 @@ function getOrderStatusDetails(
   const normPay = (paymentMethod || "COD").toUpperCase();
   const isQr = normPay === "PAYOS" || normPay === "BANK";
 
-  // Calculate remaining minutes for 30-min hold if PENDING_PAYMENT
-  let holdMinutesLeft = 30;
-  if (normStatus === "PENDING_PAYMENT" && createdAt) {
-    const createdMs = new Date(createdAt).getTime();
-    if (!Number.isNaN(createdMs)) {
-      const elapsedMin = Math.floor((Date.now() - createdMs) / 60000);
-      holdMinutesLeft = Math.max(0, 30 - elapsedMin);
-    }
-  }
+  // Calculate remaining seconds & minutes for 30-min hold if PENDING_PAYMENT
+  const holdSecondsLeft =
+    normStatus === "PENDING_PAYMENT" && createdAt ? computePaymentRemainingSeconds(createdAt) : PAYMENT_HOLD_SECONDS;
+  const holdMinutesLeft = normStatus === "PENDING_PAYMENT" ? Math.ceil(holdSecondsLeft / 60) : 0;
+  const upperRef = (paymentRef || "").toUpperCase();
+  const isPendingAdminApproval =
+    upperRef.includes("PENDING_ADMIN") || upperRef.includes("APPROVAL");
+  const isHoldExpired =
+    isQr && normStatus === "PENDING_PAYMENT" && !isPendingAdminApproval && Boolean(createdAt) && holdSecondsLeft <= 0;
 
   // 1. Payment Status Badge (Trạng thái Thanh toán tách biệt rõ ràng)
   let paymentStatusText = "Chưa thanh toán (Thu hộ COD khi giao)";
@@ -143,7 +158,7 @@ function getOrderStatusDetails(
     paymentStatusText = "Thanh toán cần đối soát";
     paymentStatusColor = "bg-amber-50 text-amber-800 border-amber-200";
   } else if (normStatus === "CANCELLED") {
-    if (!!paidAt || (paymentRef || "").toUpperCase().startsWith("REFUND")) {
+    if (!!paidAt || upperRef.startsWith("REFUND")) {
       paymentStatusText = "Hoàn tiền 100% VietQR (Đơn hủy sau TT)";
       paymentStatusColor = "bg-purple-50 text-purple-800 border-purple-200/80";
     } else {
@@ -155,10 +170,13 @@ function getOrderStatusDetails(
     paymentStatusColor = "bg-purple-50 text-purple-800 border-purple-200/80";
   } else if (isQr) {
     if (normStatus === "PENDING_PAYMENT") {
-      if ((paymentRef || "").toUpperCase().includes("PENDING_ADMIN") || (paymentRef || "").toUpperCase().includes("APPROVAL")) {
+      if (isPendingAdminApproval) {
         paymentStatusText = "Chờ Admin/Kế toán duyệt chuyển khoản";
         paymentStatusColor = "bg-amber-100 text-amber-900 border-amber-300 font-semibold";
-      } else if ((paymentRef || "").toUpperCase().includes("REJECTED")) {
+      } else if (isHoldExpired) {
+        paymentStatusText = "Hết hạn giữ QR (Quá 30p)";
+        paymentStatusColor = "bg-rose-100 text-rose-900 border-rose-300 font-semibold";
+      } else if (upperRef.includes("REJECTED")) {
         paymentStatusText = "Chưa nhận được chuyển khoản (Quét lại QR)";
         paymentStatusColor = "bg-rose-100 text-rose-900 border-rose-300 font-semibold";
       } else {
@@ -166,7 +184,8 @@ function getOrderStatusDetails(
         paymentStatusColor = "bg-amber-100 text-amber-900 border-amber-300";
       }
     } else {
-      paymentStatusText = "Đã thanh toán (Chuyển khoản VietQR)";
+      paymentStatusText =
+        normPay === "BANK" ? "Đã thanh toán (Chuyển khoản)" : "Đã thanh toán (Chuyển khoản VietQR)";
       paymentStatusColor = "bg-emerald-100 text-emerald-900 border-emerald-300";
     }
   } else {
@@ -184,11 +203,12 @@ function getOrderStatusDetails(
   switch (normStatus) {
     case "PENDING_PAYMENT":
       return {
-        text: "Chờ thanh toán (Giữ hàng 30p)",
-        color: "bg-amber-50 text-amber-900 border-amber-300",
+        text: isHoldExpired ? "Quá hạn thanh toán QR 30p" : "Chờ thanh toán (Giữ hàng 30p)",
+        color: isHoldExpired ? "bg-rose-50 text-rose-800 border-rose-300" : "bg-amber-50 text-amber-900 border-amber-300",
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft,
+        isHoldExpired,
       };
     case "PAID":
       return {
@@ -197,6 +217,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "CONFIRMED":
       return {
@@ -205,6 +226,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "PREPARING":
       return {
@@ -213,6 +235,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "SHIPPING":
       return {
@@ -221,6 +244,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "DELIVERED":
     case "COMPLETED":
@@ -230,6 +254,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "CANCELLED":
       return {
@@ -238,6 +263,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     case "REFUNDED":
       return {
@@ -246,6 +272,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
     default:
       return {
@@ -254,6 +281,7 @@ function getOrderStatusDetails(
         paymentStatusText,
         paymentStatusColor,
         holdMinutesLeft: 0,
+        isHoldExpired: false,
       };
   }
 }
@@ -414,19 +442,42 @@ function CustomerDashboardContent() {
   const searchParams = useSearchParams();
   const { user, updateUser } = useAuthStore();
   const { addItem } = useCartStore();
+  const { items: wishlistItems, syncUser: syncWishlist, removeFavorite } = useWishlistStore();
+  const {
+    addresses,
+    syncUser: syncAddressBook,
+    addAddress,
+    removeAddress,
+    setDefaultAddress,
+  } = useAddressBookStore();
   const { notifications, addNotification, markAsRead, markAllAsRead, deleteNotification } = useNotificationStore();
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    const owner = user?.id ? `user:${user.id}` : user?.email ? `email:${user.email}` : "guest";
+    syncWishlist(owner);
+    syncAddressBook(owner);
+  }, [user?.id, user?.email, syncWishlist, syncAddressBook]);
 
   const tabParam = searchParams.get("tab");
   const orderParam = searchParams.get("order");
 
-  type TabType = "orders" | "messages" | "profile" | "password" | "vouchers" | "notifications" | "points";
+  type TabType =
+    | "orders"
+    | "messages"
+    | "favorites"
+    | "profile"
+    | "password"
+    | "vouchers"
+    | "notifications"
+    | "points";
 
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (
       tabParam === "profile" ||
       tabParam === "password" ||
       tabParam === "vouchers" ||
+      tabParam === "favorites" ||
       tabParam === "notifications" ||
       tabParam === "points" ||
       tabParam === "messages"
@@ -435,6 +486,13 @@ function CustomerDashboardContent() {
     }
     return "orders";
   });
+
+  const [selectedFarmName, setSelectedFarmName] = useState<string | null>(null);
+  const [selectedOrderJourney, setSelectedOrderJourney] = useState<OrderJourney | null>(null);
+  const [newAddrLabel, setNewAddrLabel] = useState("");
+  const [newAddrReceiver, setNewAddrReceiver] = useState("");
+  const [newAddrPhone, setNewAddrPhone] = useState("");
+  const [newAddrDetail, setNewAddrDetail] = useState("");
 
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
 
@@ -460,6 +518,25 @@ function CustomerDashboardContent() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [usedVoucherCodes, setUsedVoucherCodes] = useState<string[]>([]);
   const [isUpdatingOrderStatus, setIsUpdatingOrderStatus] = useState(false);
+
+  useEffect(() => {
+    if (!selectedOrder?.id) {
+      setSelectedOrderJourney(null);
+      return;
+    }
+    let cancelled = false;
+    catalogService
+      .getOrderJourney(selectedOrder.id, selectedOrder.receiverPhone)
+      .then((res) => {
+        if (!cancelled) setSelectedOrderJourney(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedOrderJourney(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOrder?.id, selectedOrder?.receiverPhone]);
 
   // Avatar upload & client-side compression state
   const [avatarPreview, setAvatarPreview] = useState<string | null>(user?.avatarUrl || null);
@@ -531,14 +608,14 @@ function CustomerDashboardContent() {
         }
         if (apiOrders && apiOrders.length > 0) {
           // Sort so newest orders (with createdAt or highest id) are ALWAYS at the top (never buried under NULL createdAt legacy rows)
+          const toTimestamp = (value?: string | null) => {
+            if (!value) return 0;
+            const ms = new Date(value).getTime();
+            return Number.isFinite(ms) ? ms : 0;
+          };
           const sortedApiOrders = [...apiOrders].sort((a, b) => {
-            const cleanTarget = (orderParam || "").replace(/^#/, "").trim().toUpperCase();
-            if (cleanTarget) {
-              if (a.orderCode?.toUpperCase() === cleanTarget && b.orderCode?.toUpperCase() !== cleanTarget) return -1;
-              if (b.orderCode?.toUpperCase() === cleanTarget && a.orderCode?.toUpperCase() !== cleanTarget) return 1;
-            }
-            const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-            const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+            const timeA = toTimestamp(a.createdAt);
+            const timeB = toTimestamp(b.createdAt);
             if (timeA !== timeB) return timeB - timeA;
             return (b.id || 0) - (a.id || 0);
           });
@@ -548,6 +625,7 @@ function CustomerDashboardContent() {
             const rawItems =
               o.items && o.items.length > 0
                 ? o.items.map((it) => ({
+                    productId: it.productId || undefined,
                     name: it.name?.replace(/Dau Tay New Zealand Moc Chau/i, "Dâu Tây New Zealand Mộc Châu") || "Nông sản VietGAP",
                     origin: it.origin?.replace(/HTX Nong San Sach Moc Chau/i, "HTX Nông Sản Sạch Mộc Châu") || "Nông Trại Xanh Đà Lạt",
                     cert: it.cert || "VietGAP",
@@ -586,6 +664,7 @@ function CustomerDashboardContent() {
               paymentStatusText: details.paymentStatusText,
               paymentStatusColor: details.paymentStatusColor,
               holdMinutesLeft: details.holdMinutesLeft,
+              isHoldExpired: details.isHoldExpired,
               lotCode: o.lotCode || "XL-2026-08",
               receiverName: o.receiverName || user?.name || "Khách Hàng",
               receiverPhone: o.receiverPhone || user?.phone || "0988 776 655",
@@ -691,6 +770,7 @@ function CustomerDashboardContent() {
       tabParam === "profile" ||
       tabParam === "password" ||
       tabParam === "vouchers" ||
+      tabParam === "favorites" ||
       tabParam === "notifications" ||
       tabParam === "points" ||
       tabParam === "messages" ||
@@ -761,45 +841,67 @@ function CustomerDashboardContent() {
   }
 
   // FEATURE 3: ⚡ Mua Lại Nhanh Trong 1 Click (1-Click Fresh Reorder)
-  function handleReorder(order: Order) {
+  async function handleReorder(order: Order) {
     if (!order.items || order.items.length === 0) {
       router.push("/products");
       return;
     }
+    const liveProducts = await catalogService.getProducts().catch(() => [] as ApiProduct[]);
     let totalItemsAdded = 0;
-    order.items.forEach((item, idx) => {
-      let parsedQty = 1;
-      if (item.qty) {
-        const num = parseInt(item.qty.replace(/[^0-9]/g, ""), 10);
-        if (!isNaN(num) && num > 0) parsedQty = num;
+    let addedProducts = 0;
+    let skippedCount = 0;
+
+    order.items.forEach((item) => {
+      const leadingMatch = item.qty ? item.qty.trim().match(/^(\d+)/) : null;
+      const parsedQty = leadingMatch ? Math.max(1, parseInt(leadingMatch[1], 10)) : 1;
+      const normalizedName = (item.name || "").trim().toLowerCase();
+      const matched =
+        (item.productId && liveProducts.find((p) => p.id === item.productId && p.active !== false)) ||
+        liveProducts.find((p) => (p.name || "").trim().toLowerCase() === normalizedName && p.active !== false);
+
+      if (!matched) {
+        skippedCount += 1;
+        return;
       }
+
       addItem(
         {
-          id: `reorder-${order.id}-${idx}`,
-          name: item.name,
-          price: Math.round((item.price || 50000) / parsedQty),
-          unit: "Phần",
-          farm: item.origin || "Đà Lạt, Lâm Đồng",
-          cert: item.cert || "VietGAP",
-          image: item.image || "/images/products/rau-cu-combo.png",
-          batchCode: order.lotCode || "XL-2026-08",
+          id: matched.id,
+          name: matched.name,
+          price: matched.price > 0 ? matched.price : Math.round((item.price || 50000) / parsedQty),
+          unit: matched.unit || "Phần",
+          farm: matched.farm || matched.origin || item.origin || "Đà Lạt, Lâm Đồng",
+          cert: matched.cert || item.cert || "VietGAP",
+          image: matched.image || item.image || "/images/products/rau-cu-combo.png",
+          batchCode: matched.batchCode || order.lotCode || "XL-2026-08",
         },
         parsedQty
       );
       totalItemsAdded += parsedQty;
+      addedProducts += 1;
     });
+
+    if (addedProducts === 0) {
+      toast.error("Các nông sản trong đơn cũ hiện đã ngừng bán hoặc hết hàng. Mời bạn chọn sản phẩm mới!");
+      router.push("/products");
+      return;
+    }
 
     addNotification({
       id: `notif-reorder-${order.id}-${Date.now()}`,
       title: `⚡ Mua lại nhanh combo tươi ngon thành công`,
-      message: `Đã gom toàn bộ ${order.items.length} món (${totalItemsAdded} phần) nông sản tươi từ đơn #${order.id} vào giỏ hàng của bạn.`,
+      message: `Đã gom ${addedProducts} món (${totalItemsAdded} phần) nông sản tươi từ đơn #${order.id} vào giỏ hàng của bạn.`,
       type: "order",
       link: `/cart`,
     });
 
-    toast.success(
-      `⚡ 1-Click Reorder thành công! Đã gom ${order.items.length} món nông sản tươi vào giỏ hàng. Đang chuyển tới giỏ hàng...`
-    );
+    if (skippedCount > 0) {
+      toast.info(`Đã thêm ${addedProducts} món còn bán vào giỏ (${skippedCount} món đã ngừng bán được bỏ qua).`);
+    } else {
+      toast.success(
+        `⚡ 1-Click Reorder thành công! Đã gom ${addedProducts} món nông sản tươi vào giỏ hàng. Đang chuyển tới giỏ hàng...`
+      );
+    }
     router.push("/cart");
   }
 
@@ -821,14 +923,43 @@ function CustomerDashboardContent() {
 
   // SHOPEE-STYLE: Chat với Shop & Yêu cầu Trả hàng / Hoàn tiền
   const [chatOrder, setChatOrder] = useState<ApiOrder | null>(null);
+  const [chatInitialChannel, setChatInitialChannel] = useState<"SHOP" | "ADMIN" | "DELIVERY" | undefined>(undefined);
   const [disputeOrder, setDisputeOrder] = useState<ApiOrder | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    let localMap: Record<string, boolean> = {};
     try {
       const saved = localStorage.getItem("agri_reviewed_orders");
-      if (saved) setReviewedOrders(JSON.parse(saved));
+      if (saved) localMap = JSON.parse(saved);
     } catch {}
-  }, []);
+    setReviewedOrders(localMap);
+
+    const targetEmail = user?.email || "customer@gmail.com";
+    reviewService
+      .getMyReviews(targetEmail)
+      .then((reviews) => {
+        if (cancelled || !reviews?.length) return;
+        setReviewedOrders((prev) => {
+          const merged = { ...prev };
+          for (const rev of reviews) {
+            const rawCode = (rev.orderCode || "").trim();
+            const cleanCode = rawCode.replace(/^#/, "").toUpperCase();
+            if (rawCode) merged[rawCode] = true;
+            if (cleanCode) merged[cleanCode] = true;
+          }
+          try {
+            localStorage.setItem("agri_reviewed_orders", JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.email]);
 
   // Cancel order modal state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -840,19 +971,30 @@ function CustomerDashboardContent() {
   const [showPayosModal, setShowPayosModal] = useState(false);
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [isProcessingPayos, setIsProcessingPayos] = useState(false);
-  const [repayHoldSeconds, setRepayHoldSeconds] = useState(1800);
+  const [repayHoldSeconds, setRepayHoldSeconds] = useState(PAYMENT_HOLD_SECONDS);
 
   useEffect(() => {
     if (!showPayosModal) return;
+    if (payosData?.expiredAt) {
+      setRepayHoldSeconds(computePaymentRemainingSeconds(null, payosData.expiredAt));
+    }
     const t = setInterval(() => {
-      setRepayHoldSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+      setRepayHoldSeconds((prev) =>
+        payosData?.expiredAt
+          ? computePaymentRemainingSeconds(null, payosData.expiredAt)
+          : prev > 0
+          ? prev - 1
+          : 0
+      );
     }, 1000);
     return () => clearInterval(t);
-  }, [showPayosModal]);
+  }, [showPayosModal, payosData?.expiredAt]);
 
   // Real-time automatic payment polling
   useEffect(() => {
-    if (!showPayosModal || !payosData?.orderCode) return;
+    if (!showPayosModal || !payosData?.orderCode || isDirectBankTransferData(payosData) || repayHoldSeconds <= 0) {
+      return;
+    }
     const targetCode = payosData.orderCode;
     const interval = setInterval(async () => {
       try {
@@ -896,7 +1038,18 @@ function CustomerDashboardContent() {
 
   async function handleOpenPayOS(orderCode: string) {
     const targetOrder = orders.find((o) => o.id === orderCode);
-    setRepayHoldSeconds((targetOrder?.holdMinutesLeft ?? 30) * 60);
+    if (targetOrder?.isHoldExpired) {
+      toast.error("Mã QR & thời gian giữ hàng 30 phút đã hết hạn. Vui lòng bấm 'Mua lại đơn này' để đặt đơn mới.");
+      return;
+    }
+    setRepayHoldSeconds(computePaymentRemainingSeconds(targetOrder?.createdAtRaw));
+    if ((targetOrder?.paymentMethod || "").toUpperCase() === "BANK") {
+      setPayosData(
+        buildDirectBankTransferData(orderCode, targetOrder?.total || 0, targetOrder?.createdAtRaw)
+      );
+      setShowPayosModal(true);
+      return;
+    }
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
       const payLink = await paymentService.createPayOSPaymentLink(
@@ -905,9 +1058,10 @@ function CustomerDashboardContent() {
         `${origin}/checkout/cancel?orderCode=${orderCode}`
       );
       setPayosData(payLink);
+      setRepayHoldSeconds(computePaymentRemainingSeconds(targetOrder?.createdAtRaw, payLink.expiredAt));
       setShowPayosModal(true);
-    } catch {
-      toast.error("Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err) || "Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
     }
   }
 
@@ -1008,7 +1162,12 @@ function CustomerDashboardContent() {
 
   // Automatically check live PayOS status for any PENDING_PAYMENT orders when viewing customer orders
   useEffect(() => {
-    const pendingQrOrders = orders.filter((o) => o.status === "PENDING_PAYMENT");
+    const pendingQrOrders = orders.filter(
+      (o) =>
+        o.status === "PENDING_PAYMENT" &&
+        !o.isHoldExpired &&
+        (o.paymentMethod || "").toUpperCase() === "PAYOS"
+    );
     if (pendingQrOrders.length === 0) return;
 
     let cancelled = false;
@@ -1225,10 +1384,8 @@ function CustomerDashboardContent() {
         reviewPhotoUrl ? ` [Ảnh thực tế: ${reviewPhotoUrl}]` : ""
       }`;
 
-      const prevPoints = loyaltyProfile?.currentPoints ?? 0;
-
       // 1. Gửi đánh giá về backend (backend tự cộng đúng +20 điểm 1 lần duy nhất cho đơn này)
-      await reviewService.createReview({
+      const { pointsAwardedNow } = await reviewService.createReviewWithResult({
         orderCode: cleanCode,
         productName: reviewProductName,
         rating: reviewRating,
@@ -1241,7 +1398,7 @@ function CustomerDashboardContent() {
       if (updated) {
         setLoyaltyProfile(updated);
       }
-      const gained = updated ? Math.max(0, updated.currentPoints - prevPoints) : 20;
+      const gained = pointsAwardedNow ? 20 : 0;
 
       // 3. Lưu trạng thái đã đánh giá
       setReviewedOrders((prev) => {
@@ -1283,10 +1440,17 @@ function CustomerDashboardContent() {
   const [voucherFilter, setVoucherFilter] = useState<"ALL" | "ACTIVE" | "SHIPPING" | "DISCOUNT">("ALL");
 
   // Profile form state
-  const [fullName, setFullName] = useState(user?.name || "Lê Quang Minh");
-  const [phone, setPhone] = useState("0988 776 655");
-  const [address, setAddress] = useState("Số 123 Cầu Giấy, Hà Nội");
+  const [fullName, setFullName] = useState(user?.name || "");
+  const [phone, setPhone] = useState(user?.phone || "");
+  const [address, setAddress] = useState(user?.address || "");
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  useEffect(() => {
+    const defaultAddr = addresses.find((a) => a.isDefault) || addresses[0];
+    setFullName((prev) => prev || user?.name || "");
+    setPhone((prev) => prev || user?.phone || defaultAddr?.receiverPhone || "");
+    setAddress((prev) => prev || user?.address || defaultAddr?.address || "");
+  }, [user?.name, user?.phone, user?.address, addresses]);
 
   // Change Password form state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -1301,13 +1465,30 @@ function CustomerDashboardContent() {
   // Notifications filter
   const [notifFilter, setNotifFilter] = useState<"ALL" | "UNREAD" | "ORDER" | "VOUCHER" | "SEASON">("ALL");
 
-  function handleSaveProfile(e: React.FormEvent) {
+  async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
+    if (!fullName.trim()) {
+      toast.error("Vui lòng nhập họ và tên!");
+      return;
+    }
     setIsSavingProfile(true);
-    setTimeout(() => {
+    try {
+      const updated = await authService.updateProfile({
+        fullName: fullName.trim(),
+        phone: phone.trim() || undefined,
+        address: address.trim() || undefined,
+      });
+      updateUser({
+        name: updated.name,
+        phone: updated.phone,
+        address: updated.address,
+      });
+      toast.success("Đã cập nhật thông tin hồ sơ vào hệ thống!");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Không thể cập nhật thông tin hồ sơ."));
+    } finally {
       setIsSavingProfile(false);
-      toast.success("Đã cập nhật thông tin hồ sơ thành công!");
-    }, 600);
+    }
   }
 
   async function handleChangePassword(e: React.FormEvent) {
@@ -1445,9 +1626,23 @@ function CustomerDashboardContent() {
               <h1 className="font-serif text-lg sm:text-xl font-bold text-[#16261E]">
                 {user?.name || "Khách Hàng"}
               </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-amber-100/80 text-amber-900 border border-amber-300">
-                <Star size={11} className="fill-amber-600 text-amber-600" /> Hội Viên Vàng
-              </span>
+              {(() => {
+                const rawTier = (loyaltyProfile?.tier || "BRONZE").toUpperCase();
+                const tierLabel = `Hội Viên ${rawTier}`;
+                const tierStyle =
+                  rawTier === "DIAMOND"
+                    ? "bg-sky-50 text-sky-900 border-sky-300"
+                    : rawTier === "GOLD"
+                    ? "bg-amber-100/80 text-amber-900 border-amber-300"
+                    : rawTier === "SILVER"
+                    ? "bg-slate-100 text-slate-800 border-slate-300"
+                    : "bg-stone-100 text-stone-700 border-stone-300";
+                return (
+                  <span className={cn("inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold border", tierStyle)}>
+                    <Star size={11} className="fill-current" /> {tierLabel}
+                  </span>
+                );
+              })()}
             </div>
             <p className="text-xs text-stone-500 mt-1">
               {user?.email} · Khách hàng thân thiết AgriTrace
@@ -1563,6 +1758,24 @@ function CustomerDashboardContent() {
           <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-bold">
             {savedVouchers.filter((v) => v.status === "active").length}
           </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("favorites")}
+          className={cn(
+            "flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-t-xl transition-all border-b-2 whitespace-nowrap",
+            activeTab === "favorites"
+              ? "border-[#166534] text-[#16261E] bg-white"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
+          )}
+        >
+          <Heart size={16} className={activeTab === "favorites" ? "text-rose-600" : ""} />
+          <span>Yêu thích</span>
+          {wishlistItems.length > 0 && (
+            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+              {wishlistItems.length}
+            </span>
+          )}
         </button>
 
         <button
@@ -1947,13 +2160,24 @@ function CustomerDashboardContent() {
 
                   {/* 30-Minute Inventory Hold Banner if PENDING_PAYMENT */}
                   {order.status === "PENDING_PAYMENT" && (
-                    <div className="mx-4 sm:mx-5 my-3 p-3.5 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50/60 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div className="flex items-start sm:items-center gap-2.5 text-amber-950">
-                        <Clock size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                    <div
+                      className={cn(
+                        "mx-4 sm:mx-5 my-3 p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs",
+                        order.isHoldExpired
+                          ? "bg-rose-50 border-rose-300"
+                          : "bg-gradient-to-r from-amber-50 to-orange-50/60 border-amber-300"
+                      )}
+                    >
+                      <div className={cn("flex items-start sm:items-center gap-2.5", order.isHoldExpired ? "text-rose-950" : "text-amber-950")}>
+                        <Clock size={16} className={cn("shrink-0 mt-0.5 sm:mt-0", order.isHoldExpired ? "text-rose-600" : "text-amber-600")} />
                         <div>
                           {order.paymentRef === "PENDING_ADMIN_APPROVAL" ? (
                             <>
                               <strong className="text-amber-900 font-extrabold">⏳ Đã tiếp nhận báo chuyển khoản:</strong> Kế toán AgriTrace đang đối soát sao kê ngân hàng 24/7 để xác nhận đơn cho bạn (thường mất 1–3 phút). Vui lòng giữ biên lai đối chiếu nếu cần!
+                            </>
+                          ) : order.isHoldExpired ? (
+                            <>
+                              <strong className="text-rose-900 font-extrabold">⏰ Đã quá hạn giữ hàng &amp; QR 30 phút:</strong> Mã QR đã hết hiệu lực và hệ thống tự động giải phóng hàng kho lạnh (cũng như mở lại mã Voucher nếu có). Bấm <strong>Mua lại đơn này</strong> để tạo đơn mới!
                             </>
                           ) : order.paymentRef === "REJECTED_TRANSFER" ? (
                             <>
@@ -1968,29 +2192,31 @@ function CustomerDashboardContent() {
                           )}
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {order.paymentRef === "PENDING_ADMIN_APPROVAL" ? (
-                          <span className="px-3.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-xs border border-amber-300 flex items-center gap-1.5 shadow-2xs cursor-default">
-                            <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-                            Đang chờ Admin duyệt
-                          </span>
-                        ) : (
+                      {!order.isHoldExpired && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {order.paymentRef === "PENDING_ADMIN_APPROVAL" ? (
+                            <span className="px-3.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-xs border border-amber-300 flex items-center gap-1.5 shadow-2xs cursor-default">
+                              <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+                              Đang chờ Admin duyệt
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => handleQuickConfirmPaid(order.id)}
+                              disabled={isProcessingPayos}
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                            >
+                              ✓ Tôi đã chuyển khoản
+                            </button>
+                          )}
                           <button
-                            onClick={() => handleQuickConfirmPaid(order.id)}
-                            disabled={isProcessingPayos}
-                            className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+                            onClick={() => handleOpenPayOS(order.id)}
+                            className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
                           >
-                            ✓ Tôi đã chuyển khoản
+                            <QrCode size={13} />
+                            <span>Mở mã VietQR →</span>
                           </button>
-                        )}
-                        <button
-                          onClick={() => handleOpenPayOS(order.id)}
-                          className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
-                        >
-                          <QrCode size={13} />
-                          <span>Mở mã VietQR →</span>
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2178,7 +2404,11 @@ function CustomerDashboardContent() {
                         <span>
                           Giao xe lạnh chuyên dụng (+{order.pointsAwarded} điểm) ·{" "}
                           <strong className="text-gray-800">
-                            {isQr ? "Chuyển khoản VietQR 24/7" : "Tiền mặt khi nhận hàng (COD)"}
+                            {(order.paymentMethod || "").toUpperCase() === "BANK"
+                              ? "Chuyển khoản ngân hàng"
+                              : isQr
+                              ? "Chuyển khoản VietQR 24/7"
+                              : "Tiền mặt khi nhận hàng (COD)"}
                           </strong>
                         </span>
                       </div>
@@ -2191,8 +2421,8 @@ function CustomerDashboardContent() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {/* VietQR Payment Button if PENDING_PAYMENT */}
-                      {order.status === "PENDING_PAYMENT" && (
+                      {/* VietQR Payment Button if PENDING_PAYMENT and not expired */}
+                      {order.status === "PENDING_PAYMENT" && !order.isHoldExpired && (
                         <button
                           onClick={() => handleOpenPayOS(order.id)}
                           className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
@@ -2276,7 +2506,10 @@ function CustomerDashboardContent() {
                       {/* FEATURE: Khiếu nại / Trả hàng (Shopee-style) */}
                       {order.refundStatus === "PENDING" ? (
                         <button
-                          onClick={() => setChatOrder({ ...order, orderCode: order.id, total: order.total } as unknown as ApiOrder)}
+                          onClick={() => {
+                            setChatInitialChannel("ADMIN");
+                            setChatOrder({ ...order, orderCode: order.id, total: order.total } as unknown as ApiOrder);
+                          }}
                           className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-amber-950 border border-amber-400 text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer animate-pulse"
                           title="Đang có yêu cầu hoàn tiền, bấm để xem chi tiết trao đổi"
                         >
@@ -2846,6 +3079,218 @@ function CustomerDashboardContent() {
               </button>
             </div>
           </form>
+
+          {/* Sổ địa chỉ nhận hàng */}
+          <div className="pt-6 border-t border-gray-100 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <MapPin size={15} className="text-emerald-700" />
+                  <span>Sổ Địa Chỉ Giao Hàng ({addresses.length})</span>
+                </h3>
+                <p className="text-xs text-gray-500">Lưu sẵn nhiều địa chỉ (Nhà riêng, Công ty...) để chọn nhanh khi thanh toán ở Giỏ hàng.</p>
+              </div>
+            </div>
+
+            {addresses.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {addresses.map((addr) => (
+                  <div
+                    key={addr.id}
+                    className={cn(
+                      "p-3.5 rounded-2xl border space-y-1.5",
+                      addr.isDefault ? "bg-emerald-50/50 border-emerald-300" : "bg-gray-50/60 border-gray-200"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-gray-900">{addr.label}</span>
+                      {addr.isDefault ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold">Mặc định</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDefaultAddress(addr.id)}
+                          className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                        >
+                          Đặt mặc định
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-gray-700 font-medium">{addr.receiverName} · {addr.receiverPhone}</p>
+                    <p className="text-gray-500">{addr.address}</p>
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          removeAddress(addr.id);
+                          toast.info("Đã xóa địa chỉ khỏi sổ.");
+                        }}
+                        className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Xóa địa chỉ
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3 text-xs">
+              <div className="font-semibold text-stone-800">Thêm địa chỉ mới vào sổ:</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  value={newAddrLabel}
+                  onChange={(e) => setNewAddrLabel(e.target.value)}
+                  placeholder="Nhãn (VD: Nhà riêng, Công ty)"
+                  className="h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+                <input
+                  type="text"
+                  value={newAddrReceiver}
+                  onChange={(e) => setNewAddrReceiver(e.target.value)}
+                  placeholder="Họ tên người nhận"
+                  className="h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+                <input
+                  type="tel"
+                  value={newAddrPhone}
+                  onChange={(e) => setNewAddrPhone(e.target.value)}
+                  placeholder="Số điện thoại"
+                  className="h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={newAddrDetail}
+                  onChange={(e) => setNewAddrDetail(e.target.value)}
+                  placeholder="Địa chỉ chi tiết (số nhà, đường, phường/xã, quận/huyện)..."
+                  className="flex-1 h-9 px-3 rounded-xl border border-gray-200 bg-white outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newAddrReceiver.trim() || !newAddrPhone.trim() || !newAddrDetail.trim()) {
+                      toast.error("Vui lòng nhập đầy đủ người nhận, SĐT và địa chỉ.");
+                      return;
+                    }
+                    addAddress({
+                      label: newAddrLabel.trim() || `Địa chỉ ${addresses.length + 1}`,
+                      receiverName: newAddrReceiver.trim(),
+                      receiverPhone: newAddrPhone.trim(),
+                      address: newAddrDetail.trim(),
+                      isDefault: addresses.length === 0,
+                    });
+                    setNewAddrLabel("");
+                    setNewAddrReceiver("");
+                    setNewAddrPhone("");
+                    setNewAddrDetail("");
+                    toast.success("Đã lưu địa chỉ mới.");
+                  }}
+                  className="px-4 h-9 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold shrink-0 cursor-pointer"
+                >
+                  + Thêm vào sổ
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB: SẢN PHẨM YÊU THÍCH (WISHLIST)                        */}
+      {/* ========================================================= */}
+      {activeTab === "favorites" && (
+        <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-xs space-y-5 animate-fade-in-up">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-gray-100">
+            <div>
+              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                <Heart size={18} className="text-rose-600 fill-rose-600" />
+                <span>Nông Sản Yêu Thích ({wishlistItems.length})</span>
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Danh sách nông sản bạn đã đánh dấu yêu thích để theo dõi mùa vụ và đặt mua nhanh.
+              </p>
+            </div>
+            <Link
+              href="/products"
+              className="px-4 py-2 rounded-xl bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-xs font-semibold border border-emerald-200 self-start sm:self-auto"
+            >
+              Khám phá thêm sản phẩm →
+            </Link>
+          </div>
+
+          {wishlistItems.length === 0 ? (
+            <div className="py-12 text-center space-y-2 text-xs text-gray-500">
+              <p className="font-semibold text-gray-800">Bạn chưa lưu sản phẩm yêu thích nào.</p>
+              <p>Bấm vào biểu tượng trái tim trên thẻ nông sản ở Cửa hàng để lưu lại tại đây.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {wishlistItems.map((fav) => (
+                <div key={fav.id} className="rounded-2xl border border-stone-200 p-3.5 space-y-3 bg-[#FBF9F5]/60">
+                  <div className="flex items-start gap-3">
+                    <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-stone-100 shrink-0">
+                      <Image
+                        src={fav.image || "/images/products/xa-lach.jpg"}
+                        alt={fav.name}
+                        fill
+                        className="object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-sm text-gray-900 truncate">{fav.name}</div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFarmName(fav.farm)}
+                        className="text-[11px] text-emerald-700 hover:underline truncate block max-w-full cursor-pointer text-left"
+                      >
+                        {fav.farm}
+                      </button>
+                      <div className="text-xs font-extrabold text-emerald-800 font-mono mt-1">
+                        {fav.price.toLocaleString("vi-VN")} đ / {fav.unit}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        addItem(
+                          {
+                            id: fav.id,
+                            name: fav.name,
+                            price: fav.price,
+                            unit: fav.unit,
+                            farm: fav.farm,
+                            cert: fav.cert,
+                            image: fav.image,
+                            batchCode: fav.batchCode,
+                          },
+                          1
+                        );
+                        toast.success(`Đã thêm ${fav.name} vào giỏ hàng!`);
+                      }}
+                      className="flex-1 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      + Thêm vào giỏ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeFavorite(fav.id);
+                        toast.info(`Đã bỏ ${fav.name} khỏi yêu thích.`);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-stone-200 hover:bg-rose-50 hover:text-rose-700 text-xs font-semibold cursor-pointer"
+                    >
+                      Bỏ thích
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -2990,7 +3435,7 @@ function CustomerDashboardContent() {
                 Hạng hội viên AgriClub của bạn
               </span>
               <h2 className="text-2xl font-extrabold mt-0.5 flex items-center gap-2">
-                Hội Viên {loyaltyProfile?.tier || "Vàng"} ({loyaltyProfile?.pointsMultiplier ? `${loyaltyProfile.pointsMultiplier}x` : "1.5x"} Điểm)
+                Hội Viên {(loyaltyProfile?.tier || "BRONZE").toUpperCase()} ({loyaltyProfile?.pointsMultiplier ? `${loyaltyProfile.pointsMultiplier}x` : "1.0x"} Điểm)
               </h2>
               <p className="text-xs text-amber-100 mt-1">
                 Tổng chi tiêu tích lũy: <strong>{(loyaltyProfile?.totalSpent ?? 0).toLocaleString("vi-VN")} đ</strong>
@@ -3114,26 +3559,39 @@ function CustomerDashboardContent() {
 
             {/* 30-Min Hold Alert if PENDING_PAYMENT */}
             {selectedOrder.status === "PENDING_PAYMENT" && (
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="space-y-1 text-amber-950">
+              <div
+                className={cn(
+                  "p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs",
+                  selectedOrder.isHoldExpired ? "bg-rose-50 border-rose-300" : "bg-amber-50 border-amber-300"
+                )}
+              >
+                <div className={cn("space-y-1", selectedOrder.isHoldExpired ? "text-rose-950" : "text-amber-950")}>
                   <div className="font-extrabold flex items-center gap-1.5 text-sm">
-                    <Clock size={16} className="text-amber-600" />
-                    <span>Đang giữ hàng tồn kho tối đa 30 phút (Còn {selectedOrder.holdMinutesLeft || 30} phút)</span>
+                    <Clock size={16} className={selectedOrder.isHoldExpired ? "text-rose-600" : "text-amber-600"} />
+                    <span>
+                      {selectedOrder.isHoldExpired
+                        ? "Đã hết hạn giữ hàng & mã QR 30 phút"
+                        : `Đang giữ hàng tồn kho tối đa 30 phút (Còn ${selectedOrder.holdMinutesLeft || 30} phút)`}
+                    </span>
                   </div>
-                  <p className="text-amber-800 leading-relaxed">
-                    Kho lạnh đang tạm khóa số lượng nông sản cho đơn của bạn để tránh hết hàng. Vui lòng hoàn tất quét mã VietQR để xuất kho ngay!
+                  <p className={cn("leading-relaxed", selectedOrder.isHoldExpired ? "text-rose-700" : "text-amber-800")}>
+                    {selectedOrder.isHoldExpired
+                      ? "Mã QR thanh toán đã hết hiệu lực và tồn kho được tự động giải phóng. Bạn vui lòng bấm 'Mua lại đơn này' để tạo đơn mới."
+                      : "Kho lạnh đang tạm khóa số lượng nông sản cho đơn của bạn để tránh hết hàng. Vui lòng hoàn tất quét mã VietQR để xuất kho ngay!"}
                   </p>
                 </div>
-                <button
-                  onClick={() => {
-                    const code = selectedOrder.id;
-                    setSelectedOrder(null);
-                    handleOpenPayOS(code);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0 shadow-sm cursor-pointer"
-                >
-                  Quét VietQR Thanh Toán →
-                </button>
+                {!selectedOrder.isHoldExpired && (
+                  <button
+                    onClick={() => {
+                      const code = selectedOrder.id;
+                      setSelectedOrder(null);
+                      handleOpenPayOS(code);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0 shadow-sm cursor-pointer"
+                  >
+                    Quét VietQR Thanh Toán →
+                  </button>
+                )}
               </div>
             )}
 
@@ -3183,7 +3641,7 @@ function CustomerDashboardContent() {
                       </button>
                     )}
 
-                    {selectedOrder.status === "PENDING_PAYMENT" && (
+                    {selectedOrder.status === "PENDING_PAYMENT" && !selectedOrder.isHoldExpired && (
                       <button
                         onClick={() => {
                           const code = selectedOrder.id;
@@ -3251,10 +3709,22 @@ function CustomerDashboardContent() {
                     <span>1. Nông dân / HTX</span>
                   </div>
                   <p className="text-[11px] text-gray-500 leading-tight">
-                    Thu hoạch nông sản sáng sớm, kiểm định dư lượng và cấp mã lô <strong>#{selectedOrder.lotCode}</strong>.
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedFarmName(
+                          selectedOrderJourney?.farm?.farmName || selectedOrder.items?.[0]?.origin || null
+                        )
+                      }
+                      className="font-bold text-emerald-800 hover:underline cursor-pointer text-left"
+                    >
+                      {selectedOrderJourney?.farm?.farmName || selectedOrder.items?.[0]?.origin || "Nông trại liên kết"}
+                    </button>
+                    {selectedOrderJourney?.farm?.province ? ` (${selectedOrderJourney.farm.province})` : ""} · Lô{" "}
+                    <strong>#{selectedOrder.lotCode}</strong>
                   </p>
                   <span className="inline-block text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                    Chuẩn VietGAP/GlobalGAP
+                    {selectedOrderJourney?.farm?.certStandard || "Chuẩn VietGAP/GlobalGAP"}
                   </span>
                 </div>
 
@@ -3262,13 +3732,27 @@ function CustomerDashboardContent() {
                 <div className="p-3 rounded-xl bg-white border border-gray-100 shadow-2xs space-y-1">
                   <div className="flex items-center gap-1.5 font-bold text-indigo-900">
                     <Warehouse size={13} className="text-indigo-600 shrink-0" />
-                    <span>2. Kho lạnh trung tâm</span>
+                    <span>2. Kho lạnh chuẩn bị</span>
                   </div>
                   <p className="text-[11px] text-gray-500 leading-tight">
-                    Sơ chế, đóng gói túi màng khí thở ở 2°C - 5°C, niêm phong tem QR và xuất kho.
+                    <strong>{selectedOrderJourney?.warehouse?.warehouseName || "Kho trung tâm AgriTrace"}</strong>
+                    {selectedOrderJourney?.warehouse?.warehouseLocation
+                      ? ` (${selectedOrderJourney.warehouse.warehouseLocation})`
+                      : ""}
+                    {selectedOrderJourney?.warehouse?.preparationStatus
+                      ? ` · Trạng thái: ${selectedOrderJourney.warehouse.preparationStatus}`
+                      : ""}
                   </p>
                   <span className="inline-block text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
-                    Bảo quản lạnh 2-5°C
+                    {selectedOrderJourney?.warehouse?.latestSensorTempC != null
+                      ? `Cảm biến kho ${selectedOrderJourney.warehouse.latestSensorTempC}°C${
+                          selectedOrderJourney.warehouse.latestSensorHumidity != null
+                            ? ` / ${selectedOrderJourney.warehouse.latestSensorHumidity}%`
+                            : ""
+                        }`
+                      : selectedOrderJourney?.warehouse?.targetTempC != null
+                      ? `Mục tiêu ${selectedOrderJourney.warehouse.targetTempC}°C`
+                      : "Bảo quản lạnh 2-5°C"}
                   </span>
                 </div>
 
@@ -3276,13 +3760,30 @@ function CustomerDashboardContent() {
                 <div className="p-3 rounded-xl bg-white border border-gray-100 shadow-2xs space-y-1">
                   <div className="flex items-center gap-1.5 font-bold text-blue-900">
                     <Truck size={13} className="text-blue-600 shrink-0" />
-                    <span>3. Xe lạnh vận chuyển</span>
+                    <span>3. Xe lạnh Distributor</span>
                   </div>
                   <p className="text-[11px] text-gray-500 leading-tight">
-                    Tài xế <strong>{selectedOrder.driverName || "Nguyễn Văn Thắng"}</strong> ({selectedOrder.driverPhone || "0912.888.777"}) giao tận tay và đối soát thu tiền COD.
+                    {selectedOrderJourney?.distributor?.driverName || selectedOrder.driverName ? (
+                      <>
+                        Tài xế{" "}
+                        <strong>{selectedOrderJourney?.distributor?.driverName || selectedOrder.driverName}</strong>
+                        {(selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone)
+                          ? ` (${selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone})`
+                          : ""}
+                        {selectedOrderJourney?.distributor?.vehicleNumber
+                          ? ` · Xe ${selectedOrderJourney.distributor.vehicleNumber}`
+                          : ""}
+                      </>
+                    ) : (
+                      "Đang chờ Kho bàn giao & điều phối tài xế xe lạnh"
+                    )}
                   </p>
                   <span className="inline-block text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
-                    Thùng xe lạnh 4.2°C
+                    {selectedOrderJourney?.distributor?.temperatureC != null
+                      ? `Thùng xe ${selectedOrderJourney.distributor.temperatureC}°C`
+                      : selectedOrderJourney?.distributor?.shipmentCode
+                      ? `Chuyến #${selectedOrderJourney.distributor.shipmentCode}`
+                      : "Chưa xuất chuyến"}
                   </span>
                 </div>
 
@@ -3367,27 +3868,96 @@ function CustomerDashboardContent() {
                     <span>Tài xế xe lạnh phụ trách</span>
                   </span>
                   <span className="text-[11px] font-semibold text-blue-800 bg-blue-100/70 px-2 py-0.5 rounded">
-                    AgriCold Fleet
+                    {selectedOrderJourney?.distributor?.shipmentCode
+                      ? `Chuyến #${selectedOrderJourney.distributor.shipmentCode}`
+                      : "AgriCold Fleet"}
                   </span>
                 </div>
                 <div className="space-y-0.5 pt-1">
-                  <p className="font-bold text-gray-900">{selectedOrder.driverName || "Nguyễn Văn Thắng"}</p>
-                  <p className="text-gray-500">Đội xe: AgriCold Hà Nội (Thùng bảo quản 2°C - 5°C)</p>
-                  <p className="text-gray-500">Cảm biến IoT thùng xe: <strong>4.2°C (Đạt chuẩn VietGAP)</strong></p>
+                  <p className="font-bold text-gray-900">
+                    {selectedOrderJourney?.distributor?.driverName ||
+                      selectedOrder.driverName ||
+                      "Chưa phân công tài xế"}
+                  </p>
+                  <p className="text-gray-500">
+                    {selectedOrderJourney?.distributor?.vehicleNumber
+                      ? `Biển số xe: ${selectedOrderJourney.distributor.vehicleNumber}`
+                      : "Đội xe lạnh bảo quản 2°C - 5°C"}
+                  </p>
+                  <p className="text-gray-500">
+                    Cảm biến thùng xe:{" "}
+                    <strong>
+                      {selectedOrderJourney?.distributor?.temperatureC != null
+                        ? `${selectedOrderJourney.distributor.temperatureC}°C (Theo dõi từ Distributor)`
+                        : "Đang cập nhật khi xe xuất phát"}
+                    </strong>
+                  </p>
                 </div>
-                {selectedOrder.driverPhone && (
-                  <div className="pt-1">
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  {(selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone) && (
                     <a
-                      href={`tel:${selectedOrder.driverPhone}`}
+                      href={`tel:${selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone}`}
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 hover:bg-emerald-200 font-semibold transition-colors text-xs"
                     >
                       <Phone size={12} />
-                      <span>Gọi tài xế: {selectedOrder.driverPhone}</span>
+                      <span>
+                        Gọi tài xế: {selectedOrderJourney?.distributor?.driverPhone || selectedOrder.driverPhone}
+                      </span>
                     </a>
-                  </div>
-                )}
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedOrder;
+                      setSelectedOrder(null);
+                      setChatInitialChannel("DELIVERY");
+                      setChatOrder({
+                        ...target,
+                        orderCode: target.id,
+                        total: target.total,
+                        driverName: selectedOrderJourney?.distributor?.driverName || target.driverName,
+                      } as unknown as ApiOrder);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-100 text-blue-800 hover:bg-blue-200 font-semibold transition-colors text-xs cursor-pointer"
+                  >
+                    <MessageSquare size={12} />
+                    <span>Nhắn tin Tài xế / Giao nhận</span>
+                  </button>
+                </div>
               </div>
             </div>
+
+            {selectedOrderJourney?.distributor?.trackingEvents &&
+              selectedOrderJourney.distributor.trackingEvents.length > 0 && (
+                <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-200/70 space-y-2 text-xs">
+                  <div className="font-bold text-blue-950 flex items-center justify-between">
+                    <span>Cập nhật điểm dừng thực tế từ Nhà vận chuyển (Distributor)</span>
+                    <span className="font-mono text-[11px] text-blue-700">
+                      {selectedOrderJourney.distributor.status || "LIVE"}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedOrderJourney.distributor.trackingEvents.slice(0, 4).map((ev, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-blue-100"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-gray-900 truncate">{ev.location}</div>
+                          {ev.note && <div className="text-[11px] text-gray-500 truncate">{ev.note}</div>}
+                        </div>
+                        <div className="text-right font-mono text-[11px] text-blue-800 shrink-0">
+                          {ev.temperatureC != null ? `${ev.temperatureC}°C` : ""}
+                          {ev.humidityPercent != null ? ` · ${ev.humidityPercent}%` : ""}
+                          <div className="text-[10px] text-gray-400">
+                            {ev.eventTime ? new Date(ev.eventTime).toLocaleString("vi-VN") : ""}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
             {/* Items in order */}
             <div className="space-y-3">
@@ -3471,8 +4041,9 @@ function CustomerDashboardContent() {
               <div className="flex items-center justify-between text-gray-600">
                 <span>Phương thức thanh toán:</span>
                 <span className="font-bold text-gray-900">
-                  {(selectedOrder.paymentMethod || "").toUpperCase() === "PAYOS" ||
-                  (selectedOrder.paymentMethod || "").toUpperCase() === "BANK"
+                  {(selectedOrder.paymentMethod || "").toUpperCase() === "BANK"
+                    ? "Chuyển khoản ngân hàng trực tiếp"
+                    : (selectedOrder.paymentMethod || "").toUpperCase() === "PAYOS"
                     ? "Chuyển khoản VietQR Napas 24/7"
                     : "Tiền mặt khi nhận hàng (COD)"}
                 </span>
@@ -3554,7 +4125,7 @@ function CustomerDashboardContent() {
                 </button>
               )}
 
-              {selectedOrder.status === "PENDING_PAYMENT" && (
+              {selectedOrder.status === "PENDING_PAYMENT" && !selectedOrder.isHoldExpired && (
                 <button
                   onClick={() => {
                     const code = selectedOrder.id;
@@ -3599,6 +4170,18 @@ function CustomerDashboardContent() {
                   </button>
                 )
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = printOrderReceipt(selectedOrder, selectedOrderJourney);
+                  if (!ok) toast.error("Trình duyệt đã chặn cửa sổ in, vui lòng cho phép popup.");
+                }}
+                className="px-4 py-2 rounded-xl border border-stone-200 hover:bg-stone-100 text-stone-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer size={13} />
+                <span>In hóa đơn & biên bản</span>
+              </button>
 
               {/* FEATURE 3: Mua Lại Nhanh */}
               <button
@@ -3966,8 +4549,16 @@ function CustomerDashboardContent() {
                   QR
                 </span>
                 <div>
-                  <h3 className="font-bold text-gray-900 text-sm">Quét Mã VietQR Đơn #{payosData.orderCode}</h3>
-                  <p className="text-[11px] text-gray-400">Chuyển khoản Napas 24/7 tự động</p>
+                  <h3 className="font-bold text-gray-900 text-sm">
+                    {isDirectBankTransferData(payosData)
+                      ? `Chuyển Khoản Ngân Hàng #${payosData.orderCode}`
+                      : `Quét Mã VietQR Đơn #${payosData.orderCode}`}
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    {isDirectBankTransferData(payosData)
+                      ? "Chuyển khoản trực tiếp & báo Admin đối soát"
+                      : "Chuyển khoản Napas 24/7 tự động"}
+                  </p>
                 </div>
               </div>
               <button
@@ -3979,25 +4570,54 @@ function CustomerDashboardContent() {
             </div>
 
             {/* 30-Minute Hold Countdown */}
-            <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 text-xs">
+            <div
+              className={cn(
+                "p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs",
+                repayHoldSeconds <= 0 ? "bg-rose-50 border-rose-300" : "bg-amber-50 border-amber-300"
+              )}
+            >
               <div className="flex items-center gap-2">
-                <Clock size={16} className="text-amber-600 shrink-0" />
+                <Clock size={16} className={repayHoldSeconds <= 0 ? "text-rose-600 shrink-0" : "text-amber-600 shrink-0"} />
                 <div>
-                  <span className="font-bold text-amber-950 block">Đang giữ hàng tồn kho (Tối đa 30 phút)</span>
-                  <span className="text-[11px] text-amber-800">Hoàn tất thanh toán để xuất kho lạnh ngay</span>
+                  <span className={cn("font-bold block", repayHoldSeconds <= 0 ? "text-rose-950" : "text-amber-950")}>
+                    {repayHoldSeconds <= 0
+                      ? "Đã hết hạn giữ hàng 30 phút"
+                      : "Đang giữ hàng tồn kho (Tối đa 30 phút)"}
+                  </span>
+                  <span className={cn("text-[11px]", repayHoldSeconds <= 0 ? "text-rose-700" : "text-amber-800")}>
+                    {repayHoldSeconds <= 0
+                      ? "Mã QR đã hết hiệu lực, vui lòng đặt lại đơn mới"
+                      : "Hoàn tất thanh toán để xuất kho lạnh ngay"}
+                  </span>
                 </div>
               </div>
-              <span className="px-2.5 py-1 rounded-xl bg-amber-900 text-amber-100 font-mono font-black text-xs shrink-0">
-                {`${String(Math.floor(repayHoldSeconds / 60)).padStart(2, "0")}:${String(repayHoldSeconds % 60).padStart(2, "0")}`}
+              <span
+                className={cn(
+                  "px-2.5 py-1 rounded-xl font-mono font-black text-xs shrink-0",
+                  repayHoldSeconds <= 0 ? "bg-rose-800 text-white" : "bg-amber-900 text-amber-100"
+                )}
+              >
+                {formatPaymentHoldClock(repayHoldSeconds)}
               </span>
             </div>
 
             <div className="bg-emerald-50/50 rounded-2xl p-4 flex flex-col items-center justify-center space-y-3 border border-emerald-100">
-              <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-200/60">
+              <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-200/60 relative overflow-hidden">
                 {payosData.qrCode ? (
-                  <img src={payosData.qrCode} alt="payOS QR" className="w-48 h-48 object-contain rounded-xl" />
+                  <img
+                    src={payosData.qrCode}
+                    alt="payOS QR"
+                    className={cn("w-48 h-48 object-contain rounded-xl", repayHoldSeconds <= 0 && "opacity-25 blur-[2px]")}
+                  />
                 ) : (
                   <div className="w-48 h-48 flex items-center justify-center text-xs text-gray-400">Đang tải QR...</div>
+                )}
+                {repayHoldSeconds <= 0 && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-white/75 p-3">
+                    <span className="px-3 py-1 rounded-full bg-rose-700 text-white text-[11px] font-bold shadow">
+                      QR đã hết hạn 30 phút
+                    </span>
+                  </div>
                 )}
               </div>
               <div className="text-center">
@@ -4015,6 +4635,12 @@ function CustomerDashboardContent() {
                 <span className="text-gray-400">Số tài khoản:</span>
                 <span className="font-mono font-bold text-gray-900">{payosData.accountNumber}</span>
               </div>
+              {payosData.accountName && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Chủ tài khoản:</span>
+                  <span className="font-semibold text-gray-900">{payosData.accountName}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-gray-400">Nội dung:</span>
                 <span className="font-mono font-bold text-emerald-800">{payosData.description}</span>
@@ -4022,14 +4648,41 @@ function CustomerDashboardContent() {
             </div>
 
             <div className="space-y-2 pt-1">
-              <button
-                onClick={handleConfirmPayOS}
-                disabled={isProcessingPayos}
-                className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Sparkles size={15} />
-                {isProcessingPayos ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
-              </button>
+              {repayHoldSeconds <= 0 ? (
+                <button
+                  onClick={() => {
+                    const ord = orders.find((o) => o.id === payosData.orderCode);
+                    setShowPayosModal(false);
+                    if (ord) handleReorder(ord);
+                  }}
+                  className="w-full py-3 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw size={15} />
+                  <span>Mua lại đơn này (Tạo mã QR mới)</span>
+                </button>
+              ) : isDirectBankTransferData(payosData) ? (
+                <button
+                  onClick={async () => {
+                    const code = payosData.orderCode;
+                    await handleQuickConfirmPaid(code);
+                    setShowPayosModal(false);
+                  }}
+                  disabled={isProcessingPayos}
+                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles size={15} />
+                  {isProcessingPayos ? "Đang gửi xác nhận..." : "✓ Tôi đã chuyển khoản (Gửi Admin duyệt)"}
+                </button>
+              ) : (
+                <button
+                  onClick={handleConfirmPayOS}
+                  disabled={isProcessingPayos}
+                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Sparkles size={15} />
+                  {isProcessingPayos ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
+                </button>
+              )}
               <button
                 onClick={() => setShowPayosModal(false)}
                 className="w-full py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
@@ -4045,12 +4698,16 @@ function CustomerDashboardContent() {
       <OrderChatDrawer
         order={chatOrder}
         isOpen={Boolean(chatOrder)}
-        onClose={() => setChatOrder(null)}
+        onClose={() => {
+          setChatOrder(null);
+          setChatInitialChannel(undefined);
+        }}
         onOpenDispute={(ord) => {
           setDisputeOrder(ord);
         }}
         currentUserRole="CUSTOMER"
         currentUserName={user?.name || "Khách hàng"}
+        initialChannel={chatInitialChannel}
       />
 
       {/* SHOPEE-STYLE: Modal Yêu Cầu Trả Hàng / Hoàn Tiền */}
@@ -4074,6 +4731,11 @@ function CustomerDashboardContent() {
             setChatOrder((prev) => (prev ? { ...prev, ...updatedOrder } : null));
           }
         }}
+      />
+
+      <FarmProfileModal
+        farmName={selectedFarmName}
+        onClose={() => setSelectedFarmName(null)}
       />
     </div>
   );

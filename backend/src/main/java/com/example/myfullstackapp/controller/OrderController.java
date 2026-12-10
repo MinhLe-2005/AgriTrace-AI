@@ -42,6 +42,20 @@ public class OrderController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.repository.WarehouseOrderQuery warehouseOrderQuery;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.OrderDeliverySyncService deliverySyncService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.OrderCancellationService orderCancellationService;
+
+    private com.example.myfullstackapp.service.OrderCancellationService cancellationService() {
+        if (orderCancellationService == null) {
+            orderCancellationService = new com.example.myfullstackapp.service.OrderCancellationService(
+                    orderRepository, productRepository, loyaltyService, stockReservations, warehouseInventoryService);
+        }
+        return orderCancellationService;
+    }
+
     private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
 
 
@@ -282,29 +296,7 @@ public class OrderController {
 
     /** Hủy đơn: đặt trạng thái, hoàn tồn kho và thu hồi điểm đã tích (nếu đã cộng). Dùng chung cho /cancel và /status. */
     private void applyCancellation(Order order, String reason) {
-        String prevStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "";
-        boolean wasPaid = "PAID".equals(prevStatus) || order.getPaidAt() != null;
-        order.setStatus("CANCELLED");
-        order.setCancelledAt(LocalDateTime.now());
-        order.setCancelReason(reason);
-        boolean hadWarehouseReservation = stockReservations.hasAnyReservation(order.getId());
-        stockReservations.releaseForClosedOrder(order.getId());
-        if (wasPaid && (order.getPaymentRef() == null || !order.getPaymentRef().startsWith("REFUND-"))) {
-            order.setPaymentRef("REFUND-VIETQR-" + order.getOrderCode());
-        }
-        warehouseInventoryService.restoreToWarehouseOnOrderCancel(order.getOrderCode());
-        if (order.getItems() != null) {
-            order.getItems().stream()
-                    .filter(item -> item.getProductId() == null || !hadWarehouseReservation)
-                    .sorted(java.util.Comparator.comparing(OrderItem::getName))
-                    .forEach(item -> restoreProductStock(item.getProductId(), item.getName(), item.getQty()));
-        }
-        try {
-            loyaltyService.revokeOrderPoints(order.getUserEmail(), order.getOrderCode(),
-                    order.getTotal() != null ? order.getTotal() : 0L);
-        } catch (Exception e) {
-            log.warn("Non-fatal error revoking points for cancelled order #{}: {}", order.getOrderCode(), e.getMessage());
-        }
+        cancellationService().applyCancellation(order, reason);
     }
 
     @PatchMapping("/{orderCode}/status")
@@ -370,6 +362,13 @@ public class OrderController {
             }
         }
         Order saved = orderRepository.save(order);
+        if ("DELIVERED".equals(newStatus) && deliverySyncService != null) {
+            try {
+                deliverySyncService.syncCustomerDelivered(saved);
+            } catch (Exception e) {
+                log.warn("Non-fatal error syncing DELIVERED state for order #{}: {}", saved.getOrderCode(), e.getMessage());
+            }
+        }
         if ("PAID".equals(newStatus) || "DELIVERED".equals(newStatus)
                 || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
             loyaltyService.awardOrderPoints(
@@ -425,7 +424,7 @@ public class OrderController {
 
     private void deductProductStock(String productId, String productName, String qtyStr) {
         if (productId == null && productName == null) return;
-        int qty = parseQuantity(qtyStr);
+        int qty = com.example.myfullstackapp.service.OrderCancellationService.parseQuantity(qtyStr);
         if (productId != null && !productId.isBlank()) {
             Product p = productRepository.findById(productId.trim()).orElse(null);
             if (p != null && p.getStockLeft() != null) {
@@ -449,32 +448,6 @@ public class OrderController {
             }
         } catch (Exception e) {
             log.warn("Could not deduct stock for {}: {}", productName, e.getMessage());
-        }
-    }
-
-    private void restoreProductStock(String productId, String productName, String qtyStr) {
-        if (productId == null && productName == null) return;
-        try {
-            int qty = parseQuantity(qtyStr);
-            if (productId != null && !productId.isBlank()) {
-                Product p = productRepository.findById(productId.trim()).orElse(null);
-                if (p != null && p.getStockLeft() != null) {
-                    p.setStockLeft(p.getStockLeft() + qty);
-                    productRepository.save(p);
-                    return;
-                }
-            }
-            if (productName == null) return;
-            List<Product> products = productRepository.findAll();
-            for (Product p : products) {
-                if (productName.equalsIgnoreCase(p.getName()) && p.getStockLeft() != null) {
-                    p.setStockLeft(p.getStockLeft() + qty);
-                    productRepository.save(p);
-                    break;
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Could not restore stock for {}: {}", productName, e.getMessage());
         }
     }
 
@@ -509,16 +482,6 @@ public class OrderController {
             }
         } catch (Exception e) {
             log.debug("Could not enrich per-item lot summaries: {}", e.getMessage());
-        }
-    }
-
-    private int parseQuantity(String qtyStr) {
-        if (qtyStr == null || qtyStr.isBlank()) return 1;
-        try {
-            String firstToken = qtyStr.trim().split("\\s+")[0];
-            return Math.max(1, Integer.parseInt(firstToken.replaceAll("[^0-9]", "")));
-        } catch (Exception e) {
-            return 1;
         }
     }
 }

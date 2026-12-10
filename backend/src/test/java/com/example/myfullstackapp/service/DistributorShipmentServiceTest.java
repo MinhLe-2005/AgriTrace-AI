@@ -248,4 +248,39 @@ class DistributorShipmentServiceTest {
                 "distributor@example.com", false);
         assertEquals("DELIVERED", order.getStatus());
     }
+
+    @Test
+    void deliveringShipmentMarksPaidAndAwardsOrderLoyaltyPoints() {
+        LoyaltyService loyalty = mock(LoyaltyService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "loyaltyService", loyalty);
+
+        Order order = Order.builder()
+                .id(88L)
+                .orderCode("AGRI-DELIV-88")
+                .userEmail("khach@agri.vn")
+                .total(250_000L)
+                .pointsAwarded(25)
+                .status("SHIPPING")
+                .paymentMethod("COD")
+                .distributorEmail("distributor@example.com")
+                .build();
+        Shipment shipment = Shipment.builder()
+                .id(3L)
+                .shipmentCode("SHIP-88")
+                .orderCodes("AGRI-DELIV-88")
+                .distributorEmail("distributor@example.com")
+                .status("IN_TRANSIT")
+                .build();
+        when(shipments.findByCodeForUpdate("SHIP-88")).thenReturn(Optional.of(shipment));
+        when(orders.findAllByOrderCodeInForUpdate(List.of("AGRI-DELIV-88"))).thenReturn(List.of(order));
+        when(warehouseOrders.hasUndeliveredWarehousePortions(88L, 3L)).thenReturn(false);
+
+        service.updateStatus("SHIP-88",
+                new UpdateShipmentStatusRequest("DELIVERED", "Quận 1", 4.1, null, null, null, null, null, null),
+                "distributor@example.com", false);
+
+        assertEquals("DELIVERED", order.getStatus());
+        org.junit.jupiter.api.Assertions.assertNotNull(order.getPaidAt());
+        verify(loyalty).awardOrderPoints("khach@agri.vn", 250_000L, "AGRI-DELIV-88", 25);
+    }
 }

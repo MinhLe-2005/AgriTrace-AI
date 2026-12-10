@@ -1,0 +1,88 @@
+export function resolveBackendApiBase(): string {
+  const configured = process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_API_URL;
+  if (configured && configured.startsWith("http")) {
+    return configured.replace(/\/$/, "");
+  }
+  return "http://localhost:8080/api/v1";
+}
+
+export function resolveGeminiApiKey(userApiKey?: string): string | null {
+  const rawKey =
+    userApiKey?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim() ||
+    "";
+  if (!rawKey || (!rawKey.startsWith("AIza") && !rawKey.startsWith("AQ."))) {
+    return null;
+  }
+  return rawKey;
+}
+
+export function parseDataUrlImage(dataUrl?: string): { mimeType: string; data: string } | null {
+  if (!dataUrl || typeof dataUrl !== "string") return null;
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl.trim());
+  if (!match) return null;
+  return {
+    mimeType: match[1],
+    data: match[2],
+  };
+}
+
+export interface GeminiPart {
+  text?: string;
+  inline_data?: {
+    mime_type: string;
+    data: string;
+  };
+}
+
+export interface GeminiContent {
+  role: "user" | "model";
+  parts: GeminiPart[];
+}
+
+export async function callGeminiMultimodal(options: {
+  apiKey: string;
+  systemInstruction?: string;
+  contents: GeminiContent[];
+  temperature?: number;
+  maxOutputTokens?: number;
+  responseMimeType?: string;
+  timeoutMs?: number;
+  models?: string[];
+}): Promise<{ text: string; model: string } | null> {
+  const candidateModels = options.models ?? ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.0-flash"];
+  for (const model of candidateModels) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${options.apiKey}`;
+      const payload: Record<string, unknown> = {
+        contents: options.contents,
+        generationConfig: {
+          temperature: options.temperature ?? 0.5,
+          maxOutputTokens: options.maxOutputTokens ?? 1000,
+          ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
+        },
+      };
+      if (options.systemInstruction) {
+        payload.system_instruction = {
+          parts: [{ text: options.systemInstruction }],
+        };
+      }
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      if (text) {
+        return { text, model };
+      }
+    } catch {
+      // Try the next model
+    }
+  }
+  return null;
+}

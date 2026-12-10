@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   orderChatService,
+  type ChatChannel,
   type ConversationSummary,
   type OrderMessage,
 } from "@/services/order-chat.service";
@@ -35,6 +36,20 @@ import { toast } from "@/stores/toast-store";
 import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useOrderChatSocket } from "./useOrderChatSocket";
+
+function getConvKey(c: Pick<ConversationSummary, "orderCode" | "channel">): string {
+  return `${c.orderCode}::${c.channel || "ADMIN"}`;
+}
+
+function channelRoleBadge(channel?: ChatChannel) {
+  if (channel === "ADMIN_FARMER") {
+    return { label: "Nhà vườn ↔ Admin", partnerName: "Nhà vườn", className: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+  }
+  if (channel === "ADMIN_DELIVERY") {
+    return { label: "Giao hàng ↔ Admin", partnerName: "Giao hàng", className: "bg-blue-50 text-blue-800 border-blue-200" };
+  }
+  return { label: "Khách ↔ Admin", partnerName: "Khách hàng", className: "bg-rose-50 text-rose-800 border-rose-200" };
+}
 
 interface AdminMessagesPanelProps {
   adminName?: string;
@@ -51,12 +66,12 @@ export function AdminMessagesPanel({
   const resolvedAdminName = adminName?.trim() || authUser?.name?.trim() || "Quản trị viên CSKH";
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(
-    initialOrderCode ? initialOrderCode.replace(/^#/, "").trim().toUpperCase() : null
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    initialOrderCode ? `${initialOrderCode.replace(/^#/, "").trim().toUpperCase()}::ADMIN` : null
   );
   const [messages, setMessages] = useState<OrderMessage[]>([]);
   const [searchQ, setSearchQ] = useState("");
-  const [filterDispute, setFilterDispute] = useState<"ALL" | "PENDING_DISPUTE" | "RESOLVED">("ALL");
+  const [filterDispute, setFilterDispute] = useState<"ALL" | "PENDING_DISPUTE" | "CHAT_REPORT" | "RESOLVED">("ALL");
   const [replyText, setReplyText] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isResolving, setIsResolving] = useState(false);
@@ -84,10 +99,14 @@ export function AdminMessagesPanel({
     }
   };
 
+  const activeConv = conversations.find((c) => getConvKey(c) === selectedKey) || null;
+  const selectedOrderCode = activeConv?.orderCode || (selectedKey ? selectedKey.split("::")[0] : null);
+  const selectedChannel: ChatChannel = activeConv?.channel || ((selectedKey?.split("::")[1] as ChatChannel) || "ADMIN");
+
   useEffect(() => {
     if (initialOrderCode) {
       const normalized = initialOrderCode.replace(/^#/, "").trim().toUpperCase();
-      setSelectedOrderCode(normalized);
+      setSelectedKey(`${normalized}::ADMIN`);
       orderChatService.markAsRead(normalized, { channel: "ADMIN", viewerRole: "ADMIN" });
     }
   }, [initialOrderCode]);
@@ -109,7 +128,7 @@ export function AdminMessagesPanel({
 
         if (selectedOrderCode) {
           orderChatService
-            .getMessages(selectedOrderCode, { channel: "ADMIN", viewerRole: "ADMIN" })
+            .getMessages(selectedOrderCode, { channel: selectedChannel, viewerRole: "ADMIN" })
             .then((msgs) => {
               setMessages((prev) => {
                 if (
@@ -127,7 +146,7 @@ export function AdminMessagesPanel({
     }, 3500);
 
     return () => clearInterval(interval);
-  }, [filterDispute, selectedOrderCode]);
+  }, [filterDispute, selectedOrderCode, selectedChannel]);
 
   async function loadInbox() {
     setIsLoading(true);
@@ -138,11 +157,12 @@ export function AdminMessagesPanel({
         status: filterDispute === "PENDING_DISPUTE" ? "DISPUTE" : undefined,
       });
       setConversations(list);
-      if (list.length > 0 && !selectedOrderCode) {
-        const targetCode =
-          (initialOrderCode && list.find((c) => c.orderCode.toUpperCase() === initialOrderCode.toUpperCase())?.orderCode) ||
-          list[0].orderCode;
-        setSelectedOrderCode(targetCode);
+      if (list.length > 0 && (!selectedKey || !list.some((c) => getConvKey(c) === selectedKey))) {
+        const target =
+          (initialOrderCode &&
+            list.find((c) => c.orderCode.toUpperCase() === initialOrderCode.toUpperCase())) ||
+          list[0];
+        setSelectedKey(getConvKey(target));
       }
     } catch {
       // ignore
@@ -151,21 +171,23 @@ export function AdminMessagesPanel({
     }
   }
 
-  function handleSelectConversation(code: string) {
-    setSelectedOrderCode(code);
+  function handleSelectConversation(conv: ConversationSummary) {
+    const key = getConvKey(conv);
+    const ch = conv.channel || "ADMIN";
+    setSelectedKey(key);
     isNearBottomRef.current = true;
     setConversations((prev) =>
-      prev.map((c) => (c.orderCode === code ? { ...c, unreadCount: 0 } : c))
+      prev.map((c) => (getConvKey(c) === key ? { ...c, unreadCount: 0 } : c))
     );
-    orderChatService.markAsRead(code, { channel: "ADMIN", viewerRole: "ADMIN" });
-    loadMessages(code);
+    orderChatService.markAsRead(conv.orderCode, { channel: ch, viewerRole: "ADMIN" });
+    loadMessages(conv.orderCode, ch);
   }
 
   useEffect(() => {
     if (selectedOrderCode) {
-      loadMessages(selectedOrderCode);
+      loadMessages(selectedOrderCode, selectedChannel);
     }
-  }, [selectedOrderCode]);
+  }, [selectedOrderCode, selectedChannel]);
 
   useEffect(() => {
     if (isNearBottomRef.current) {
@@ -173,10 +195,10 @@ export function AdminMessagesPanel({
     }
   }, [messages]);
 
-  async function loadMessages(code: string) {
+  async function loadMessages(code: string, channel: ChatChannel = selectedChannel) {
     try {
       const msgs = await orderChatService.getMessages(code, {
-        channel: "ADMIN",
+        channel,
         viewerRole: "ADMIN",
       });
       setMessages(msgs);
@@ -186,13 +208,15 @@ export function AdminMessagesPanel({
     }
   }
 
-  const activeConv = conversations.find((c) => c.orderCode === selectedOrderCode);
-
   const handleIncomingMessage = (newMsg: OrderMessage) => {
-    setMessages((prev) => (prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]));
+    const incomingChannel = newMsg.channel || "ADMIN";
+    if (incomingChannel === selectedChannel) {
+      setMessages((prev) => (prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]));
+    }
     setConversations((prev) =>
       prev.map((c) =>
-        c.orderCode.toUpperCase() === newMsg.orderCode.toUpperCase()
+        c.orderCode.toUpperCase() === newMsg.orderCode.toUpperCase() &&
+        (c.channel || "ADMIN") === incomingChannel
           ? {
               ...c,
               lastMessage: newMsg.message,
@@ -210,16 +234,20 @@ export function AdminMessagesPanel({
     sendTyping,
   } = useOrderChatSocket({
     orderCode: selectedOrderCode,
-    channel: "ADMIN",
+    channel: selectedChannel,
     subscribeAdminInbox: true,
     currentUserRole: "ADMIN",
     currentUserName: resolvedAdminName,
     onMessageReceived: handleIncomingMessage,
     onAdminInboxEvent: (ev) => {
       loadInbox();
-      if (ev?.type === "SUPPORT_ESCALATED" && ev.orderCode) {
+      if (ev?.type === "CHAT_REPORTED" && ev.orderCode) {
         toast.info(
-          `Khách hàng ${ev.customerName || ""} vừa yêu cầu Hỗ trợ Tổng đài cho đơn #${ev.orderCode}`
+          `${ev.customerName || "Người dùng"} vừa báo cáo đoạn chat đơn #${ev.orderCode} gửi qua Admin!`
+        );
+      } else if (ev?.type === "SUPPORT_ESCALATED" && ev.orderCode) {
+        toast.info(
+          `${ev.customerName || "Người dùng"} vừa yêu cầu Liên hệ Admin cho đơn #${ev.orderCode}`
         );
       }
     },
@@ -237,14 +265,14 @@ export function AdminMessagesPanel({
         senderRole: "ADMIN",
         senderName: resolvedAdminName,
         senderEmail: authUser?.email,
-        channel: "ADMIN",
+        channel: selectedChannel,
         message: text,
         messageType: "CHAT",
       });
 
       setMessages((prev) => (prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]));
       setReplyText("");
-      toast.success("Đã gửi phản hồi trực tiếp tới khách hàng!");
+      toast.success("Đã gửi phản hồi trực tiếp!");
       loadInbox();
       setTimeout(() => scrollToBottom("smooth"), 50);
     } catch (err) {
@@ -299,10 +327,11 @@ export function AdminMessagesPanel({
   }
 
   const pendingDisputesCount = conversations.filter((c) => c.hasPendingDispute).length;
-  const connectedFarmsCount = new Set(conversations.map((c) => c.farmName).filter(Boolean)).size;
+  const chatReportsCount = conversations.filter((c) => c.hasChatReport).length;
 
   const filteredConvs = conversations.filter((c) => {
     if (filterDispute === "PENDING_DISPUTE" && !c.hasPendingDispute) return false;
+    if (filterDispute === "CHAT_REPORT" && !c.hasChatReport) return false;
     if (filterDispute === "RESOLVED" && c.refundStatus !== "APPROVED" && c.refundStatus !== "REJECTED") return false;
     if (!searchQ.trim()) return true;
     const q = searchQ.toLowerCase();
@@ -400,6 +429,16 @@ export function AdminMessagesPanel({
                 Chờ duyệt ({pendingDisputesCount})
               </button>
               <button
+                onClick={() => setFilterDispute("CHAT_REPORT")}
+                className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  filterDispute === "CHAT_REPORT"
+                    ? "bg-rose-700 text-white"
+                    : "bg-stone-100 text-stone-600 hover:bg-stone-200"
+                }`}
+              >
+                Báo cáo chat ({chatReportsCount})
+              </button>
+              <button
                 onClick={() => setFilterDispute("RESOLVED")}
                 className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                   filterDispute === "RESOLVED"
@@ -414,12 +453,14 @@ export function AdminMessagesPanel({
 
           <div className="flex-1 overflow-y-auto divide-y divide-stone-100">
             {filteredConvs.map((conv) => {
-              const isSelected = conv.orderCode === selectedOrderCode;
+              const convId = getConvKey(conv);
+              const isSelected = convId === selectedKey;
               const hasUnread = Boolean(conv.unreadCount && conv.unreadCount > 0);
+              const badge = channelRoleBadge(conv.channel);
               return (
                 <div
-                  key={conv.orderCode}
-                  onClick={() => handleSelectConversation(conv.orderCode)}
+                  key={convId}
+                  onClick={() => handleSelectConversation(conv)}
                   className={`p-3.5 transition-colors cursor-pointer text-xs border-l-3 ${
                     isSelected ? "bg-rose-50/50 border-rose-700" : "border-transparent hover:bg-stone-100/70"
                   }`}
@@ -427,6 +468,9 @@ export function AdminMessagesPanel({
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="font-mono font-bold text-stone-900">#{conv.orderCode}</span>
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold shrink-0 ${badge.className}`}>
+                        {badge.partnerName}
+                      </span>
                       {hasUnread && (
                         <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white font-bold text-[9px] shrink-0">
                           {conv.unreadCount} mới
@@ -441,7 +485,13 @@ export function AdminMessagesPanel({
                   </div>
 
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-semibold text-stone-900 truncate">{conv.customerName || "Khách hàng"}</span>
+                    <span className="font-semibold text-stone-900 truncate">
+                      {conv.channel === "ADMIN_FARMER"
+                        ? conv.farmName || "Nhà vườn"
+                        : conv.channel === "ADMIN_DELIVERY"
+                        ? conv.driverName || "Giao hàng / Tài xế"
+                        : conv.customerName || "Khách hàng"}
+                    </span>
                     <span className="text-[10px] text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded truncate max-w-[140px]">
                       {(conv.farmName || "Nhà vườn").replace("Nông Trại Xanh ", "").replace("Hợp Tác Xã Nông Sản ", "")}
                     </span>
@@ -451,7 +501,11 @@ export function AdminMessagesPanel({
                     {conv.productSummary} · <strong>{conv.total?.toLocaleString("vi-VN")} đ</strong>
                   </p>
 
-                  {conv.hasPendingDispute ? (
+                  {conv.hasChatReport ? (
+                    <span className="inline-block px-2 py-0.5 rounded bg-rose-100 text-rose-900 font-semibold text-[10px]">
+                      Báo cáo đoạn chat
+                    </span>
+                  ) : conv.hasPendingDispute ? (
                     <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[10px]">
                       Hoàn tiền: {conv.refundReason || "Khiếu nại"}
                     </span>
@@ -485,12 +539,18 @@ export function AdminMessagesPanel({
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="font-bold text-sm text-stone-900 truncate">{activeConv.customerName}</h4>
+                    <h4 className="font-bold text-sm text-stone-900 truncate">
+                      {selectedChannel === "ADMIN_FARMER"
+                        ? activeConv.farmName || "Nhà vườn"
+                        : selectedChannel === "ADMIN_DELIVERY"
+                        ? activeConv.driverName || "Giao hàng / Tài xế"
+                        : activeConv.customerName}
+                    </h4>
                     <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-semibold">
                       #{activeConv.orderCode}
                     </span>
-                    <span className="text-[10px] text-rose-800 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full font-semibold">
-                      Kênh riêng Khách & Admin
+                    <span className={`text-[10px] border px-2 py-0.5 rounded-full font-semibold ${channelRoleBadge(selectedChannel).className}`}>
+                      {channelRoleBadge(selectedChannel).label}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-stone-500 mt-0.5">
@@ -568,28 +628,32 @@ export function AdminMessagesPanel({
                   m.messageType === "DISPUTE_SUBMITTED" ||
                   m.messageType === "DISPUTE_APPROVED" ||
                   m.messageType === "DISPUTE_REJECTED" ||
-                  m.messageType === "SUPPORT_ESCALATED";
+                  m.messageType === "SUPPORT_ESCALATED" ||
+                  m.messageType === "CHAT_REPORTED";
 
                 if (isNotice) {
                   const isApproved = m.messageType === "DISPUTE_APPROVED";
                   const isRejected = m.messageType === "DISPUTE_REJECTED";
                   const isEscalation = m.messageType === "SUPPORT_ESCALATED";
+                  const isReport = m.messageType === "CHAT_REPORTED";
                   return (
                     <div
                       key={m.id}
                       className={`p-3.5 rounded-xl bg-white border border-stone-200 border-l-4 text-xs shadow-2xs space-y-1.5 max-w-lg mx-auto ${
                         isApproved
                           ? "border-l-emerald-600"
-                          : isRejected
-                          ? "border-l-red-600"
-                          : isEscalation
+                          : isRejected || isReport
                           ? "border-l-rose-600"
+                          : isEscalation
+                          ? "border-l-sky-600"
                           : "border-l-amber-500"
                       }`}
                     >
                       <div className="flex items-center justify-between font-bold text-stone-900">
                         <span>
-                          {isEscalation
+                          {isReport
+                            ? "Báo cáo đoạn chat gửi Admin"
+                            : isEscalation
                             ? "Yêu cầu Hỗ trợ Tổng đài"
                             : isApproved
                             ? "Đã duyệt hoàn tiền"
@@ -616,12 +680,19 @@ export function AdminMessagesPanel({
                   );
                 }
 
+                const senderPrefix =
+                  m.senderRole === "FARMER"
+                    ? "Nhà vườn"
+                    : m.senderRole === "DISTRIBUTOR"
+                    ? "Giao hàng"
+                    : "Khách hàng";
+
                 return (
                   <div key={m.id} className={`flex flex-col ${isAdmin ? "items-end" : "items-start"}`}>
                     <span className="text-[11px] font-semibold text-stone-500 mb-1 px-1">
                       {isAdmin
                         ? m.senderName || resolvedAdminName
-                        : `Khách hàng · ${m.senderName || activeConv.customerName}`}
+                        : `${senderPrefix} · ${m.senderName || activeConv.customerName}`}
                     </span>
 
                     <div
@@ -685,7 +756,7 @@ export function AdminMessagesPanel({
                     setReplyText(e.target.value);
                     sendTyping(e.target.value.trim().length > 0);
                   }}
-                  placeholder={`Nhắn tin riêng với ${activeConv.customerName} về đơn #${activeConv.orderCode}...`}
+                  placeholder={`Nhắn tin riêng với ${channelRoleBadge(selectedChannel).partnerName} về đơn #${activeConv.orderCode}...`}
                   className="flex-1 py-2.5 px-4 rounded-xl border border-stone-200 text-xs sm:text-sm focus:outline-none focus:ring-1 focus:ring-stone-700 bg-stone-50 focus:bg-white"
                 />
                 <button

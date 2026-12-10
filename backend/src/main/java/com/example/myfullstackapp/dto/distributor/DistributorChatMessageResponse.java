@@ -10,6 +10,7 @@ public record DistributorChatMessageResponse(
         String senderName,
         String senderRole,
         String content,
-        boolean read,
-        Instant sentAt
+        boolean readByMe,
+        Instant sentAt,
+        UUID clientMessageId
 ) { }

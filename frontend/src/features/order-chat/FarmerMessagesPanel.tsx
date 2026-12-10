@@ -19,9 +19,12 @@ import {
   Clock,
   ShieldAlert,
   ArrowRight,
+  Flag,
+  Headset,
 } from "lucide-react";
 import {
   orderChatService,
+  type ChatChannel,
   type ConversationSummary,
   type OrderMessage,
 } from "@/services/order-chat.service";
@@ -29,6 +32,7 @@ import { toast } from "@/stores/toast-store";
 import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useOrderChatSocket } from "./useOrderChatSocket";
+import { ReportChatModal, type ReportChatMode } from "./ReportChatModal";
 
 interface FarmerMessagesPanelProps {
   farmerFarmName?: string;
@@ -47,12 +51,18 @@ export function FarmerMessagesPanel({
   const farmNamesKey = (farmNames || []).join(",");
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
+  const [activeChannel, setActiveChannel] = useState<"SHOP" | "ADMIN_FARMER">("SHOP");
   const [messages, setMessages] = useState<OrderMessage[]>([]);
   const [searchQ, setSearchQ] = useState("");
   const [filterDispute, setFilterDispute] = useState<"ALL" | "DISPUTE">("ALL");
   const [replyText, setReplyText] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [reportModal, setReportModal] = useState<{
+    open: boolean;
+    mode: ReportChatMode;
+    message: OrderMessage | null;
+  }>({ open: false, mode: "REPORT", message: null });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatScrollContainerRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
@@ -94,7 +104,7 @@ export function FarmerMessagesPanel({
 
         if (selectedOrderCode) {
           orderChatService
-            .getMessages(selectedOrderCode, { channel: "SHOP", viewerRole: "FARMER" })
+            .getMessages(selectedOrderCode, { channel: activeChannel, viewerRole: "FARMER" })
             .then((msgs) => {
               setMessages((prev) => {
                 if (
@@ -112,7 +122,7 @@ export function FarmerMessagesPanel({
     }, 3500);
 
     return () => clearInterval(interval);
-  }, [farmerFarmName, farmNamesKey, ownerId, filterDispute, selectedOrderCode]);
+  }, [farmerFarmName, farmNamesKey, ownerId, filterDispute, selectedOrderCode, activeChannel]);
 
   async function loadInbox() {
     setIsLoading(true);
@@ -142,21 +152,22 @@ export function FarmerMessagesPanel({
 
   function handleSelectConversation(code: string) {
     setSelectedOrderCode(code);
+    setActiveChannel("SHOP");
     isNearBottomRef.current = true;
     setConversations((prev) =>
       prev.map((c) => (c.orderCode === code ? { ...c, unreadCount: 0 } : c))
     );
     orderChatService.markAsRead(code, { channel: "SHOP", viewerRole: "FARMER" });
-    loadMessages(code);
+    loadMessages(code, "SHOP");
   }
 
   useEffect(() => {
     if (selectedOrderCode) {
-      loadMessages(selectedOrderCode);
+      loadMessages(selectedOrderCode, activeChannel);
     } else {
       setMessages([]);
     }
-  }, [selectedOrderCode]);
+  }, [selectedOrderCode, activeChannel]);
 
   useEffect(() => {
     if (isNearBottomRef.current) {
@@ -164,10 +175,10 @@ export function FarmerMessagesPanel({
     }
   }, [messages]);
 
-  async function loadMessages(code: string) {
+  async function loadMessages(code: string, targetChannel: "SHOP" | "ADMIN_FARMER" = activeChannel) {
     try {
       const msgs = await orderChatService.getMessages(code, {
-        channel: "SHOP",
+        channel: targetChannel,
         viewerRole: "FARMER",
       });
       setMessages(msgs);
@@ -206,11 +217,14 @@ export function FarmerMessagesPanel({
     sendTyping,
   } = useOrderChatSocket({
     orderCode: selectedOrderCode,
-    channel: "SHOP",
+    channel: activeChannel,
     currentUserRole: "FARMER",
     currentUserName: resolvedFarmerName,
     onMessageReceived: handleIncomingMessage,
   });
+
+  const isFarmerAdminChannel = activeChannel === "ADMIN_FARMER";
+  const hasFarmerAdminThread = isFarmerAdminChannel || Boolean(activeConv?.adminThreadActive);
 
   async function handleSendReply(customText?: string) {
     const text = (customText || replyText).trim();
@@ -223,14 +237,18 @@ export function FarmerMessagesPanel({
         senderRole: "FARMER",
         senderName: resolvedFarmerName,
         senderEmail: authUser?.email,
-        channel: "SHOP",
+        channel: activeChannel,
         message: text,
         messageType: "CHAT",
       });
 
       setMessages((prev) => (prev.some((m) => m.id === newMsg.id) ? prev : [...prev, newMsg]));
       setReplyText("");
-      toast.success("Đã gửi tin nhắn phản hồi tới khách hàng!");
+      toast.success(
+        isFarmerAdminChannel
+          ? "Đã gửi tin nhắn riêng tới Quản trị viên!"
+          : "Đã gửi tin nhắn phản hồi tới khách hàng!"
+      );
       loadInbox();
     } catch (err) {
       toast.error(getApiErrorMessage(err, "Không thể gửi tin nhắn. Vui lòng thử lại!"));
@@ -387,8 +405,14 @@ export function FarmerMessagesPanel({
                   <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-semibold">
                     #{activeConv.orderCode}
                   </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
-                    Kênh riêng Khách & Nhà vườn
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${
+                      isFarmerAdminChannel
+                        ? "bg-rose-50 text-rose-800 border-rose-200"
+                        : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                    }`}
+                  >
+                    {isFarmerAdminChannel ? "Kênh riêng Nhà vườn & Admin" : "Kênh riêng Khách & Nhà vườn"}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-stone-500 mt-0.5">
@@ -404,9 +428,63 @@ export function FarmerMessagesPanel({
               </div>
             </div>
 
-            <span className="text-[11px] px-2.5 py-1 rounded-lg bg-stone-100 text-stone-700 font-semibold">
-              {activeConv.orderStatus}
-            </span>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {!isFarmerAdminChannel && (
+                <button
+                  type="button"
+                  onClick={() => setReportModal({ open: true, mode: "REPORT", message: null })}
+                  className="px-2.5 py-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  title="Báo cáo đoạn chat với khách gửi qua Admin"
+                >
+                  <Flag size={12} />
+                  <span>Báo cáo chat</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  hasFarmerAdminThread
+                    ? setActiveChannel("ADMIN_FARMER")
+                    : setReportModal({ open: true, mode: "CONTACT", message: null })
+                }
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  isFarmerAdminChannel
+                    ? "bg-rose-700 text-white border-rose-700"
+                    : "bg-white hover:bg-stone-100 text-stone-800 border-stone-200"
+                }`}
+              >
+                <Headset size={12} />
+                <span>{hasFarmerAdminThread ? "Kênh Admin" : "Liên hệ Admin"}</span>
+              </button>
+
+              {hasFarmerAdminThread && (
+                <div className="inline-flex p-0.5 rounded-xl bg-stone-100 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setActiveChannel("SHOP")}
+                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                      activeChannel === "SHOP" ? "bg-white text-emerald-900 shadow-2xs" : "text-stone-600"
+                    }`}
+                  >
+                    Khách hàng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveChannel("ADMIN_FARMER")}
+                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                      activeChannel === "ADMIN_FARMER" ? "bg-white text-rose-800 shadow-2xs" : "text-stone-600"
+                    }`}
+                  >
+                    Admin
+                  </button>
+                </div>
+              )}
+
+              <span className="text-[11px] px-2.5 py-1 rounded-lg bg-stone-100 text-stone-700 font-semibold">
+                {activeConv.orderStatus}
+              </span>
+            </div>
           </div>
 
           {activeConv.hasPendingDispute && (
@@ -432,22 +510,38 @@ export function FarmerMessagesPanel({
           <div ref={chatScrollContainerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5 bg-[#f7f8f7]">
             {messages.map((m) => {
               const isFarmer = m.senderRole === "FARMER";
-              const isDispute =
+              const isNotice =
                 m.messageType === "DISPUTE_SUBMITTED" ||
                 m.messageType === "DISPUTE_APPROVED" ||
-                m.messageType === "DISPUTE_REJECTED";
+                m.messageType === "DISPUTE_REJECTED" ||
+                m.messageType === "SUPPORT_ESCALATED" ||
+                m.messageType === "CHAT_REPORTED";
 
-              if (isDispute) {
+              if (isNotice) {
                 const isApproved = m.messageType === "DISPUTE_APPROVED";
+                const isReport = m.messageType === "CHAT_REPORTED";
+                const isSupport = m.messageType === "SUPPORT_ESCALATED";
                 return (
                   <div
                     key={m.id}
                     className={`p-3.5 rounded-xl bg-white border border-stone-200 border-l-4 text-xs shadow-2xs space-y-1.5 max-w-lg mx-auto ${
-                      isApproved ? "border-l-emerald-600" : "border-l-amber-500"
+                      isApproved
+                        ? "border-l-emerald-600"
+                        : isReport
+                        ? "border-l-rose-600"
+                        : isSupport
+                        ? "border-l-sky-600"
+                        : "border-l-amber-500"
                     }`}
                   >
                     <div className="flex items-center justify-between font-bold text-stone-900">
-                      <span>{m.senderName}</span>
+                      <span>
+                        {isReport
+                          ? "Đã báo cáo đoạn chat gửi Admin"
+                          : isSupport
+                          ? "Đã liên hệ Admin hỗ trợ"
+                          : m.senderName}
+                      </span>
                       <span className="text-[10px] text-stone-400 font-normal">
                         {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </span>
@@ -465,13 +559,28 @@ export function FarmerMessagesPanel({
               return (
                 <div
                   key={m.id}
-                  className={`flex flex-col ${isFarmer ? "items-end" : "items-start"}`}
+                  className={`group flex flex-col ${isFarmer ? "items-end" : "items-start"}`}
                 >
-                  <span className="text-[11px] font-semibold text-stone-500 mb-1 px-1">
-                    {isFarmer
-                      ? m.senderName || resolvedFarmerName
-                      : `Khách hàng · ${m.senderName || activeConv.customerName}`}
-                  </span>
+                  <div className="flex items-center gap-2 mb-1 px-1">
+                    <span className="text-[11px] font-semibold text-stone-500">
+                      {isFarmer
+                        ? m.senderName || resolvedFarmerName
+                        : m.senderRole === "ADMIN"
+                        ? `Quản trị viên · ${m.senderName || "Admin AgriTrace"}`
+                        : `Khách hàng · ${m.senderName || activeConv.customerName}`}
+                    </span>
+                    {!isFarmer && !isFarmerAdminChannel && (
+                      <button
+                        type="button"
+                        onClick={() => setReportModal({ open: true, mode: "REPORT", message: m })}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[10px] text-rose-600 hover:underline inline-flex items-center gap-0.5 transition-opacity cursor-pointer"
+                        title="Báo cáo tin nhắn này gửi qua Admin"
+                      >
+                        <Flag size={10} />
+                        <span>Báo cáo</span>
+                      </button>
+                    )}
+                  </div>
 
                   <div
                     className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-xs shadow-2xs leading-relaxed ${
@@ -528,7 +637,11 @@ export function FarmerMessagesPanel({
                   setReplyText(e.target.value);
                   sendTyping(e.target.value.trim().length > 0);
                 }}
-                placeholder={`Trả lời ${activeConv.customerName}...`}
+                placeholder={
+                  isFarmerAdminChannel
+                    ? `Nhắn tin riêng với Quản trị viên (Admin) về đơn #${activeConv.orderCode}...`
+                    : `Trả lời ${activeConv.customerName}...`
+                }
                 className="flex-1 py-2.5 px-4 rounded-xl border border-stone-200 text-xs sm:text-sm focus:outline-none focus:ring-1 focus:ring-emerald-600 bg-stone-50 focus:bg-white"
               />
               <button
@@ -545,6 +658,33 @@ export function FarmerMessagesPanel({
         <div className="flex-1 flex items-center justify-center p-8 text-center text-stone-400 text-xs">
           Chọn một cuộc hội thoại ở danh sách bên trái để xem tin nhắn.
         </div>
+      )}
+
+      {selectedOrderCode && (
+        <ReportChatModal
+          isOpen={reportModal.open}
+          onClose={() => setReportModal((prev) => ({ ...prev, open: false }))}
+          orderCode={selectedOrderCode}
+          reporterRole="FARMER"
+          reporterName={resolvedFarmerName}
+          reporterEmail={authUser?.email}
+          sourceChannel="SHOP"
+          initialMode={reportModal.mode}
+          reportedMessage={reportModal.message}
+          onSuccess={(adminChannel: ChatChannel) => {
+            const nextCh = adminChannel === "ADMIN_FARMER" ? "ADMIN_FARMER" : "ADMIN_FARMER";
+            setActiveChannel(nextCh);
+            setConversations((prev) =>
+              prev.map((c) =>
+                c.orderCode === selectedOrderCode
+                  ? { ...c, adminThreadActive: true, adminSupportRequested: true }
+                  : c
+              )
+            );
+            loadMessages(selectedOrderCode, nextCh);
+            loadInbox();
+          }}
+        />
       )}
     </div>
   );

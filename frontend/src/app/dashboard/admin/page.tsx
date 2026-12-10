@@ -46,6 +46,8 @@ import { ErrorState, LoadingSkeleton } from "@/components/ui/states";
 import { AdminPageHeader, AdminStatCard } from "@/features/admin/admin-ui";
 import { AdminRevenueDashboard } from "@/features/admin/AdminRevenueDashboard";
 import { AdminMessagesPanel } from "@/features/order-chat/AdminMessagesPanel";
+import { AdminTransportChatPanel } from "@/features/distributor/AdminTransportChatPanel";
+import { useDistributorChatUnreadCount } from "@/features/distributor/distributor-chat-unread-store";
 import { useUsers } from "@/hooks/use-users";
 import { useVerificationMutations, useVerifications } from "@/hooks/use-verifications";
 import { getApiErrorMessage } from "@/lib/api";
@@ -92,14 +94,15 @@ function submittedAt(value: string) {
   return new Date(value).toLocaleString("vi-VN");
 }
 
-type AdminTab = "verifications" | "revenue" | "farms" | "batches" | "certs" | "orders" | "vouchers" | "loyalty" | "events" | "blog" | "messages";
-const ADMIN_TABS: AdminTab[] = ["verifications", "revenue", "farms", "batches", "certs", "orders", "vouchers", "loyalty", "events", "blog", "messages"];
+type AdminTab = "verifications" | "revenue" | "farms" | "batches" | "certs" | "orders" | "vouchers" | "loyalty" | "events" | "blog" | "messages" | "transport-messages";
+const ADMIN_TABS: AdminTab[] = ["verifications", "revenue", "farms", "batches", "certs", "orders", "vouchers", "loyalty", "events", "blog", "messages", "transport-messages"];
 
 function AdminPortalContent() {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab") as AdminTab | null;
   const orderParam = searchParams.get("order");
   const activeTab: AdminTab = tabParam && ADMIN_TABS.includes(tabParam) ? tabParam : "verifications";
+  const transportUnreadCount = useDistributorChatUnreadCount();
 
   // Member 1: Users & Verifications Hooks
   const users = useUsers();
@@ -1113,6 +1116,7 @@ function AdminPortalContent() {
     events: { title: "Sự kiện & mùa vụ", description: "Quản lý thời gian, ưu đãi và phạm vi nông sản áp dụng cho từng chiến dịch.", icon: CalendarDays, tone: "teal" as const, meta: `${campaigns.length} chiến dịch` },
     blog: { title: "Quản trị blog & cẩm nang", description: "Quản lý nội dung, chuyên mục, trạng thái xuất bản và thông tin tác giả.", icon: BookOpen, tone: "indigo" as const, meta: `${blogPosts.length} bài viết` },
     messages: { title: "Hộp thư & khiếu nại khách hàng", description: "Tiếp nhận khiếu nại hoàn tiền, chat trực tiếp với người mua và phê duyệt bồi hoàn theo chuẩn chuỗi lạnh.", icon: MessageSquare, tone: "amber" as const, meta: "Hộp Thư Đơn Hàng" },
+    "transport-messages": { title: "Trao đổi vận chuyển", description: "Theo dõi và điều phối tin nhắn thời gian thực với Nhà phân phối trên mọi chuyến đã được phân công.", icon: Truck, tone: "teal" as const, meta: "Hộp Thư Vận Chuyển" },
   } satisfies Record<AdminTab, { title: string; description: string; icon: typeof Shield; tone: "forest" | "ocean" | "violet" | "amber" | "teal" | "indigo"; meta: string }>;
   const pageHeader = headerByTab[activeTab];
 
@@ -1128,6 +1132,7 @@ function AdminPortalContent() {
     { key: "certs" as const, label: "Duyệt Chứng Nhận", icon: Award, badge: pendingCertsCount },
     { key: "orders" as const, label: "Đơn Hàng", icon: ShoppingBag, badge: orders.length },
     { key: "messages" as const, label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, badge: pendingSupportCount },
+    { key: "transport-messages" as const, label: "Trao Đổi Vận Chuyển", icon: Truck, badge: transportUnreadCount },
     { key: "vouchers" as const, label: "Voucher", icon: Ticket, badge: vouchers.length },
     { key: "loyalty" as const, label: "Hội Viên AgriClub", icon: Crown, badge: members.length },
     { key: "events" as const, label: "Sự Kiện & Mùa Vụ", icon: CalendarDays, badge: campaigns.length },
@@ -2901,7 +2906,8 @@ function AdminPortalContent() {
                     </tr>
                   ) : (
                     filteredOrders.map((order) => {
-                      const isQR = (order.paymentMethod || "COD").toUpperCase() === "PAYOS";
+                      const normPayment = (order.paymentMethod || "COD").toUpperCase();
+                      const isQR = normPayment === "PAYOS" || normPayment === "BANK";
                       const isPaid =
                         order.status === "DELIVERED" ||
                         order.status === "COMPLETED" ||
@@ -2972,7 +2978,7 @@ function AdminPortalContent() {
                               ) : isPaid ? (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
                                   <CheckCircle2 size={9} className="text-emerald-600" />
-                                  {isQR ? "VietQR" : "COD"}
+                                  {normPayment === "PAYOS" ? "VietQR" : normPayment === "BANK" ? "Chuyển khoản" : "COD"}
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
@@ -3177,7 +3183,11 @@ function AdminPortalContent() {
                     <div className="text-right">
                       <div className="text-[10px] uppercase font-bold text-stone-400">Hình thức thanh toán</div>
                       <div className="mt-1 font-bold text-xs text-stone-800">
-                        {(selectedOrder.paymentMethod || "COD").toUpperCase() === "PAYOS" ? "VietQR 24/7" : "Tiền mặt (COD)"}
+                        {(selectedOrder.paymentMethod || "COD").toUpperCase() === "PAYOS"
+                          ? "VietQR 24/7 (PayOS)"
+                          : (selectedOrder.paymentMethod || "COD").toUpperCase() === "BANK"
+                          ? "Chuyển khoản ngân hàng"
+                          : "Tiền mặt (COD)"}
                       </div>
                     </div>
                   </div>
@@ -3945,6 +3955,7 @@ function AdminPortalContent() {
           onDisputeResolved={fetchOrders}
         />
       )}
+      {activeTab === "transport-messages" && <AdminTransportChatPanel />}
       {showCreateVoucherModal && (
         <div onClick={() => setShowCreateVoucherModal(false)} className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs animate-fade-in cursor-pointer">
           <form

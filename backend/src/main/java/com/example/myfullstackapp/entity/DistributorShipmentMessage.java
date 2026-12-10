@@ -39,6 +39,10 @@ public class DistributorShipmentMessage {
     @Column(nullable = false, length = 2000)
     private String content;
 
+    /** Client-generated UUID reused by STOMP and REST fallback for idempotency. */
+    @Column(name = "client_message_id")
+    private UUID clientMessageId;
+
     @Builder.Default
     @Column(name = "is_read", nullable = false)
     private boolean read = false;

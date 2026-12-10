@@ -37,6 +37,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useState, type ReactNode } from "react";
 
 import { LoadingSkeleton } from "@/components/ui/states";
+import { DistributorChatUnreadBadge } from "@/components/distributor/distributor-chat-unread-badge";
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
@@ -48,6 +49,7 @@ type NavItem = {
   icon: LucideIcon;
   matchPrefixes?: string[];
   group?: string;
+  badge?: "distributor-chat";
 };
 
 const customerNavigation: NavItem[] = [
@@ -77,6 +79,7 @@ const distributorNavigation: NavItem[] = [
   { href: "/dashboard/distributor", label: "Tổng Quan Vận Chuyển", icon: Truck },
   { href: "/dashboard/distributor/orders", label: "Quản Lý Đơn Hàng", icon: ClipboardList, matchPrefixes: ["/dashboard/distributor/orders/"] },
   { href: "/dashboard/distributor/shipments", label: "Quản Lý Vận Chuyển", icon: Truck, matchPrefixes: ["/dashboard/distributor/shipments/"] },
+  { href: "/dashboard/distributor/messages", label: "Hộp Thư Điều Phối", icon: MessageSquare, badge: "distributor-chat" },
   { href: "/dashboard/distributor/history", label: "Lịch Sử Vận Chuyển", icon: History },
   { href: "/dashboard/distributor/receive", label: "Tiếp Nhận Hàng & QR", icon: PackageCheck },
   { href: "/dashboard/distributor/products", label: "Sản Phẩm & Truy Xuất", icon: PackageSearch },
@@ -92,6 +95,7 @@ const adminNavigation: NavItem[] = [
   { href: "/dashboard/admin?tab=certs", label: "Duyệt Chứng Nhận Nông Trại", icon: Award, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=orders", label: "Quản Lý Đơn Hàng Hệ Thống", icon: ClipboardList, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=messages", label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, group: "Vận hành & Khách hàng" },
+  { href: "/dashboard/admin?tab=transport-messages", label: "Trao Đổi Vận Chuyển", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=loyalty", label: "Quản Lý Hội Viên AgriClub", icon: Crown, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=events", label: "Quản Lý Sự Kiện & Mùa Vụ", icon: CalendarRange, group: "Marketing & Nội dung" },
   { href: "/dashboard/admin?tab=vouchers", label: "Quản Lý Voucher & Ưu Đãi", icon: Ticket, group: "Marketing & Nội dung" },
@@ -176,7 +180,10 @@ function SidebarNavItems({
                 />
                 <span className="truncate">{item.label}</span>
               </div>
-              {active && <ChevronRight size={14} className="text-emerald-200 shrink-0" />}
+              <div className="flex shrink-0 items-center">
+                {item.badge === "distributor-chat" && <DistributorChatUnreadBadge />}
+                {active && <ChevronRight size={14} className="ml-1 text-emerald-200" />}
+              </div>
             </Link>
           </Fragment>
         );

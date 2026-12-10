@@ -1,8 +1,8 @@
 import { api } from "@/lib/api";
 import type { ApiOrder } from "./catalog.service";
 
-export type ChatChannel = "SHOP" | "ADMIN";
-export type ChatViewerRole = "CUSTOMER" | "FARMER" | "ADMIN";
+export type ChatChannel = "SHOP" | "ADMIN" | "ADMIN_FARMER" | "ADMIN_DELIVERY" | "DELIVERY";
+export type ChatViewerRole = "CUSTOMER" | "FARMER" | "ADMIN" | "DISTRIBUTOR";
 
 function normalizeOrderCode(orderCode: string): string {
   return orderCode.replace(/^#/, "").trim().toUpperCase();
@@ -12,7 +12,7 @@ export type OrderMessage = {
   id: number;
   orderCode: string;
   farmName?: string;
-  senderRole: "CUSTOMER" | "FARMER" | "ADMIN";
+  senderRole: "CUSTOMER" | "FARMER" | "ADMIN" | "DISTRIBUTOR";
   senderName: string;
   senderEmail?: string;
   message: string;
@@ -24,7 +24,8 @@ export type OrderMessage = {
     | "DISPUTE_APPROVED"
     | "DISPUTE_REJECTED"
     | "VOUCHER_OFFERED"
-    | "SUPPORT_ESCALATED";
+    | "SUPPORT_ESCALATED"
+    | "CHAT_REPORTED";
   createdAt: string;
   isRead: boolean;
 };
@@ -47,10 +48,17 @@ export type ConversationSummary = {
   adminSupportRequested?: boolean;
   adminSupportRequestedAt?: string | null;
   unreadCount?: number;
+  shipmentCode?: string | null;
+  driverName?: string | null;
+  driverPhone?: string | null;
+  channel?: ChatChannel;
+  hasChatReport?: boolean;
+  reporterRole?: "CUSTOMER" | "FARMER" | "DISTRIBUTOR";
+  adminThreadActive?: boolean;
 };
 
 export type SendMessagePayload = {
-  senderRole?: "CUSTOMER" | "FARMER" | "ADMIN";
+  senderRole?: "CUSTOMER" | "FARMER" | "ADMIN" | "DISTRIBUTOR";
   senderName?: string;
   senderEmail?: string;
   message: string;
@@ -95,10 +103,33 @@ export const orderChatService = {
 
   async escalateToAdmin(
     orderCode: string,
-    payload?: { reason?: string; customerName?: string; customerEmail?: string }
-  ): Promise<{ order: ApiOrder; message: OrderMessage | null }> {
+    payload?: {
+      reason?: string;
+      customerName?: string;
+      customerEmail?: string;
+      role?: "CUSTOMER" | "FARMER" | "DISTRIBUTOR";
+    }
+  ): Promise<{ order: ApiOrder; message: OrderMessage | null; channel?: ChatChannel }> {
     const cleanCode = normalizeOrderCode(orderCode);
     const res = await api.post(`/orders/${encodeURIComponent(cleanCode)}/support-escalate`, payload || {});
+    return res.data?.data || res.data;
+  },
+
+  async reportChat(
+    orderCode: string,
+    payload: {
+      sourceChannel: "SHOP" | "DELIVERY";
+      reporterRole: "CUSTOMER" | "FARMER" | "DISTRIBUTOR";
+      reason: string;
+      note?: string;
+      reportedMessageId?: number;
+      includeTranscript?: boolean;
+      reporterName?: string;
+      reporterEmail?: string;
+    }
+  ): Promise<{ order: ApiOrder; message: OrderMessage; channel: ChatChannel }> {
+    const cleanCode = normalizeOrderCode(orderCode);
+    const res = await api.post(`/orders/${encodeURIComponent(cleanCode)}/report-chat`, payload);
     return res.data?.data || res.data;
   },
 

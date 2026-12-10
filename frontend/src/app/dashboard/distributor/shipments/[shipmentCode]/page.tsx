@@ -24,6 +24,8 @@ import {
   shipmentTemperature,
 } from "@/components/distributor/distributor-ui";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
+import { DeliveryCustomerChatPanel } from "@/features/distributor/DeliveryCustomerChatPanel";
+import { DistributorShipmentChatPanel } from "@/features/distributor/DistributorShipmentChatPanel";
 import type {
   DistributorShipment,
   ShipmentStatus,
@@ -817,6 +819,19 @@ export default function ShipmentDetailPage() {
               )}
             </section>
           )}
+
+          <DistributorShipmentChatPanel
+            key={shipment.shipmentCode}
+            shipmentCode={shipment.shipmentCode}
+          />
+
+          {shipment.orderCodes.map((code) => (
+            <DeliveryCustomerChatPanel
+              key={code}
+              orderCode={code}
+              driverName={shipment.driverName}
+            />
+          ))}
         </div>
       </div>
     </div>
