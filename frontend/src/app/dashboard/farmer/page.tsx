@@ -3810,7 +3810,7 @@ function FarmerPortalContent() {
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Nhập Kho / Đã Bán</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Tồn Vật Lý Trong Kho</div>
               <div className="mt-1 flex items-baseline justify-between">
                 <span className="text-2xl font-black text-gray-900">
                   {(warehouseInventory?.summary.totalQuantityKg ?? 0).toLocaleString("vi-VN")} kg
@@ -3834,12 +3834,12 @@ function FarmerPortalContent() {
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-rose-200 shadow-xs">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Lô Sắp Hết Hạn (&le; 3 Ngày)</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Lô Cận HSD (&le; 10 Ngày)</div>
               <div className="mt-1 flex items-baseline justify-between">
                 <span className={`text-2xl font-black ${(warehouseInventory?.summary.expiringSoonCount ?? 0) > 0 ? "text-rose-600" : "text-gray-800"}`}>
                   {warehouseInventory?.summary.expiringSoonCount ?? 0}
                 </span>
-                <span className="text-xs text-gray-500">Ưu tiên xuất trước (FEFO)</span>
+                <span className="text-xs text-gray-500">Ưu tiên FEFO &amp; tự giảm giá</span>
               </div>
             </div>
           </div>

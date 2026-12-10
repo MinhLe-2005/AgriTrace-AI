@@ -229,7 +229,8 @@ public class FarmerWarehouseInventoryService {
                         status = "EXPIRED";
                     } else if (available <= 0) {
                         status = "OUT_OF_STOCK";
-                    } else if (daysLeft <= 5) {
+                    // Đánh dấu lô cận HSD (còn 0-10 ngày) đồng bộ với ngưỡng tự động giảm giá 15%-30%
+                    } else if (daysLeft <= 10) {
                         status = "EXPIRING_SOON";
                         expiringSoonCount++;
                     } else if (available < 50.0) {
