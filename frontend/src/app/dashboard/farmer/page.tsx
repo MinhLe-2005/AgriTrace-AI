@@ -42,6 +42,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { farmerService, parseFarmDocUrls, serializeFarmDocUrls, LotTimelineEvent, BatchChangeEvent, ApiHarvestLot, ApiFarmerWarehouseInventory } from "@/services/farmer.service";
 import { QrLabelModal, QrLabelLot } from "@/components/farmer/qr-label-modal";
+import { FarmerProfilePanel } from "@/components/farmer/farmer-profile-panel";
 import { FarmerMessagesPanel } from "@/features/order-chat/FarmerMessagesPanel";
 import { toast } from "@/stores/toast-store";
 import { useAuthStore } from "@/stores/auth-store";
@@ -749,7 +750,7 @@ function FarmerPortalContent() {
   // 7 Tab nghiệp vụ: Nông trại, Lô hàng, Nhật ký, Sản phẩm, Tồn kho, Chứng nhận, Đánh giá & Hộp thư
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "messages">("farms");
+  const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "messages" | "profile">("farms");
   const [warehouseInventory, setWarehouseInventory] = useState<ApiFarmerWarehouseInventory | null>(null);
   const [isLoadingWarehouseInventory, setIsLoadingWarehouseInventory] = useState(false);
   const [expandedInventoryKeys, setExpandedInventoryKeys] = useState<Record<string, boolean>>({});
@@ -807,21 +808,21 @@ function FarmerPortalContent() {
 
   useEffect(() => {
     const tab = searchParams.get("tab");
-    if (tab && ["farms", "batches", "logs", "products", "inventory", "certs", "reviews", "messages"].includes(tab)) {
-      setActiveTab(tab as "farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "messages");
+    if (tab && ["farms", "batches", "logs", "products", "inventory", "certs", "reviews", "messages", "profile"].includes(tab)) {
+      setActiveTab(tab as "farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "messages" | "profile");
     } else if (!tab) {
       setActiveTab((prev) =>
-        prev === "reviews" || prev === "messages" ? "farms" : prev
+        prev === "reviews" || prev === "messages" || prev === "profile" ? "farms" : prev
       );
     }
   }, [searchParams]);
 
-  const selectCoreTab = (tab: "farms" | "batches" | "logs" | "products" | "inventory" | "certs") => {
+  const selectCoreTab = (tab: "farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "profile") => {
     setActiveTab(tab);
     const currentQueryTab = searchParams.get("tab");
     if (tab === "farms") {
       if (currentQueryTab) router.push("/dashboard/farmer");
-    } else if (["messages", "reviews"].includes(currentQueryTab || "")) {
+    } else if (["messages", "reviews", "profile"].includes(currentQueryTab || "")) {
       router.push(`/dashboard/farmer?tab=${tab}`);
     }
   };
@@ -2715,6 +2716,17 @@ function FarmerPortalContent() {
               Sắp hết hạn
             </span>
           ) : null}
+        </button>
+
+        <button
+          onClick={() => selectCoreTab("profile")}
+          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+            activeTab === "profile"
+              ? "border-[#166534] text-[#16261E] font-extrabold"
+              : "border-transparent text-stone-500 hover:text-[#16261E]"
+          }`}
+        >
+          <User size={15} className={activeTab === "profile" ? "text-[#166534]" : ""} /> Hồ Sơ Cá Nhân
         </button>
       </div>
 
@@ -4747,6 +4759,20 @@ function FarmerPortalContent() {
       )}
 
       {/* ========================================================================= */}
+      {/* TAB: HỒ SƠ CÁ NHÂN CHỦ VƯỜN */}
+      {/* ========================================================================= */}
+      {activeTab === "profile" && (
+        <FarmerProfilePanel
+          stats={{
+            farmsCount: visibleFarms.length,
+            batchesCount: visibleBatches.length,
+            productsCount: visibleProducts.length,
+            certsCount: visibleCerts.length,
+          }}
+        />
+      )}
+
+      {/* ========================================================================= */}
       {/* MODAL: THÊM NÔNG TRẠI MỚI */}
       {/* ========================================================================= */}
       {isAddFarmModalOpen && (
@@ -6079,7 +6105,7 @@ function FarmerPortalContent() {
                       .filter((p) => !p.farmCode || p.farmCode === formFarmCode)
                       .map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} · {p.id}
+                          {p.name}
                         </option>
                       ))}
                     {!formProductId && <option value="">{formProduct}</option>}
