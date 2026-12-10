@@ -88,6 +88,9 @@ public class FarmerController {
     private com.example.myfullstackapp.service.FarmerWarehouseInventoryService warehouseInventoryService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.ExpiryDiscountService expiryDiscountService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.FarmerCropSeasonAiService cropSeasonAiService;
 
     @PostMapping(value = "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -569,6 +572,32 @@ public class FarmerController {
         }
         var data = warehouseInventoryService.getInventoryForFarmer(effectiveOwner, farmCode);
         return ResponseEntity.ok(ApiResponse.ok("Tải tồn kho nông sản thành công", data));
+    }
+
+    @PatchMapping("/products/{productId}/auto-expiry-discount")
+    public ResponseEntity<ApiResponse<com.example.myfullstackapp.entity.Product>> toggleAutoExpiryDiscount(
+            @PathVariable String productId,
+            @RequestParam boolean enabled
+    ) {
+        if (expiryDiscountService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ tự động giảm giá cận HSD chưa sẵn sàng."));
+        }
+        com.example.myfullstackapp.entity.Product refreshed = expiryDiscountService.toggleAutoExpiryDiscount(productId, enabled);
+        return ResponseEntity.ok(ApiResponse.ok(
+                enabled ? "Đã bật tự động giảm giá cận HSD ≤ 10 ngày" : "Đã tắt tự động giảm giá cận HSD",
+                refreshed
+        ));
+    }
+
+    @PostMapping("/products/sync-expiry-discount")
+    public ResponseEntity<ApiResponse<Integer>> syncExpiryDiscounts() {
+        if (expiryDiscountService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error("Dịch vụ tự động giảm giá cận HSD chưa sẵn sàng."));
+        }
+        int updated = expiryDiscountService.recalculateAllProducts();
+        return ResponseEntity.ok(ApiResponse.ok("Đã quét & đồng bộ giá cận HSD cho " + updated + " sản phẩm.", updated));
     }
 
     @GetMapping("/batches/{code}")

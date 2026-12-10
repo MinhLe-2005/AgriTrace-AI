@@ -327,6 +327,10 @@ export type ApiProductItem = {
   name: string;
   price: number;
   oldPrice?: number;
+  basePrice?: number | null;
+  autoExpiryDiscountEnabled?: boolean | null;
+  expiryDiscountPercent?: number | null;
+  expiryDiscountReason?: string | null;
   unit: string;
   unitWeightKg?: number | null;
   stockSource?: "WAREHOUSE" | "FARM" | null;
@@ -610,6 +614,28 @@ export const farmerService = {
 
   async deleteProduct(id: string): Promise<void> {
     await api.delete(`/products/${id}`);
+  },
+
+  async toggleAutoExpiryDiscount(productId: string, enabled: boolean): Promise<ApiProductItem> {
+    const res = await api.patch<{ success: boolean; message?: string; data?: ApiProductItem }>(
+      `/farmer/products/${encodeURIComponent(productId)}/auto-expiry-discount`,
+      null,
+      { params: { enabled } }
+    );
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể cập nhật cài đặt giảm giá cận HSD");
+    }
+    return res.data.data;
+  },
+
+  async syncExpiryDiscounts(): Promise<{ updated: number; message: string }> {
+    const res = await api.post<{ success: boolean; message?: string; data?: number }>(
+      "/farmer/products/sync-expiry-discount"
+    );
+    return {
+      updated: Number(res.data?.data ?? 0),
+      message: res.data?.message || "Đã quét & đồng bộ giá cận HSD.",
+    };
   },
   async notifyCertExpiry(payload: {
     certName: string;

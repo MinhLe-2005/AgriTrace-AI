@@ -603,7 +603,7 @@ export async function POST(req: NextRequest) {
 
     // Check API Key
     const rawKey = userApiKey?.trim() || process.env.GEMINI_API_KEY?.trim() || process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim();
-    const isAiStudioKey = typeof rawKey === "string" && rawKey.startsWith("AIza");
+    const isAiStudioKey = typeof rawKey === "string" && (rawKey.startsWith("AIza") || rawKey.startsWith("AQ."));
 
     if (!rawKey || !isAiStudioKey) {
       return NextResponse.json({
@@ -619,7 +619,7 @@ export async function POST(req: NextRequest) {
       parts: [{ text: m.content }],
     }));
 
-    const candidateModels = ["gemini-2.0-flash", "gemini-1.5-flash"];
+    const candidateModels = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.0-flash"];
     let replyText = "";
     let usedModel = "";
 
