@@ -450,7 +450,7 @@ function normalizeTransportStatus(
   raw?: string | null
 ): "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" | "Đã nhập một phần" {
   const lower = (raw || "").trim().toLowerCase();
-  if (lower.includes("đang vận chuyển") || lower.includes("đang giao")) {
+  if (lower.includes("đang vận chuyển") || lower.includes("đang giao") || lower.includes("chờ tiếp nhận")) {
     return "Đang vận chuyển";
   }
   if (lower.includes("đã nhập một phần")) return "Đã nhập một phần";
@@ -3114,46 +3114,90 @@ function FarmerPortalContent() {
                             </span>
                           </td>
 
-                          {/* Tình Trạng Vận Chuyển */}
-                          <td className="py-3 px-3">
-                            {(() => {
-                              const normalizedTransport = normalizeTransportStatus(b.transportStatus);
-                              if (normalizedTransport === "Đang vận chuyển") {
-                                return (
-                                  <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
-                                    <Truck size={11} className="text-blue-600 animate-pulse" /> Đang vận chuyển
-                                  </span>
-                                );
-                              }
-                              if (normalizedTransport.startsWith("Đã nhập")) {
-                                return (
-                                  <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
-                                    <CheckCircle2 size={11} className="text-emerald-600" /> {normalizedTransport}
-                                  </span>
-                                );
-                              }
-                              return (
-                                <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
-                                  <Clock size={11} className="text-amber-600" /> Chưa vận chuyển
-                                </span>
-                              );
-                            })()}
-                            <div className="text-[10px] text-gray-500 font-medium mt-1 truncate max-w-[150px]" title={b.transportDestination}>
-                              Đến: {b.transportDestination || "Kho phân phối"}
-                            </div>
-                          </td>
+                          {/* Tình Trạng Vận Chuyển (đối chiếu cả dữ liệu thực tế đã vào wh_stock_balances) */}
+                          {(() => {
+                            const inWarehouseRecord = (warehouseInventory?.lots || []).some(
+                              (wl) => wl.lotCode?.toLowerCase() === b.code.toLowerCase()
+                            );
+                            const rawNormalizedTransport = normalizeTransportStatus(b.transportStatus);
+                            const normalizedTransport = inWarehouseRecord
+                              ? "Đã nhập kho đích"
+                              : rawNormalizedTransport;
 
-                          {/* Trạng Thái Kiểm Duyệt */}
-                          <td className="py-3 px-3">
-                            <button
-                              onClick={() => handleOpenLotTimeline(b)}
-                              className="text-left font-bold flex items-center gap-1.5 hover:opacity-80 transition-opacity cursor-pointer"
-                              title="Bấm để xem chi tiết trạng thái kiểm duyệt của Admin"
-                            >
-                              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: b.statusColor }} />
-                              <span style={{ color: b.statusColor }}>{b.status}</span>
-                            </button>
-                          </td>
+                            // Xác định 3 trạng thái kiểm duyệt luồng lô: Duyệt xuất kho -> Vận chuyển tới kho -> Đã nhập kho
+                            const isApproved = b.status === "Đã duyệt xuất kho";
+                            const approvalStageLabel = !isApproved
+                              ? b.status
+                              : normalizedTransport.startsWith("Đã nhập")
+                              ? "Đã nhập kho"
+                              : normalizedTransport === "Đang vận chuyển"
+                              ? "Vận chuyển tới kho"
+                              : "Duyệt xuất kho";
+                            const approvalStageColor = !isApproved
+                              ? b.statusColor
+                              : normalizedTransport.startsWith("Đã nhập")
+                              ? "#15803d"
+                              : normalizedTransport === "Đang vận chuyển"
+                              ? "#1d4ed8"
+                              : "#0f766e";
+                            const stageStep = !isApproved
+                              ? 0
+                              : normalizedTransport.startsWith("Đã nhập")
+                              ? 3
+                              : normalizedTransport === "Đang vận chuyển"
+                              ? 2
+                              : 1;
+
+                            return (
+                              <>
+                                <td className="py-3 px-3">
+                                  {normalizedTransport === "Đang vận chuyển" ? (
+                                    <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
+                                      <Truck size={11} className="text-blue-600 animate-pulse" /> Đang vận chuyển
+                                    </span>
+                                  ) : normalizedTransport.startsWith("Đã nhập") ? (
+                                    <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
+                                      <CheckCircle2 size={11} className="text-emerald-600" /> {normalizedTransport}
+                                    </span>
+                                  ) : (
+                                    <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded font-bold text-[10px] inline-flex items-center gap-1 whitespace-nowrap">
+                                      <Clock size={11} className="text-amber-600" /> Chưa vận chuyển
+                                    </span>
+                                  )}
+                                  <div className="text-[10px] text-gray-500 font-medium mt-1 truncate max-w-[150px]" title={b.transportDestination}>
+                                    Đến: {b.transportDestination || "Kho phân phối"}
+                                  </div>
+                                </td>
+
+                                {/* Trạng Thái Kiểm Duyệt 3 bước: Duyệt xuất kho -> Vận chuyển tới kho -> Đã nhập kho */}
+                                <td className="py-3 px-3">
+                                  <button
+                                    onClick={() => handleOpenLotTimeline(b)}
+                                    className="text-left font-bold flex items-center gap-1.5 hover:opacity-80 transition-opacity cursor-pointer"
+                                    title="Bấm để xem chi tiết tiến trình kiểm duyệt & nhập kho"
+                                  >
+                                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: approvalStageColor }} />
+                                    <span style={{ color: approvalStageColor }}>{approvalStageLabel}</span>
+                                  </button>
+                                  {stageStep > 0 && (
+                                    <div className="flex items-center gap-1 mt-1" title="1. Duyệt xuất kho → 2. Vận chuyển tới kho → 3. Nhập kho">
+                                      {[1, 2, 3].map((step) => (
+                                        <span
+                                          key={step}
+                                          className={`h-1.5 w-5 rounded-full ${
+                                            step <= stageStep ? "bg-emerald-600" : "bg-gray-200"
+                                          }`}
+                                        />
+                                      ))}
+                                      <span className="text-[9px] text-gray-400 font-semibold ml-0.5">
+                                        {stageStep}/3
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                              </>
+                            );
+                          })()}
 
                           {/* Mã QR & Thao Tác */}
                           <td className="py-3 px-3 text-right">
