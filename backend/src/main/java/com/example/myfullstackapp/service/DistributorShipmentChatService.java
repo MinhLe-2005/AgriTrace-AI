@@ -148,7 +148,7 @@ public class DistributorShipmentChatService {
                 .clientMessageId(request.clientMessageId())
                 .build());
 
-        List<String> recipients = recipientEmails(shipment, isAdmin);
+        List<String> recipients = recipientEmails(shipment, isAdmin, true);
         messageReadRepository.saveAll(recipients.stream()
                 .map(recipient -> DistributorShipmentMessageRead.unread(saved, recipient))
                 .toList());
@@ -206,7 +206,7 @@ public class DistributorShipmentChatService {
         return new TypingDispatch(
                 new DistributorChatTypingResponse(shipment.getShipmentCode(), actor, sender.getFullName(),
                         senderRole.name(), isTyping),
-                recipientEmails(shipment, isAdmin));
+                recipientEmails(shipment, isAdmin, false));
     }
 
     public record TypingDispatch(DistributorChatTypingResponse signal, List<String> recipientEmails) { }
@@ -229,10 +229,13 @@ public class DistributorShipmentChatService {
         return shipment;
     }
 
-    private List<String> recipientEmails(Shipment shipment, boolean senderIsAdmin) {
+    private List<String> recipientEmails(Shipment shipment, boolean senderIsAdmin, boolean lockAdminRecipients) {
         if (senderIsAdmin) return List.of(normalize(shipment.getDistributorEmail()));
         Set<String> adminEmails = new LinkedHashSet<>();
-        userRepository.findActiveUsersWithRoleForUpdate(RoleName.ADMIN).forEach(admin -> adminEmails.add(normalize(admin.getEmail())));
+        List<User> admins = lockAdminRecipients
+                ? userRepository.findActiveUsersWithRoleForUpdate(RoleName.ADMIN)
+                : userRepository.findActiveUsersWithRole(RoleName.ADMIN);
+        admins.forEach(admin -> adminEmails.add(normalize(admin.getEmail())));
         return List.copyOf(adminEmails);
     }
 

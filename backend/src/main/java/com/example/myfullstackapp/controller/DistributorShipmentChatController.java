@@ -83,10 +83,17 @@ public class DistributorShipmentChatController {
             log.warn("distributor_chat_typing_rejected actor={} reason=invalid_role", authentication.getName());
             throw new AccessDeniedException("Chỉ Admin hoặc Distributor có thể trao đổi chuyến hàng");
         }
-        var dispatch = chatService.typingDispatch(shipmentCode, actor(authentication), isAdmin(authentication), request.isTyping());
-        String destination = "/queue/distributor/chat/" + dispatch.signal().shipmentCode() + "/typing";
-        dispatch.recipientEmails().stream().distinct().forEach(recipient ->
-                messagingTemplate.convertAndSendToUser(recipient, destination, dispatch.signal()));
+        // Typing is deliberately best-effort. It must never reach the shared
+        // chat error queue and falsely mark a pending message as failed.
+        try {
+            var dispatch = chatService.typingDispatch(shipmentCode, actor(authentication), isAdmin(authentication), request.isTyping());
+            String destination = "/queue/distributor/chat/" + dispatch.signal().shipmentCode() + "/typing";
+            dispatch.recipientEmails().stream().distinct().forEach(recipient ->
+                    messagingTemplate.convertAndSendToUser(recipient, destination, dispatch.signal()));
+        } catch (RuntimeException exception) {
+            log.debug("distributor_chat_typing_dropped actor={} shipment={} failure={}", authentication.getName(),
+                    shipmentCode == null ? "" : shipmentCode.trim(), exception.getClass().getSimpleName());
+        }
     }
 
     private DistributorChatMessageResponse send(String shipmentCode, CreateDistributorChatMessageRequest request,

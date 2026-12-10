@@ -269,6 +269,27 @@ class DistributorShipmentChatServiceTest {
         verifyNoInteractions(messages, reads);
     }
 
+    @Test
+    void distributorTypingUsesNonLockingAdminLookupInReadOnlyTransaction() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments,
+                mock(DistributorShipmentMessageRepository.class), mock(DistributorShipmentMessageReadRepository.class), users,
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        User distributor = User.builder().email("driver@example.com").fullName("Driver").build();
+        User admin = User.builder().email("admin@example.com").fullName("Admin").build();
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(users.findByEmailIgnoreCase("driver@example.com")).thenReturn(Optional.of(distributor));
+        when(users.findActiveUsersWithRole(com.example.myfullstackapp.entity.RoleName.ADMIN)).thenReturn(List.of(admin));
+
+        var dispatch = service.typingDispatch("SHIP-10", "driver@example.com", false, true);
+
+        assertEquals(List.of("admin@example.com"), dispatch.recipientEmails());
+        verify(users).findActiveUsersWithRole(com.example.myfullstackapp.entity.RoleName.ADMIN);
+        verify(users, never()).findActiveUsersWithRoleForUpdate(any());
+    }
+
     private DistributorShipmentMessage incomingMessage(String shipmentCode, String senderEmail) {
         return DistributorShipmentMessage.builder().id(UUID.randomUUID()).shipmentCode(shipmentCode)
                 .senderId(UUID.randomUUID()).senderEmail(senderEmail).senderName("Admin")
