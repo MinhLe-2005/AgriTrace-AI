@@ -123,6 +123,8 @@ export type ApiWarehouseInventorySummary = {
   totalQuantityKg: number;
   totalAvailableKg: number;
   totalReservedKg: number;
+  totalSoldKg?: number;
+  totalExpiredOrHeldKg?: number;
   lowStockProductsCount: number;
   expiringSoonCount: number;
 };

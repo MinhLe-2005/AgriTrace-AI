@@ -3795,7 +3795,7 @@ function FarmerPortalContent() {
             </div>
           </div>
 
-          {/* Summary KPI Cards */}
+          {/* 4 thẻ thống kê nhanh: Khả dụng bán / Đã bán & Đang giữ / Hết hạn & Kiểm dịch / Lô cận HSD */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs">
               <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Khả Dụng Bán</div>
@@ -3804,31 +3804,31 @@ function FarmerPortalContent() {
                   {(warehouseInventory?.summary.totalAvailableKg ?? 0).toLocaleString("vi-VN")} kg
                 </span>
                 <span className="text-xs font-semibold text-gray-500">
-                  {warehouseInventory?.summary.totalLotsInWarehouse ?? 0} lô đang lưu kho
+                  {(warehouseInventory?.lots || []).filter((l) => l.availableKg > 0).length} lô còn hạn
                 </span>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Tồn Vật Lý Trong Kho</div>
+            <div className="bg-white p-4 rounded-2xl border border-blue-200 shadow-xs">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Đã Bán / Đang Giữ Đơn</div>
               <div className="mt-1 flex items-baseline justify-between">
-                <span className="text-2xl font-black text-gray-900">
-                  {(warehouseInventory?.summary.totalQuantityKg ?? 0).toLocaleString("vi-VN")} kg
+                <span className="text-2xl font-black text-blue-700">
+                  {(warehouseInventory?.summary.totalSoldKg ?? 0).toLocaleString("vi-VN")} kg
                 </span>
                 <span className="text-xs font-semibold text-blue-700">
-                  Đang giữ cho đơn: {(warehouseInventory?.summary.totalReservedKg ?? 0).toLocaleString("vi-VN")} kg
+                  Đang giữ đơn: {(warehouseInventory?.summary.totalReservedKg ?? 0).toLocaleString("vi-VN")} kg
                 </span>
               </div>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-amber-200 shadow-xs">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Sản Phẩm Sắp Hết / Hết Hàng</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Hết Hạn / Kiểm Dịch</div>
               <div className="mt-1 flex items-baseline justify-between">
-                <span className={`text-2xl font-black ${(warehouseInventory?.summary.lowStockProductsCount ?? 0) > 0 ? "text-amber-700" : "text-gray-800"}`}>
-                  {warehouseInventory?.summary.lowStockProductsCount ?? 0}
+                <span className="text-2xl font-black text-amber-700">
+                  {(warehouseInventory?.summary.totalExpiredOrHeldKg ?? 0).toLocaleString("vi-VN")} kg
                 </span>
                 <span className="text-xs text-gray-500">
-                  / {warehouseInventory?.summary.totalProducts ?? 0} sản phẩm
+                  {warehouseInventory?.summary.lowStockProductsCount ?? 0} / {warehouseInventory?.summary.totalProducts ?? 0} sản phẩm
                 </span>
               </div>
             </div>

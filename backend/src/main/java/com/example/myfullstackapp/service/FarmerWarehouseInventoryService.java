@@ -60,6 +60,8 @@ public class FarmerWarehouseInventoryService {
             double totalQuantityKg,
             double totalAvailableKg,
             double totalReservedKg,
+            double totalSoldKg,
+            double totalExpiredOrHeldKg,
             int lowStockProductsCount,
             int expiringSoonCount
     ) {}
@@ -418,12 +420,31 @@ public class FarmerWarehouseInventoryService {
             movementItems = movementItems.subList(0, 50);
         }
 
+        // Tính tổng lượng đã bán từ các giao dịch đơn hàng (trừ đi hoàn hủy đơn nếu có)
+        double totalSoldKg = 0.0;
+        for (MovementItem m : movementItems) {
+            if ("ORDER_SALE".equalsIgnoreCase(m.type())) {
+                totalSoldKg += Math.abs(m.deltaKg());
+            } else if ("ORDER_CANCEL".equalsIgnoreCase(m.type())) {
+                totalSoldKg -= Math.abs(m.deltaKg());
+            }
+        }
+        totalSoldKg = round3(Math.max(0.0, totalSoldKg));
+
+        // Tính riêng tổng khối lượng các lô đã hết hạn hoặc đang giữ kiểm dịch để không trộn vào tồn khả dụng
+        double totalExpiredOrHeldKg = round3(lotItems.stream()
+                .filter(l -> "EXPIRED".equals(l.status()) || "HELD".equals(l.status()))
+                .mapToDouble(LotInventoryItem::quantityKg)
+                .sum());
+
         InventorySummary summary = new InventorySummary(
                 (int) lotItems.stream().filter(lot -> lot.quantityKg() > 0).map(LotInventoryItem::lotId).distinct().count(),
                 productItems.size(),
                 round3(totalInitialQty),
                 round3(totalAvailableQty),
                 round3(totalReservedQty),
+                totalSoldKg,
+                totalExpiredOrHeldKg,
                 lowStockCount,
                 expiringSoonCount
         );
