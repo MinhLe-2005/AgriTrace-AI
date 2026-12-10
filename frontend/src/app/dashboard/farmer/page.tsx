@@ -748,7 +748,7 @@ function FarmerPortalContent() {
   const [warehouseInventory, setWarehouseInventory] = useState<ApiFarmerWarehouseInventory | null>(null);
   const [isLoadingWarehouseInventory, setIsLoadingWarehouseInventory] = useState(false);
   const [expandedInventoryKeys, setExpandedInventoryKeys] = useState<Record<string, boolean>>({});
-  const [warehouseSubTab, setWarehouseSubTab] = useState<"active" | "inactive">("active");
+  const [warehouseSubTab, setWarehouseSubTab] = useState<"held" | "active" | "expired">("held");
   const [warehouseSearchQuery, setWarehouseSearchQuery] = useState("");
   const [farmerReviews, setFarmerReviews] = useState<ApiReview[]>([]);
   const [farmerReplyText, setFarmerReplyText] = useState<{ [id: number]: string }>({});
@@ -3864,9 +3864,10 @@ function FarmerPortalContent() {
             const q = warehouseSearchQuery.trim().toLowerCase();
             const allLots = warehouseInventory?.lots || [];
             const allProducts = warehouseInventory?.products || [];
-            // Tách sản phẩm trong kho thành 2 tab: Hàng khả dụng và Hàng hết hạn / kiểm dịch / hết hàng
-            const isInactiveStatus = (status: string) =>
-              status === "EXPIRED" || status === "HELD" || status === "OUT_OF_STOCK";
+            // Tách sản phẩm trong kho thành 3 tab: Đang giữ kiểm dịch -> Hàng khả dụng -> Hết hạn / hết hàng
+            const isHeldStatus = (status: string) => status === "HELD";
+            const isExpiredOrOutStatus = (status: string) =>
+              status === "EXPIRED" || status === "OUT_OF_STOCK";
 
             const searchFiltered = allProducts.filter((p) => {
               if (!q) return true;
@@ -3883,9 +3884,17 @@ function FarmerPortalContent() {
                     (lot.locationCode || "").toLowerCase().includes(q))
               );
             });
-            const activeProducts = searchFiltered.filter((p) => !isInactiveStatus(p.stockStatus));
-            const inactiveProducts = searchFiltered.filter((p) => isInactiveStatus(p.stockStatus));
-            const displayedProducts = warehouseSubTab === "active" ? activeProducts : inactiveProducts;
+            const heldProducts = searchFiltered.filter((p) => isHeldStatus(p.stockStatus));
+            const activeProducts = searchFiltered.filter(
+              (p) => !isHeldStatus(p.stockStatus) && !isExpiredOrOutStatus(p.stockStatus)
+            );
+            const expiredProducts = searchFiltered.filter((p) => isExpiredOrOutStatus(p.stockStatus));
+            const displayedProducts =
+              warehouseSubTab === "held"
+                ? heldProducts
+                : warehouseSubTab === "active"
+                ? activeProducts
+                : expiredProducts;
 
             return (
               <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
@@ -3894,7 +3903,18 @@ function FarmerPortalContent() {
                     <h4 className="font-bold text-sm text-gray-900 flex items-center gap-2">
                       <Sprout size={16} className="text-emerald-700" /> Sản Phẩm Hiện Có Trong Kho Warehouse
                     </h4>
-                    <div className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-1">
+                    <div className="inline-flex flex-wrap rounded-xl border border-gray-200 bg-gray-50 p-1 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setWarehouseSubTab("held")}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          warehouseSubTab === "held"
+                            ? "bg-purple-700 text-white shadow-2xs"
+                            : "text-gray-600 hover:text-gray-900"
+                        }`}
+                      >
+                        Đang Giữ Kiểm Dịch ({heldProducts.length})
+                      </button>
                       <button
                         type="button"
                         onClick={() => setWarehouseSubTab("active")}
@@ -3908,14 +3928,14 @@ function FarmerPortalContent() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setWarehouseSubTab("inactive")}
+                        onClick={() => setWarehouseSubTab("expired")}
                         className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                          warehouseSubTab === "inactive"
+                          warehouseSubTab === "expired"
                             ? "bg-rose-700 text-white shadow-2xs"
                             : "text-gray-600 hover:text-gray-900"
                         }`}
                       >
-                        Hết Hạn / Kiểm Dịch / Hết Hàng ({inactiveProducts.length})
+                        Hết Hạn / Hết Hàng ({expiredProducts.length})
                       </button>
                     </div>
                   </div>
@@ -3942,9 +3962,11 @@ function FarmerPortalContent() {
                           <td colSpan={9} className="py-8 text-center text-gray-500">
                             {isLoadingWarehouseInventory
                               ? "Đang tải dữ liệu tồn kho..."
+                              : warehouseSubTab === "held"
+                              ? "Hiện không có sản phẩm nào đang bị giữ kiểm dịch."
                               : warehouseSubTab === "active"
-                              ? "Hiện chưa có sản phẩm khả dụng nào trong kho (hoặc đã chuyển sang tab Hết Hạn / Kiểm Dịch). Khi lô thu hoạch mới nhập kho, hàng sẽ hiển thị tại đây."
-                              : "Không có sản phẩm nào hết hạn, bị giữ kiểm dịch hoặc hết hàng."}
+                              ? "Hiện chưa có sản phẩm khả dụng nào trong kho. Khi lô thu hoạch mới nhập kho hoặc được mở khóa kiểm dịch, hàng sẽ hiển thị tại đây."
+                              : "Không có sản phẩm nào hết hạn hoặc hết hàng."}
                           </td>
                         </tr>
                       ) : (
