@@ -1,10 +1,16 @@
 package com.example.myfullstackapp.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import org.springframework.security.access.AccessDeniedException;
+
 import com.example.myfullstackapp.dto.order.CancelOrderRequest;
+import com.example.myfullstackapp.dto.order.UpdateOrderStatusRequest;
 import com.example.myfullstackapp.entity.Order;
 import com.example.myfullstackapp.entity.StockReservation;
 import com.example.myfullstackapp.repository.OrderRepository;
@@ -78,5 +84,132 @@ class OrderControllerCancellationTest {
         assertEquals(StockReservation.Status.CONSUMED, consumed.getStatus());
         verify(reservations).saveAllAndFlush(List.of(active));
         verify(farmer).syncHarvestLotsForReservations(List.of(active));
+    }
+
+    @Test
+    void customerCannotSelfConfirmCodDeliveryOrPayment() {
+        OrderRepository orders = mock(OrderRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        LoyaltyService loyalty = mock(LoyaltyService.class);
+        StockReservationRepository reservations = mock(StockReservationRepository.class);
+
+        var farmer = mock(FarmerWarehouseInventoryService.class);
+        var service = new StockReservationService(mock(InventoryService.class), new FefoAllocationService(),
+                reservations, mock(WarehouseOrderQuery.class), mock(StockBalanceRepository.class),
+                farmer, mock(ApplicationEventPublisher.class));
+        OrderController controller = new OrderController(orders, products, loyalty, service, farmer);
+
+        Order codOrder = Order.builder()
+                .id(77L)
+                .orderCode("AGRI-COD77")
+                .userEmail("khach@agri.vn")
+                .receiverPhone("0901234567")
+                .status("SHIPPING")
+                .paymentMethod("COD")
+                .total(180_000L)
+                .pointsAwarded(18)
+                .build();
+
+        when(orders.findByOrderCodeForUpdate("AGRI-COD77")).thenReturn(Optional.of(codOrder));
+
+        var customerAuth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "khach@agri.vn",
+                "n/a",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER")));
+        UpdateOrderStatusRequest req = new UpdateOrderStatusRequest();
+        req.setStatus("DELIVERED");
+
+        assertThrows(AccessDeniedException.class, () -> controller.updateStatus("AGRI-COD77", req, customerAuth));
+        assertEquals("SHIPPING", codOrder.getStatus());
+        assertNull(codOrder.getPaidAt());
+        assertNull(codOrder.getPaymentRef());
+        verifyNoInteractions(loyalty);
+    }
+
+    @Test
+    void distributorCanConfirmDeliveredCodOrderSetsPaidAtCodRefAndAwardsPoints() {
+        OrderRepository orders = mock(OrderRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        LoyaltyService loyalty = mock(LoyaltyService.class);
+        StockReservationRepository reservations = mock(StockReservationRepository.class);
+
+        var farmer = mock(FarmerWarehouseInventoryService.class);
+        var service = new StockReservationService(mock(InventoryService.class), new FefoAllocationService(),
+                reservations, mock(WarehouseOrderQuery.class), mock(StockBalanceRepository.class),
+                farmer, mock(ApplicationEventPublisher.class));
+        OrderController controller = new OrderController(orders, products, loyalty, service, farmer);
+
+        Order codOrder = Order.builder()
+                .id(78L)
+                .orderCode("AGRI-COD78")
+                .userEmail("khach@agri.vn")
+                .receiverPhone("0901234567")
+                .status("SHIPPING")
+                .paymentMethod("COD")
+                .total(180_000L)
+                .pointsAwarded(18)
+                .build();
+
+        when(orders.findByOrderCodeForUpdate("AGRI-COD78")).thenReturn(Optional.of(codOrder));
+        when(orders.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var distributorAuth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "driver@agri.vn",
+                "n/a",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_DISTRIBUTOR")));
+        UpdateOrderStatusRequest req = new UpdateOrderStatusRequest();
+        req.setStatus("DELIVERED");
+
+        var response = controller.updateStatus("AGRI-COD78", req, distributorAuth);
+
+        assertEquals("DELIVERED", response.data().getStatus());
+        assertNotNull(response.data().getPaidAt());
+        assertEquals("COD-PAID-AGRI-COD78", response.data().getPaymentRef());
+        verify(loyalty).awardOrderPoints("khach@agri.vn", 180_000L, "AGRI-COD78", 18);
+    }
+
+    @Test
+    void customerCanConfirmPrepaidPayosOrderReceipt() {
+        OrderRepository orders = mock(OrderRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        LoyaltyService loyalty = mock(LoyaltyService.class);
+        StockReservationRepository reservations = mock(StockReservationRepository.class);
+
+        var farmer = mock(FarmerWarehouseInventoryService.class);
+        var service = new StockReservationService(mock(InventoryService.class), new FefoAllocationService(),
+                reservations, mock(WarehouseOrderQuery.class), mock(StockBalanceRepository.class),
+                farmer, mock(ApplicationEventPublisher.class));
+        OrderController controller = new OrderController(orders, products, loyalty, service, farmer);
+
+        Order prepaidOrder = Order.builder()
+                .id(79L)
+                .orderCode("AGRI-PAY79")
+                .userEmail("khach@agri.vn")
+                .receiverPhone("0901234567")
+                .status("SHIPPING")
+                .paymentMethod("PAYOS")
+                .payosOrderCode(790_000L)
+                .paymentLinkId("link-79")
+                .paymentRef("PAYOS-790000")
+                .paidAt(java.time.LocalDateTime.now().minusHours(1))
+                .total(220_000L)
+                .pointsAwarded(22)
+                .build();
+
+        when(orders.findByOrderCodeForUpdate("AGRI-PAY79")).thenReturn(Optional.of(prepaidOrder));
+        when(orders.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var customerAuth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "khach@agri.vn",
+                "n/a",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER")));
+        UpdateOrderStatusRequest req = new UpdateOrderStatusRequest();
+        req.setStatus("DELIVERED");
+
+        var response = controller.updateStatus("AGRI-PAY79", req, customerAuth);
+
+        assertEquals("DELIVERED", response.data().getStatus());
+        assertEquals("PAYOS-790000", response.data().getPaymentRef());
+        verify(loyalty).awardOrderPoints("khach@agri.vn", 220_000L, "AGRI-PAY79", 22);
     }
 }

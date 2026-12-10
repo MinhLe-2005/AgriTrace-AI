@@ -544,6 +544,9 @@ public class DistributorShipmentService {
                     if (order.getPaidAt() == null) {
                         order.setPaidAt(LocalDateTime.now());
                     }
+                    if (order.getPaymentRef() == null && "COD".equalsIgnoreCase(order.getPaymentMethod())) {
+                        order.setPaymentRef("COD-PAID-" + order.getOrderCode());
+                    }
                     if (loyaltyService != null) {
                         loyaltyService.awardOrderPoints(
                                 order.getUserEmail(),

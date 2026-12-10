@@ -55,12 +55,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { getApiErrorMessage } from "@/lib/api";
 import {
-  buildDirectBankTransferData,
   computePaymentRemainingSeconds,
   formatPaymentHoldClock,
-  isDirectBankTransferData,
   PAYMENT_HOLD_SECONDS,
-} from "@/lib/bank-transfer";
+} from "@/lib/payment-hold";
 import { authService } from "@/services/auth.service";
 import { catalogService, type ApiOrder, type ApiProduct, type OrderJourney } from "@/services/catalog.service";
 import { OrderChatDrawer } from "@/features/order-chat/OrderChatDrawer";
@@ -992,7 +990,7 @@ function CustomerDashboardContent() {
 
   // Real-time automatic payment polling
   useEffect(() => {
-    if (!showPayosModal || !payosData?.orderCode || isDirectBankTransferData(payosData) || repayHoldSeconds <= 0) {
+    if (!showPayosModal || !payosData?.orderCode || repayHoldSeconds <= 0) {
       return;
     }
     const targetCode = payosData.orderCode;
@@ -1043,13 +1041,6 @@ function CustomerDashboardContent() {
       return;
     }
     setRepayHoldSeconds(computePaymentRemainingSeconds(targetOrder?.createdAtRaw));
-    if ((targetOrder?.paymentMethod || "").toUpperCase() === "BANK") {
-      setPayosData(
-        buildDirectBankTransferData(orderCode, targetOrder?.total || 0, targetOrder?.createdAtRaw)
-      );
-      setShowPayosModal(true);
-      return;
-    }
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
       const payLink = await paymentService.createPayOSPaymentLink(
@@ -1117,44 +1108,6 @@ function CustomerDashboardContent() {
       );
     } catch {
       toast.error("Không thể xác nhận thanh toán.");
-    } finally {
-      setIsProcessingPayos(false);
-    }
-  }
-
-  async function handleQuickConfirmPaid(orderCode: string) {
-    setIsProcessingPayos(true);
-    try {
-      await catalogService.reportTransfer(orderCode);
-      const targetOrd = orders.find((o) => o.id === orderCode);
-      const nowIso = new Date().toISOString();
-      addNotification({
-        id: `notif-claimed-paid-${orderCode}`,
-        title: `⏳ Đã gửi thông báo chuyển khoản đơn #${orderCode}`,
-        message: `Hệ thống đã tiếp nhận thông tin chuyển khoản cho đơn #${orderCode}. Quản trị viên/Kế toán đang đối soát sao kê ngân hàng 24/7 để phê duyệt!`,
-        type: "order",
-        link: `/dashboard/customer?tab=orders&order=${orderCode}`,
-      });
-      toast.info(`Đã báo chuyển khoản đơn #${orderCode}! Admin/Kế toán đang kiểm tra sao kê để phê duyệt.`);
-      setOrders((prev) =>
-        prev.map((o) => {
-          if (o.id !== orderCode) return o;
-          const d = getOrderStatusDetails("PENDING_PAYMENT", o.paymentMethod, o.createdAtRaw, o.paidAt, "PENDING_ADMIN_APPROVAL");
-          const updated: Order = {
-            ...o,
-            paymentRef: "PENDING_ADMIN_APPROVAL",
-            paymentStatusText: d.paymentStatusText,
-            paymentStatusColor: d.paymentStatusColor,
-          };
-          if (selectedOrder?.id === orderCode) {
-            setSelectedOrder(updated);
-          }
-          return updated;
-        })
-      );
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Không thể gửi thông báo chuyển khoản.";
-      toast.error(msg);
     } finally {
       setIsProcessingPayos(false);
     }
@@ -2187,27 +2140,13 @@ function CustomerDashboardContent() {
                             <>
                               <strong>Kho lạnh đang tạm giữ nông sản 30 phút</strong> (Còn{" "}
                               <strong className="text-amber-900 font-extrabold">{order.holdMinutesLeft || 30} phút</strong>).
-                              Vui lòng quét mã VietQR bên dưới hoặc ấn xác nhận nếu bạn vừa chuyển khoản!
+                              Vui lòng quét mã VietQR để hệ thống tự động xác nhận thanh toán!
                             </>
                           )}
                         </div>
                       </div>
-                      {!order.isHoldExpired && (
+                      {!order.isHoldExpired && (order.paymentMethod || "").toUpperCase() === "PAYOS" && (
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {order.paymentRef === "PENDING_ADMIN_APPROVAL" ? (
-                            <span className="px-3.5 py-1.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-xs border border-amber-300 flex items-center gap-1.5 shadow-2xs cursor-default">
-                              <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-                              Đang chờ Admin duyệt
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => handleQuickConfirmPaid(order.id)}
-                              disabled={isProcessingPayos}
-                              className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
-                            >
-                              ✓ Tôi đã chuyển khoản
-                            </button>
-                          )}
                           <button
                             onClick={() => handleOpenPayOS(order.id)}
                             className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
@@ -2379,7 +2318,17 @@ function CustomerDashboardContent() {
                       <div className="flex items-center gap-2.5">
                         <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-ping shrink-0" />
                         <span>
-                          <strong>Đơn hàng đang trên xe lạnh 4.2°C:</strong> Tài xế <strong>{order.driverName}</strong> ({order.driverPhone}) đang di chuyển tới bạn. Quý khách vui lòng để ý điện thoại và bấm nút <strong>[Đã nhận được hàng]</strong> bên dưới khi nhận nông sản.
+                          <strong>Đơn hàng đang trên xe lạnh 4.2°C:</strong> Tài xế <strong>{order.driverName}</strong> ({order.driverPhone}) đang di chuyển tới bạn.{" "}
+                          {(order.paymentMethod || "").toUpperCase() === "COD" ? (
+                            <>
+                              Vui lòng chuẩn bị{" "}
+                              <strong>{(order.total || 0).toLocaleString("vi-VN")} đ</strong> tiền mặt COD để thanh toán cho tài xế khi nhận hàng (tài xế sẽ chốt hoàn tất &amp; cộng điểm sau khi thu tiền).
+                            </>
+                          ) : (
+                            <>
+                              Quý khách vui lòng để ý điện thoại và bấm nút <strong>[Đã nhận được hàng]</strong> bên dưới khi nhận nông sản.
+                            </>
+                          )}
                         </span>
                       </div>
                     </div>
@@ -2422,18 +2371,20 @@ function CustomerDashboardContent() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       {/* VietQR Payment Button if PENDING_PAYMENT and not expired */}
-                      {order.status === "PENDING_PAYMENT" && !order.isHoldExpired && (
-                        <button
-                          onClick={() => handleOpenPayOS(order.id)}
-                          className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                        >
-                          <QrCode size={13} />
-                          <span>Quét mã VietQR</span>
-                        </button>
-                      )}
+                      {order.status === "PENDING_PAYMENT" &&
+                        !order.isHoldExpired &&
+                        (order.paymentMethod || "").toUpperCase() === "PAYOS" && (
+                          <button
+                            onClick={() => handleOpenPayOS(order.id)}
+                            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                          >
+                            <QrCode size={13} />
+                            <span>Quét mã VietQR</span>
+                          </button>
+                        )}
 
-                      {/* Confirm Received & Paid Button when SHIPPING */}
-                      {order.status === "SHIPPING" && (
+                      {/* Confirm Received Button only for pre-paid non-COD orders when SHIPPING */}
+                      {order.status === "SHIPPING" && (order.paymentMethod || "").toUpperCase() !== "COD" && (
                         <button
                           onClick={() => handleAdvanceOrderStep(order.id, "DELIVERED")}
                           disabled={isUpdatingOrderStatus}
@@ -3580,7 +3531,7 @@ function CustomerDashboardContent() {
                       : "Kho lạnh đang tạm khóa số lượng nông sản cho đơn của bạn để tránh hết hàng. Vui lòng hoàn tất quét mã VietQR để xuất kho ngay!"}
                   </p>
                 </div>
-                {!selectedOrder.isHoldExpired && (
+                {!selectedOrder.isHoldExpired && (selectedOrder.paymentMethod || "").toUpperCase() === "PAYOS" && (
                   <button
                     onClick={() => {
                       const code = selectedOrder.id;
@@ -3617,7 +3568,9 @@ function CustomerDashboardContent() {
                 <div className="pt-2 border-t border-emerald-200/70 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-emerald-900">
                     {selectedOrder.status === "SHIPPING"
-                      ? "Tài xế xe lạnh đã giao nông sản tới địa chỉ của bạn? Quý khách vui lòng kiểm tra và xác nhận:"
+                      ? (selectedOrder.paymentMethod || "").toUpperCase() === "COD"
+                        ? `Đơn tiền mặt (COD): Vui lòng thanh toán ${(selectedOrder.total || 0).toLocaleString("vi-VN")} đ cho tài xế khi nhận hàng; tài xế sẽ xác nhận đã giao & thu tiền để cộng điểm.`
+                        : "Tài xế xe lạnh đã giao nông sản tới địa chỉ của bạn? Quý khách vui lòng kiểm tra và xác nhận:"
                       : selectedOrder.status === "PENDING_PAYMENT"
                       ? "Đơn hàng đang chờ thanh toán VietQR (Hàng tạm giữ trong 30 phút):"
                       : ["CONFIRMED", "PAID", "PREPARING"].includes(selectedOrder.status)
@@ -3625,35 +3578,37 @@ function CustomerDashboardContent() {
                       : "Đơn hàng đã hoàn tất đối soát và lưu trữ dữ liệu chuỗi lạnh VietGAP:"}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
-                    {selectedOrder.status === "SHIPPING" && (
-                      <button
-                        onClick={() => handleAdvanceOrderStep(selectedOrder.id, "DELIVERED")}
-                        disabled={isUpdatingOrderStatus}
-                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        <CheckCircle2 size={14} />
-                        <span>
-                          ✅ Đã Nhận Được Hàng
-                          {(selectedOrder.paymentMethod || "").toUpperCase() === "COD"
-                            ? " & Xác Nhận Đã Thanh Toán COD"
-                            : ""}
+                    {selectedOrder.status === "SHIPPING" &&
+                      ((selectedOrder.paymentMethod || "").toUpperCase() === "COD" ? (
+                        <span className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold">
+                          ⏳ Chờ tài xế xác nhận đã giao &amp; thu tiền COD
                         </span>
-                      </button>
-                    )}
+                      ) : (
+                        <button
+                          onClick={() => handleAdvanceOrderStep(selectedOrder.id, "DELIVERED")}
+                          disabled={isUpdatingOrderStatus}
+                          className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 size={14} />
+                          <span>✅ Đã Nhận Được Hàng</span>
+                        </button>
+                      ))}
 
-                    {selectedOrder.status === "PENDING_PAYMENT" && !selectedOrder.isHoldExpired && (
-                      <button
-                        onClick={() => {
-                          const code = selectedOrder.id;
-                          setSelectedOrder(null);
-                          handleOpenPayOS(code);
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <QrCode size={13} />
-                        <span>Quét mã VietQR</span>
-                      </button>
-                    )}
+                    {selectedOrder.status === "PENDING_PAYMENT" &&
+                      !selectedOrder.isHoldExpired &&
+                      (selectedOrder.paymentMethod || "").toUpperCase() === "PAYOS" && (
+                        <button
+                          onClick={() => {
+                            const code = selectedOrder.id;
+                            setSelectedOrder(null);
+                            handleOpenPayOS(code);
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <QrCode size={13} />
+                          <span>Quét mã VietQR</span>
+                        </button>
+                      )}
 
                     {["PENDING_PAYMENT", "CONFIRMED", "PREPARING", "PAID"].includes(selectedOrder.status) && (
                       <button
@@ -3794,7 +3749,7 @@ function CustomerDashboardContent() {
                     <span>4. Khách hàng (Bạn)</span>
                   </div>
                   <p className="text-[11px] text-gray-600 leading-tight">
-                    Kiểm tra tem nhãn, bấm <strong>Đã nhận được hàng</strong>, thanh toán và đánh giá chất lượng nông sản.
+                    Kiểm tra tem nhãn, thanh toán COD trực tiếp cho tài xế (hoặc xác nhận đã nhận với đơn đã thanh toán online) và đánh giá chất lượng nông sản.
                   </p>
                   <span className="inline-block text-[10px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded">
                     Vai trò của bạn
@@ -4114,30 +4069,33 @@ function CustomerDashboardContent() {
                 Đóng
               </button>
 
-              {selectedOrder.status === "SHIPPING" && (
-                <button
-                  onClick={() => handleAdvanceOrderStep(selectedOrder.id, "DELIVERED")}
-                  disabled={isUpdatingOrderStatus}
-                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                >
-                  <CheckCircle2 size={13} />
-                  <span>Xác nhận đã nhận hàng</span>
-                </button>
-              )}
+              {selectedOrder.status === "SHIPPING" &&
+                (selectedOrder.paymentMethod || "").toUpperCase() !== "COD" && (
+                  <button
+                    onClick={() => handleAdvanceOrderStep(selectedOrder.id, "DELIVERED")}
+                    disabled={isUpdatingOrderStatus}
+                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 size={13} />
+                    <span>Xác nhận đã nhận hàng</span>
+                  </button>
+                )}
 
-              {selectedOrder.status === "PENDING_PAYMENT" && !selectedOrder.isHoldExpired && (
-                <button
-                  onClick={() => {
-                    const code = selectedOrder.id;
-                    setSelectedOrder(null);
-                    handleOpenPayOS(code);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <QrCode size={13} />
-                  <span>Quét mã VietQR</span>
-                </button>
-              )}
+              {selectedOrder.status === "PENDING_PAYMENT" &&
+                !selectedOrder.isHoldExpired &&
+                (selectedOrder.paymentMethod || "").toUpperCase() === "PAYOS" && (
+                  <button
+                    onClick={() => {
+                      const code = selectedOrder.id;
+                      setSelectedOrder(null);
+                      handleOpenPayOS(code);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <QrCode size={13} />
+                    <span>Quét mã VietQR</span>
+                  </button>
+                )}
 
               {(selectedOrder.status === "DELIVERED" || selectedOrder.status === "COMPLETED") && (
                 reviewedOrders[selectedOrder.id] ? (
@@ -4549,16 +4507,8 @@ function CustomerDashboardContent() {
                   QR
                 </span>
                 <div>
-                  <h3 className="font-bold text-gray-900 text-sm">
-                    {isDirectBankTransferData(payosData)
-                      ? `Chuyển Khoản Ngân Hàng #${payosData.orderCode}`
-                      : `Quét Mã VietQR Đơn #${payosData.orderCode}`}
-                  </h3>
-                  <p className="text-[11px] text-gray-400">
-                    {isDirectBankTransferData(payosData)
-                      ? "Chuyển khoản trực tiếp & báo Admin đối soát"
-                      : "Chuyển khoản Napas 24/7 tự động"}
-                  </p>
+                  <h3 className="font-bold text-gray-900 text-sm">Quét Mã VietQR Đơn #{payosData.orderCode}</h3>
+                  <p className="text-[11px] text-gray-400">Chuyển khoản Napas 24/7 tự động</p>
                 </div>
               </div>
               <button
@@ -4659,19 +4609,6 @@ function CustomerDashboardContent() {
                 >
                   <RefreshCw size={15} />
                   <span>Mua lại đơn này (Tạo mã QR mới)</span>
-                </button>
-              ) : isDirectBankTransferData(payosData) ? (
-                <button
-                  onClick={async () => {
-                    const code = payosData.orderCode;
-                    await handleQuickConfirmPaid(code);
-                    setShowPayosModal(false);
-                  }}
-                  disabled={isProcessingPayos}
-                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <Sparkles size={15} />
-                  {isProcessingPayos ? "Đang gửi xác nhận..." : "✓ Tôi đã chuyển khoản (Gửi Admin duyệt)"}
                 </button>
               ) : (
                 <button

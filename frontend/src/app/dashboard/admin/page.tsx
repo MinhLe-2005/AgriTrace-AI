@@ -2830,10 +2830,14 @@ function AdminPortalContent() {
               {(
                 [
                   { key: "ALL", label: "Tất cả" },
-                  {
-                    key: "PENDING_APPROVAL",
-                    label: `⚡ Chờ duyệt VietQR (${orders.filter((o) => o.status === "PENDING_PAYMENT" && o.paymentRef === "PENDING_ADMIN_APPROVAL").length})`,
-                  },
+                  ...(orders.some((o) => o.status === "PENDING_PAYMENT" && o.paymentRef === "PENDING_ADMIN_APPROVAL")
+                    ? [
+                        {
+                          key: "PENDING_APPROVAL",
+                          label: `⚡ Chờ duyệt CK (${orders.filter((o) => o.status === "PENDING_PAYMENT" && o.paymentRef === "PENDING_ADMIN_APPROVAL").length})`,
+                        } as const,
+                      ]
+                    : []),
                   { key: "CONFIRMED", label: "Chờ lấy hàng" },
                   { key: "SHIPPING", label: "Đang giao" },
                   { key: "DELIVERED", label: "Đã giao" },

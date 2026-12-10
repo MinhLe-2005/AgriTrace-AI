@@ -154,11 +154,11 @@ public class OrderController {
         String orderCode = generateOrderCode();
 
         String paymentMethod = req.getPaymentMethod() != null ? req.getPaymentMethod().trim().toUpperCase(java.util.Locale.ROOT) : "COD";
-        if (!Set.of("COD", "PAYOS", "BANK").contains(paymentMethod))
+        if (!Set.of("COD", "PAYOS").contains(paymentMethod))
             throw new IllegalArgumentException("Phương thức thanh toán chưa được hỗ trợ.");
         // Order lifecycle initial status based on payment method
         String initialStatus = "CONFIRMED";
-        if ("PAYOS".equals(paymentMethod) || "BANK".equals(paymentMethod)) {
+        if ("PAYOS".equals(paymentMethod)) {
             initialStatus = "PENDING_PAYMENT";
         }
 
@@ -325,6 +325,9 @@ public class OrderController {
             if (!isOwner || !"SHIPPING".equals(currentStatus) || !"DELIVERED".equals(newStatus)) {
                 throw new AccessDeniedException("Chỉ cho phép khách hàng xác nhận đã nhận đơn hàng đang giao của chính mình");
             }
+            if ("COD".equalsIgnoreCase(order.getPaymentMethod())) {
+                throw new AccessDeniedException("Đơn thanh toán tiền mặt (COD) cần Tài xế giao hàng hoặc Quản trị viên xác nhận đã thu tiền.");
+            }
         }
         if (!OrderStatusRules.KNOWN_STATUSES.contains(newStatus)) {
             throw new IllegalArgumentException("Trạng thái không hợp lệ: " + newStatus);
@@ -358,7 +361,9 @@ public class OrderController {
                 && order.getPaidAt() == null) {
             order.setPaidAt(LocalDateTime.now());
             if ("PENDING_ADMIN_APPROVAL".equals(order.getPaymentRef()) || order.getPaymentRef() == null) {
-                order.setPaymentRef("ADMIN_VERIFIED_VIETQR");
+                order.setPaymentRef("COD".equalsIgnoreCase(order.getPaymentMethod())
+                        ? "COD-PAID-" + order.getOrderCode()
+                        : "ADMIN_VERIFIED_VIETQR");
             }
         }
         Order saved = orderRepository.save(order);
