@@ -28,12 +28,22 @@ export type DistributorChatError = {
   retryAfterSeconds?: number | null;
 };
 
+export type DistributorChatTyping = {
+  shipmentCode: string;
+  senderEmail: string;
+  senderName: string;
+  senderRole: "ADMIN" | "DISTRIBUTOR";
+  isTyping: boolean;
+};
+
 type MessageHandler = (message: DistributorChatMessage) => void;
 type ErrorHandler = (error: DistributorChatError) => void;
+type TypingHandler = (typing: DistributorChatTyping) => void;
 
 type UseDistributorChatSocketOptions = {
   shipmentCode?: string | null;
   onMessageReceived?: MessageHandler;
+  onTypingReceived?: TypingHandler;
   onError?: ErrorHandler;
   enabled?: boolean;
 };
@@ -50,6 +60,10 @@ function cleanShipmentCode(value: string | null | undefined) {
 
 function destinationFor(shipmentCode: string) {
   return `/user/queue/distributor/chat/${cleanShipmentCode(shipmentCode)}`;
+}
+
+function typingDestinationFor(shipmentCode: string) {
+  return `${destinationFor(shipmentCode)}/typing`;
 }
 
 function parseMessage(frame: IMessage): DistributorChatMessage | null {
@@ -72,6 +86,16 @@ function parseError(frame: IMessage): DistributorChatError | null {
   }
 }
 
+function parseTyping(frame: IMessage): DistributorChatTyping | null {
+  try {
+    const raw = JSON.parse(frame.body) as DistributorChatTyping | { data?: DistributorChatTyping };
+    const typing = ("data" in raw && raw.data ? raw.data : raw) as DistributorChatTyping;
+    return typing?.shipmentCode && typing.senderEmail ? typing : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * One STOMP client for all Distributor/Admin chat screens. Subscription intent
  * survives reconnects, while physical STOMP subscriptions are recreated only
@@ -87,7 +111,9 @@ class DistributorChatSocketManager {
   private readonly stateListeners = new Set<(next: ChatConnectionState) => void>();
   private readonly errorListeners = new Set<ErrorHandler>();
   private readonly handlers = new Map<string, Map<symbol, MessageHandler>>();
+  private readonly typingHandlers = new Map<string, Map<symbol, TypingHandler>>();
   private readonly stompSubscriptions = new Map<string, StompSubscription>();
+  private readonly typingSubscriptions = new Map<string, StompSubscription>();
   private errorSubscription: StompSubscription | null = null;
 
   acquire(accessToken: string | undefined) {
@@ -143,6 +169,27 @@ class DistributorChatSocketManager {
     };
   }
 
+  subscribeTyping(shipmentCode: string, handler: TypingHandler) {
+    const destination = typingDestinationFor(shipmentCode);
+    if (!cleanShipmentCode(shipmentCode)) return () => undefined;
+    const key = Symbol(destination);
+    const destinationHandlers = this.typingHandlers.get(destination) ?? new Map<symbol, TypingHandler>();
+    destinationHandlers.set(key, handler);
+    this.typingHandlers.set(destination, destinationHandlers);
+    this.ensureTypingSubscription(destination);
+    this.connect();
+
+    return () => {
+      const currentHandlers = this.typingHandlers.get(destination);
+      if (!currentHandlers) return;
+      currentHandlers.delete(key);
+      if (currentHandlers.size > 0) return;
+      this.typingHandlers.delete(destination);
+      this.typingSubscriptions.get(destination)?.unsubscribe();
+      this.typingSubscriptions.delete(destination);
+    };
+  }
+
   publish(shipmentCode: string, payload: SendMessagePayload) {
     const code = cleanShipmentCode(shipmentCode);
     if (!code || !payload.clientMessageId || !this.client?.connected) return false;
@@ -154,6 +201,20 @@ class DistributorChatSocketManager {
       return true;
     } catch {
       this.setSnapshot({ status: "reconnecting", error: "Không thể gửi qua kết nối trực tiếp. Đang kết nối lại." });
+      return false;
+    }
+  }
+
+  publishTyping(shipmentCode: string, isTyping: boolean) {
+    const code = cleanShipmentCode(shipmentCode);
+    if (!code || !this.client?.connected) return false;
+    try {
+      this.client.publish({
+        destination: `/app/distributor/shipments/${code}/typing`,
+        body: JSON.stringify({ isTyping }),
+      });
+      return true;
+    } catch {
       return false;
     }
   }
@@ -175,6 +236,7 @@ class DistributorChatSocketManager {
         this.setSnapshot({ status: "connected", error: null });
         this.ensureErrorSubscription();
         this.handlers.forEach((_, destination) => this.ensureStompSubscription(destination));
+        this.typingHandlers.forEach((_, destination) => this.ensureTypingSubscription(destination));
       },
       onStompError: () => {
         if (!this.isCurrent(client, generation)) return;
@@ -188,6 +250,7 @@ class DistributorChatSocketManager {
         if (!this.isCurrent(client, generation)) return;
         this.errorSubscription = null;
         this.stompSubscriptions.clear();
+        this.typingSubscriptions.clear();
         this.setSnapshot({
           status: this.accessToken ? "reconnecting" : "disconnected",
           error: this.accessToken ? "Mất kết nối chat. Đang kết nối lại." : null,
@@ -208,6 +271,8 @@ class DistributorChatSocketManager {
     this.errorSubscription = null;
     this.stompSubscriptions.forEach((subscription) => subscription.unsubscribe());
     this.stompSubscriptions.clear();
+    this.typingSubscriptions.forEach((subscription) => subscription.unsubscribe());
+    this.typingSubscriptions.clear();
     const client = this.client;
     this.client = null;
     if (client?.active) void client.deactivate();
@@ -235,6 +300,18 @@ class DistributorChatSocketManager {
     );
   }
 
+  private ensureTypingSubscription(destination: string) {
+    if (!this.client?.connected || this.typingSubscriptions.has(destination)) return;
+    this.typingSubscriptions.set(
+      destination,
+      this.client.subscribe(destination, (frame) => {
+        const typing = parseTyping(frame);
+        if (!typing) return;
+        this.typingHandlers.get(destination)?.forEach((handler) => handler(typing));
+      })
+    );
+  }
+
   private isCurrent(client: Client, generation: number) {
     return this.client === client && this.generation === generation;
   }
@@ -258,14 +335,17 @@ if (typeof window !== "undefined") {
 export function useDistributorChatSocket({
   shipmentCode,
   onMessageReceived,
+  onTypingReceived,
   onError,
   enabled = true,
 }: UseDistributorChatSocketOptions = {}) {
   const onMessageRef = useRef(onMessageReceived);
+  const onTypingRef = useRef(onTypingReceived);
   const onErrorRef = useRef(onError);
   const ownedSubscriptionsRef = useRef(new Map<string, Set<() => void>>());
   const [connection, setConnection] = useState<ChatConnectionState>({ status: "disconnected", error: null });
   onMessageRef.current = onMessageReceived;
+  onTypingRef.current = onTypingReceived;
   onErrorRef.current = onError;
 
   useEffect(() => {
@@ -310,6 +390,11 @@ export function useDistributorChatSocket({
   }, [enabled, shipmentCode, subscribe]);
 
   useEffect(() => {
+    if (!enabled || !shipmentCode || !onTypingRef.current) return;
+    return socketManager.subscribeTyping(shipmentCode, (typing) => onTypingRef.current?.(typing));
+  }, [enabled, shipmentCode]);
+
+  useEffect(() => {
     const ownedSubscriptions = ownedSubscriptionsRef.current;
     return () => {
       ownedSubscriptions.forEach((cleanups) => cleanups.forEach((cleanup) => cleanup()));
@@ -320,6 +405,37 @@ export function useDistributorChatSocket({
   const publish = useCallback(
     (code: string, payload: SendMessagePayload) => socketManager.publish(code, payload),
     []
+  );
+
+  const typingActiveRef = useRef(false);
+  const typingTimerRef = useRef<number | null>(null);
+  const sendTyping = useCallback((code: string, isTyping: boolean) => {
+    const cleanCode = cleanShipmentCode(code);
+    if (!cleanCode) return;
+    if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current);
+    if (typingActiveRef.current !== isTyping) {
+      typingActiveRef.current = isTyping;
+      socketManager.publishTyping(cleanCode, isTyping);
+    }
+    if (isTyping) {
+      typingTimerRef.current = window.setTimeout(() => {
+        typingActiveRef.current = false;
+        typingTimerRef.current = null;
+        socketManager.publishTyping(cleanCode, false);
+      }, 2_800);
+    } else {
+      typingTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current);
+      if (typingActiveRef.current && shipmentCode) socketManager.publishTyping(shipmentCode, false);
+      typingActiveRef.current = false;
+      typingTimerRef.current = null;
+    },
+    [shipmentCode]
   );
 
   const connectionLabel =
@@ -337,6 +453,7 @@ export function useDistributorChatSocket({
     connectionError: connection.error,
     connectionLabel,
     publish,
+    sendTyping,
     subscribe,
     unsubscribe,
   };

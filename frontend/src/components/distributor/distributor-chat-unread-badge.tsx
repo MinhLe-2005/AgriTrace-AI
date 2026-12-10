@@ -1,22 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { subscribeToDistributorChanges, type DistributorRealtimeEvent } from "@/features/distributor/realtime";
-import type { ShipmentConversation } from "@/features/distributor/chat-types";
+import { setDistributorChatUnreadCount, useDistributorChatUnreadCount } from "@/features/distributor/distributor-chat-unread-store";
 import { distributorChatService } from "@/services/distributor-chat.service";
-
-function totalUnread(conversations: ShipmentConversation[]) {
-  return conversations.reduce((total, conversation) => total + conversation.unreadCount, 0);
-}
 
 /** Keeps the sidebar count fresh without creating another STOMP client. */
 export function DistributorChatUnreadBadge() {
-  const [conversations, setConversations] = useState<ShipmentConversation[]>([]);
+  const unread = useDistributorChatUnreadCount();
   const refreshTimer = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      setConversations(await distributorChatService.getInbox());
+      const conversations = await distributorChatService.getInbox();
+      setDistributorChatUnreadCount(
+        conversations.reduce((total, conversation) => total + conversation.unreadCount, 0)
+      );
     } catch {
       // A temporary badge failure must never interrupt the dashboard shell.
     }
@@ -48,7 +47,6 @@ export function DistributorChatUnreadBadge() {
     };
   }, [handleRealtimeEvent, refresh]);
 
-  const unread = totalUnread(conversations);
   if (unread === 0) return null;
   return (
     <span

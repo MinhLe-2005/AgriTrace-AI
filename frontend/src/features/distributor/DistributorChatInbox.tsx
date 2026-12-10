@@ -17,6 +17,7 @@ const SEARCH_DEBOUNCE_MS = 280;
 type DistributorChatInboxProps = {
   selectedShipmentCode?: string | null;
   onConversationSelect?: (conversation: ShipmentConversation) => void;
+  onConversationsChange?: (conversations: ShipmentConversation[]) => void;
   shipmentHref?: (shipmentCode: string) => string;
 };
 
@@ -69,6 +70,7 @@ function ConversationContent({ conversation }: { conversation: ShipmentConversat
 export function DistributorChatInbox({
   selectedShipmentCode,
   onConversationSelect,
+  onConversationsChange,
   shipmentHref = (shipmentCode) => `/dashboard/distributor/shipments/${encodeURIComponent(shipmentCode)}`,
 }: DistributorChatInboxProps) {
   const [conversations, setConversations] = useState<ShipmentConversation[]>([]);
@@ -89,7 +91,9 @@ export function DistributorChatInbox({
         q: query.trim() || undefined,
         unreadOnly: unreadOnly || undefined,
       });
-      setConversations(orderByLatestMessage(response));
+      const sorted = orderByLatestMessage(response);
+      setConversations(sorted);
+      onConversationsChange?.(sorted);
       setError(null);
     } catch {
       setError("Không thể tải hộp thư vận chuyển. Vui lòng thử lại.");
@@ -97,7 +101,7 @@ export function DistributorChatInbox({
       setLoading(false);
       setRefreshing(false);
     }
-  }, [query, unreadOnly]);
+  }, [onConversationsChange, query, unreadOnly]);
 
   const scheduleRefresh = useCallback(() => {
     if (refreshTimer.current) return;

@@ -4,6 +4,7 @@ import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.distributor.CreateDistributorChatMessageRequest;
 import com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse;
 import com.example.myfullstackapp.dto.distributor.DistributorChatErrorResponse;
+import com.example.myfullstackapp.dto.distributor.DistributorChatTypingRequest;
 import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesReadRequest;
 import com.example.myfullstackapp.exception.DistributorChatRateLimitException;
 import com.example.myfullstackapp.exception.ConflictException;
@@ -16,6 +17,7 @@ import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.annotation.SendToUser;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -33,6 +35,7 @@ import java.util.List;
 @Slf4j
 public class DistributorShipmentChatController {
     private final DistributorShipmentChatService chatService;
+    private final SimpMessagingTemplate messagingTemplate;
 
     @GetMapping
     public ApiResponse<List<DistributorChatMessageResponse>> history(@PathVariable String shipmentCode, Authentication authentication) {
@@ -66,6 +69,31 @@ public class DistributorShipmentChatController {
             throw new AccessDeniedException("Chỉ Admin hoặc Distributor có thể trao đổi chuyến hàng");
         }
         send(shipmentCode, request, authentication, "stomp");
+    }
+
+    @MessageMapping("/distributor/shipments/{shipmentCode}/typing")
+    public void typingWebSocket(@DestinationVariable String shipmentCode,
+                                @Payload DistributorChatTypingRequest request,
+                                Principal principal) {
+        if (!(principal instanceof Authentication authentication)) {
+            log.warn("distributor_chat_typing_rejected reason=unauthenticated");
+            throw new AccessDeniedException("WebSocket chưa được xác thực");
+        }
+        if (!isAdmin(authentication) && !isDistributor(authentication)) {
+            log.warn("distributor_chat_typing_rejected actor={} reason=invalid_role", authentication.getName());
+            throw new AccessDeniedException("Chỉ Admin hoặc Distributor có thể trao đổi chuyến hàng");
+        }
+        // Typing is deliberately best-effort. It must never reach the shared
+        // chat error queue and falsely mark a pending message as failed.
+        try {
+            var dispatch = chatService.typingDispatch(shipmentCode, actor(authentication), isAdmin(authentication), request.isTyping());
+            String destination = "/queue/distributor/chat/" + dispatch.signal().shipmentCode() + "/typing";
+            dispatch.recipientEmails().stream().distinct().forEach(recipient ->
+                    messagingTemplate.convertAndSendToUser(recipient, destination, dispatch.signal()));
+        } catch (RuntimeException exception) {
+            log.debug("distributor_chat_typing_dropped actor={} shipment={} failure={}", authentication.getName(),
+                    shipmentCode == null ? "" : shipmentCode.trim(), exception.getClass().getSimpleName());
+        }
     }
 
     private DistributorChatMessageResponse send(String shipmentCode, CreateDistributorChatMessageRequest request,

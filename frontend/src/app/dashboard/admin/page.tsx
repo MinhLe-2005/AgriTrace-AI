@@ -47,6 +47,7 @@ import { AdminPageHeader, AdminStatCard } from "@/features/admin/admin-ui";
 import { AdminRevenueDashboard } from "@/features/admin/AdminRevenueDashboard";
 import { AdminMessagesPanel } from "@/features/order-chat/AdminMessagesPanel";
 import { AdminTransportChatPanel } from "@/features/distributor/AdminTransportChatPanel";
+import { useDistributorChatUnreadCount } from "@/features/distributor/distributor-chat-unread-store";
 import { useUsers } from "@/hooks/use-users";
 import { useVerificationMutations, useVerifications } from "@/hooks/use-verifications";
 import { getApiErrorMessage } from "@/lib/api";
@@ -101,6 +102,7 @@ function AdminPortalContent() {
   const tabParam = searchParams.get("tab") as AdminTab | null;
   const orderParam = searchParams.get("order");
   const activeTab: AdminTab = tabParam && ADMIN_TABS.includes(tabParam) ? tabParam : "verifications";
+  const transportUnreadCount = useDistributorChatUnreadCount();
 
   // Member 1: Users & Verifications Hooks
   const users = useUsers();
@@ -1130,7 +1132,7 @@ function AdminPortalContent() {
     { key: "certs" as const, label: "Duyệt Chứng Nhận", icon: Award, badge: pendingCertsCount },
     { key: "orders" as const, label: "Đơn Hàng", icon: ShoppingBag, badge: orders.length },
     { key: "messages" as const, label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, badge: pendingSupportCount },
-    { key: "transport-messages" as const, label: "Trao Đổi Vận Chuyển", icon: Truck, badge: "Live" },
+    { key: "transport-messages" as const, label: "Trao Đổi Vận Chuyển", icon: Truck, badge: transportUnreadCount },
     { key: "vouchers" as const, label: "Voucher", icon: Ticket, badge: vouchers.length },
     { key: "loyalty" as const, label: "Hội Viên AgriClub", icon: Crown, badge: members.length },
     { key: "events" as const, label: "Sự Kiện & Mùa Vụ", icon: CalendarDays, badge: campaigns.length },
