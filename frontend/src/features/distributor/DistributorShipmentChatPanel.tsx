@@ -29,9 +29,9 @@ function newClientMessageId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function senderLabel(message: DistributorChatMessage, myEmail?: string) {
+function senderLabel(message: DistributorChatMessage, myEmail?: string, myRoleLabel = "Nhà phân phối") {
   const mine = Boolean(myEmail && message.senderEmail.toLowerCase() === myEmail.toLowerCase());
-  if (mine) return "Bạn · Nhà phân phối";
+  if (mine) return `Bạn · ${myRoleLabel}`;
   return `${message.senderRole === "ADMIN" ? "Quản trị viên" : "Nhà phân phối"} · ${message.senderName}`;
 }
 
@@ -42,6 +42,9 @@ function senderLabel(message: DistributorChatMessage, myEmail?: string) {
  */
 export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: string }) {
   const user = useAuthStore((state) => state.user);
+  const myRoleLabel = user?.roles?.some((role) => ["ADMIN", "ROLE_ADMIN"].includes(String(role)))
+    ? "Quản trị viên"
+    : "Nhà phân phối";
   const [messages, setMessages] = useState<DistributorChatMessage[]>([]);
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [input, setInput] = useState("");
@@ -211,7 +214,7 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
               const mine = Boolean(user?.email && message.senderEmail.toLowerCase() === user.email.toLowerCase());
               return (
                 <article key={message.id} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
-                  <p className="mb-1 px-1 text-[10px] text-gray-500">{senderLabel(message, user?.email)} · {shipmentDate(message.sentAt)}</p>
+                  <p className="mb-1 px-1 text-[10px] text-gray-500">{senderLabel(message, user?.email, myRoleLabel)} · {shipmentDate(message.sentAt)}</p>
                   <div className={`max-w-[85%] rounded-2xl px-3 py-2 leading-relaxed ${mine ? "rounded-br-sm bg-amber-800 text-white" : "rounded-bl-sm border border-gray-200 bg-white text-gray-800"}`}>
                     <p className="whitespace-pre-wrap break-words">{message.content}</p>
                   </div>
@@ -220,7 +223,7 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
             })}
             {pending.map((message) => (
               <article key={message.clientMessageId} className="flex flex-col items-end">
-                <p className="mb-1 px-1 text-[10px] text-gray-500">Bạn · Nhà phân phối · {shipmentDate(message.sentAt)}</p>
+                <p className="mb-1 px-1 text-[10px] text-gray-500">Bạn · {myRoleLabel} · {shipmentDate(message.sentAt)}</p>
                 <div className={`max-w-[85%] rounded-2xl rounded-br-sm px-3 py-2 leading-relaxed ${message.status === "failed" ? "border border-rose-200 bg-rose-50 text-rose-900" : "bg-amber-200 text-amber-950"}`}>
                   <p className="whitespace-pre-wrap break-words">{message.content}</p>
                   <p className="mt-1 flex items-center justify-end gap-1 text-[10px] font-semibold">

@@ -2,6 +2,13 @@ import { useAuthStore } from "@/stores/auth-store";
 
 const STREAM_RETRY_MS = 1_000;
 
+export type DistributorRealtimeEvent = {
+  name: "shipment-change" | "notification";
+  notificationType?: string;
+  referenceCode?: string;
+  payload: unknown;
+};
+
 function streamUrl() {
   const baseUrl =
     process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api/v1";
@@ -12,7 +19,32 @@ function streamUrl() {
  * Uses an authenticated SSE connection rather than a timed refresh. The API
  * sends a message only after its shipment transaction has committed.
  */
-export function subscribeToDistributorChanges(onChange: () => void) {
+function parseEventData(block: string): unknown {
+  const data = block
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice("data:".length).trimStart())
+    .join("\n");
+  if (!data) return undefined;
+  try {
+    return JSON.parse(data) as unknown;
+  } catch {
+    return data;
+  }
+}
+
+function notificationDetails(payload: unknown) {
+  if (!payload || typeof payload !== "object") return {};
+  const notification = payload as { type?: unknown; referenceCode?: unknown };
+  return {
+    notificationType: typeof notification.type === "string" ? notification.type : undefined,
+    referenceCode: typeof notification.referenceCode === "string" ? notification.referenceCode : undefined,
+  };
+}
+
+export function subscribeToDistributorChanges(
+  onChange: (event: DistributorRealtimeEvent) => void
+) {
   let active = true;
   let controller: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -44,7 +76,10 @@ export function subscribeToDistributorChanges(onChange: () => void) {
         buffer = messages.pop() ?? "";
         for (const message of messages) {
           const eventName = message.match(/^event:\s*(.+)$/m)?.[1]?.trim();
-          if (eventName === "shipment-change" || eventName === "notification") onChange();
+          if (eventName !== "shipment-change" && eventName !== "notification") continue;
+          const payload = parseEventData(message);
+          const details = eventName === "notification" ? notificationDetails(payload) : {};
+          onChange({ name: eventName, payload, ...details });
         }
       }
     } catch (error) {
