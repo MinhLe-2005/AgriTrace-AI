@@ -450,7 +450,12 @@ function normalizeTransportStatus(
   raw?: string | null
 ): "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" | "Đã nhập một phần" {
   const lower = (raw || "").trim().toLowerCase();
-  if (lower.includes("đang vận chuyển") || lower.includes("đang giao") || lower.includes("chờ tiếp nhận")) {
+  if (
+    lower.includes("đang vận chuyển") ||
+    lower.includes("đang giao") ||
+    lower.includes("chờ tiếp nhận") ||
+    lower.includes("đã giao đến kho")
+  ) {
     return "Đang vận chuyển";
   }
   if (lower.includes("đã nhập một phần")) return "Đã nhập một phần";
