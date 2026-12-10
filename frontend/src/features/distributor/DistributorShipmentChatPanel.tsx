@@ -9,7 +9,7 @@ import {
   distributorChatService,
 } from "@/services/distributor-chat.service";
 import type { DistributorChatMessage, SendMessagePayload } from "@/features/distributor/chat-types";
-import { useDistributorChatSocket } from "@/features/distributor/useDistributorChatSocket";
+import { useDistributorChatSocket, type DistributorChatError } from "@/features/distributor/useDistributorChatSocket";
 import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 
@@ -53,8 +53,30 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
   const [submitting, setSubmitting] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const confirmationTimers = useRef(new Map<string, number>());
+  const markPendingFailed = useCallback((clientMessageId: string, error: string) => {
+    const timer = confirmationTimers.current.get(clientMessageId);
+    if (timer !== undefined) window.clearTimeout(timer);
+    confirmationTimers.current.delete(clientMessageId);
+    setPending((current) => current.map((item) => (
+      item.clientMessageId === clientMessageId ? { ...item, status: "failed", error } : item
+    )));
+  }, []);
+  const handleSocketError = useCallback((chatError: DistributorChatError) => {
+    setPending((current) => {
+      const active = [...current].reverse().find((item) => item.status === "sending");
+      if (!active) return current;
+      const timer = confirmationTimers.current.get(active.clientMessageId);
+      if (timer !== undefined) window.clearTimeout(timer);
+      confirmationTimers.current.delete(active.clientMessageId);
+      const retryHint = chatError.retryAfterSeconds ? ` Thử lại sau ${chatError.retryAfterSeconds} giây.` : "";
+      return current.map((item) => item.clientMessageId === active.clientMessageId
+        ? { ...item, status: "failed", error: `${chatError.message}${retryHint}` }
+        : item);
+    });
+  }, []);
   const { connected, connectionLabel, connectionStatus, publish } = useDistributorChatSocket({
     shipmentCode,
+    onError: handleSocketError,
     onMessageReceived: (incoming) => {
       setMessages((current) => mergeDistributorChatMessages(current, incoming));
       if (incoming.clientMessageId) {
@@ -110,13 +132,6 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
     },
     []
   );
-
-  const markPendingFailed = useCallback((clientMessageId: string, error: string) => {
-    confirmationTimers.current.delete(clientMessageId);
-    setPending((current) => current.map((item) => (
-      item.clientMessageId === clientMessageId ? { ...item, status: "failed", error } : item
-    )));
-  }, []);
 
   const awaitConfirmation = useCallback((payload: SendMessagePayload, recoverFromHistory = false) => {
     const timer = window.setTimeout(() => {
