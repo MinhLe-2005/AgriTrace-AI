@@ -970,6 +970,12 @@ function FarmerPortalContent() {
   const [isSubmittingLog, setIsSubmittingLog] = useState(false);
   const [selectedFarmForLog, setSelectedFarmForLog] = useState("NT-DT-02");
   const [selectedBatchForLog, setSelectedBatchForLog] = useState("XC-2026-02");
+  // Khóa sẵn cây & lô khi bấm "+ Thêm ghi chép cho cây này" trên từng thẻ cây
+  const [lockedLogTarget, setLockedLogTarget] = useState<{
+    farmName: string;
+    cropName: string;
+    batchCode: string;
+  } | null>(null);
   const [logDate, setLogDate] = useState("2026-11-12");
   const [logStage, setLogStage] = useState<FarmingLogItem["stage"]>("Bón phân");
   const [logAction, setLogAction] = useState("");
@@ -978,7 +984,8 @@ function FarmerPortalContent() {
   const [logProofImage, setLogProofImage] = useState("");
   const [logProofFileName, setLogProofFileName] = useState("");
   const [selectedLogFarm, setSelectedLogFarm] = useState<string>("ALL");
-  const [selectedLogBatch, setSelectedLogBatch] = useState<string>("ALL");
+  // Tab phân tách nhật ký cây đang canh tác và cây đã thu hoạch / đóng thùng hoàn tất
+  const [logStatusSubTab, setLogStatusSubTab] = useState<"active" | "completed">("active");
 
   // =========================================================================
   // 4. DỮ LIỆU SẢN PHẨM NÔNG NGHIỆP
@@ -1965,14 +1972,22 @@ function FarmerPortalContent() {
     }
   };
 
-  const openCreateLogModal = (farmCode?: string, batchCode?: string) => {
+  const openCreateLogModal = (farmCode?: string, batchCode?: string, cropName?: string) => {
     const defaultFarm = visibleFarms[0]?.code || "NT-DL-01";
     const initialFarm =
       farmCode || (selectedLogFarm !== "ALL" && visibleFarms.some((f) => f.code === selectedLogFarm) ? selectedLogFarm : defaultFarm);
     setSelectedFarmForLog(initialFarm);
     if (batchCode) {
       setSelectedBatchForLog(batchCode);
+      const matchedFarm = visibleFarms.find((f) => f.code === initialFarm);
+      const matchedBatch = visibleBatches.find((b) => b.code === batchCode);
+      setLockedLogTarget({
+        farmName: matchedFarm ? `${matchedFarm.name} (${matchedFarm.code})` : initialFarm,
+        cropName: cropName || matchedBatch?.product || `Lô ${batchCode}`,
+        batchCode,
+      });
     } else {
+      setLockedLogTarget(null);
       const matchingBatches = visibleBatches.filter((b) => b.farmCode === initialFarm);
       setSelectedBatchForLog(matchingBatches[0]?.code || "");
     }
@@ -3293,10 +3308,7 @@ function FarmerPortalContent() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                setSelectedLogFarm("ALL");
-                setSelectedLogBatch("ALL");
-              }}
+              onClick={() => setSelectedLogFarm("ALL")}
               className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
                 selectedLogFarm === "ALL"
                   ? "bg-emerald-700 text-white shadow-xs"
@@ -3324,10 +3336,7 @@ function FarmerPortalContent() {
                 <button
                   key={farm.id}
                   type="button"
-                  onClick={() => {
-                    setSelectedLogFarm(farm.code);
-                    setSelectedLogBatch("ALL");
-                  }}
+                  onClick={() => setSelectedLogFarm(farm.code)}
                   className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
                     active
                       ? "bg-emerald-700 text-white shadow-xs"
@@ -3387,67 +3396,81 @@ function FarmerPortalContent() {
                 if (da !== db) return da - db;
                 return a.id.localeCompare(b.id);
               });
-              const hasHarvested = sortedLogs.some(
-                (l) => normalizeLogStageMeta(l.stage).label === "Thu hoạch"
-              );
-              return { ...group, logs: sortedLogs, hasHarvested };
+              const hasHarvested = sortedLogs.some((l) => {
+                const stageMeta = normalizeLogStageMeta(l.stage);
+                const text = `${l.stage || ""} ${l.action || ""} ${l.notes || ""}`.toLowerCase();
+                return (
+                  stageMeta.label === "Thu hoạch" ||
+                  text.includes("thu hoạch") ||
+                  text.includes("thu hoach") ||
+                  text.includes("đóng thùng") ||
+                  text.includes("dong thung")
+                );
+              });
+              const matchedBatch = visibleBatches.find((b) => b.code === group.batchCode);
+              const isCompleted =
+                hasHarvested || matchedBatch?.status === "Đang lưu kho lạnh";
+              return { ...group, logs: sortedLogs, hasHarvested, isCompleted };
             });
 
-            const filteredGroups =
-              selectedLogBatch === "ALL"
-                ? allGroups
-                : allGroups.filter((g) => g.batchCode === selectedLogBatch);
+            const activeGroups = allGroups.filter((g) => !g.isCompleted);
+            const completedGroups = allGroups.filter((g) => g.isCompleted);
+            const filteredGroups = logStatusSubTab === "active" ? activeGroups : completedGroups;
 
             return (
               <div className="space-y-4">
-                {allGroups.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="text-gray-500 font-semibold shrink-0 mr-1 flex items-center gap-1">
-                      <Sprout size={13} className="text-emerald-700" /> Chốt theo Cây / Lô:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedLogBatch("ALL")}
-                      className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                        selectedLogBatch === "ALL"
-                          ? "bg-emerald-900 text-white shadow-xs"
-                          : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"
+                {/* 2 Sub-tab tách riêng cây đang canh tác và cây đã thu hoạch / đóng thùng hoàn tất */}
+                <div className="inline-flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-gray-200 shadow-2xs text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setLogStatusSubTab("active")}
+                    className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer transition-all flex items-center gap-1.5 ${
+                      logStatusSubTab === "active"
+                        ? "bg-emerald-800 text-white shadow-xs"
+                        : "text-gray-600 hover:bg-gray-50"
+                    }`}
+                  >
+                    <Sprout size={13} />
+                    <span>Đang canh tác</span>
+                    <span
+                      className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
+                        logStatusSubTab === "active" ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
                       }`}
                     >
-                      <span>Tất cả cây ({allGroups.length} lô)</span>
-                    </button>
-                    {allGroups.map((g) => {
-                      const active = selectedLogBatch === g.batchCode;
-                      return (
-                        <button
-                          key={g.batchCode}
-                          type="button"
-                          onClick={() => setSelectedLogBatch(g.batchCode)}
-                          className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                            active
-                              ? "bg-emerald-900 text-white shadow-xs"
-                              : "bg-white text-gray-700 border border-gray-200 hover:bg-gray-50"
-                          }`}
-                        >
-                          <Sprout size={12} className={active ? "text-emerald-300" : "text-emerald-600"} />
-                          <span>{g.cropName}</span>
-                          <span
-                            className={`font-mono text-[10px] px-1.5 py-0.2 rounded ${
-                              active ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
-                            }`}
-                          >
-                            {g.batchCode} ({g.logs.length})
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                      {activeGroups.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogStatusSubTab("completed")}
+                    className={`px-3.5 py-1.5 rounded-xl font-bold cursor-pointer transition-all flex items-center gap-1.5 ${
+                      logStatusSubTab === "completed"
+                        ? "bg-emerald-800 text-white shadow-xs"
+                        : "text-gray-600 hover:bg-gray-50"
+                    }`}
+                  >
+                    <CheckCircle2 size={13} />
+                    <span>Đã thu hoạch / Hoàn tất</span>
+                    <span
+                      className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
+                        logStatusSubTab === "completed" ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
+                      }`}
+                    >
+                      {completedGroups.length}
+                    </span>
+                  </button>
+                </div>
 
                 {filteredGroups.length === 0 ? (
                   <div className="bg-white p-10 rounded-2xl border border-gray-200 shadow-xs text-center text-gray-400 text-xs">
-                    Chưa có ghi chép nhật ký nào cho lựa chọn này. Hãy bấm{" "}
-                    <strong>&quot;Thêm Ghi Chép Mới&quot;</strong> để ghi nhận!
+                    {logStatusSubTab === "active" ? (
+                      <>
+                        Hiện chưa có cây/lô nào đang canh tác. Hãy bấm{" "}
+                        <strong>&quot;Thêm Ghi Chép Mới&quot;</strong> để ghi nhận!
+                      </>
+                    ) : (
+                      <>Chưa có nhật ký cây/lô nào đã chốt thu hoạch hoặc đóng thùng.</>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -3505,7 +3528,7 @@ function FarmerPortalContent() {
 
                           <button
                             type="button"
-                            onClick={() => openCreateLogModal(group.farmCode, group.batchCode)}
+                            onClick={() => openCreateLogModal(group.farmCode, group.batchCode, group.cropName)}
                             className="px-3 py-1.5 bg-white hover:bg-emerald-700 text-emerald-800 hover:text-white border border-emerald-300 font-bold text-xs rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 self-start lg:self-center shadow-2xs"
                           >
                             <Plus size={14} /> Thêm ghi chép cho cây này
@@ -6275,7 +6298,11 @@ function FarmerPortalContent() {
             <div className="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <FileText size={18} className="text-emerald-400" />
-                <h3 className="text-sm font-bold">Ghi Nhật Ký Canh Tác Lô Hàng</h3>
+                <h3 className="text-sm font-bold">
+                  {lockedLogTarget
+                    ? `Thêm Ghi Chép: ${lockedLogTarget.cropName}`
+                    : "Ghi Nhật Ký Canh Tác Lô Hàng"}
+                </h3>
               </div>
               <button onClick={() => setIsLogModalOpen(false)} className="text-emerald-300 hover:text-white cursor-pointer">
                 <X size={18} />
@@ -6283,68 +6310,96 @@ function FarmerPortalContent() {
             </div>
 
             <form onSubmit={handleCreateLog} className="p-6 space-y-4 text-xs">
-              {/* Bước 1: Chọn Nông Trại */}
-              <div>
-                <label className="block text-gray-700 font-bold mb-1">
-                  1. Nông Trại Canh Tác *
-                </label>
-                <select
-                  value={selectedFarmForLog}
-                  onChange={(e) => {
-                    const nextFarm = e.target.value;
-                    setSelectedFarmForLog(nextFarm);
-                    const matching = visibleBatches.filter((b) => b.farmCode === nextFarm);
-                    if (matching.length > 0) {
-                      setSelectedBatchForLog(matching[0].code);
-                    } else {
-                      setSelectedBatchForLog("");
-                    }
-                  }}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white font-bold text-gray-800"
-                >
-                  {visibleFarms.map((f) => (
-                    <option key={f.id} value={f.code}>
-                      🏡 {f.name} ({f.code}) - {f.province}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Bước 2: Chọn Lô Thu Hoạch Thuộc Nông Trại Đó */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">
-                    2. Lô Thu Hoạch Thuộc Nông Trại *
-                  </label>
-                  <select
-                    value={selectedBatchForLog}
-                    onChange={(e) => setSelectedBatchForLog(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white font-mono font-bold text-emerald-800"
-                    required
-                  >
-                    {visibleBatches
-                      .filter((b) => b.farmCode === selectedFarmForLog)
-                      .map((b) => (
-                        <option key={b.code} value={b.code}>
-                          Lô {b.code} ({b.product})
+              {lockedLogTarget ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+                    <div className="text-[11px] font-bold text-emerald-800">
+                      Cây trồng & Lô đã khóa
+                    </div>
+                    <div className="font-extrabold text-gray-900 text-xs">
+                      🌱 {lockedLogTarget.cropName}
+                    </div>
+                    <div className="text-[11px] text-gray-600">
+                      🏡 {lockedLogTarget.farmName} · <span className="font-mono font-bold text-emerald-800">{lockedLogTarget.batchCode}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">Ngày thực hiện *</label>
+                    <input
+                      type="date"
+                      value={logDate}
+                      onChange={(e) => setLogDate(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl font-semibold"
+                      required
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Bước 1: Chọn Nông Trại */}
+                  <div>
+                    <label className="block text-gray-700 font-bold mb-1">
+                      1. Nông Trại Canh Tác *
+                    </label>
+                    <select
+                      value={selectedFarmForLog}
+                      onChange={(e) => {
+                        const nextFarm = e.target.value;
+                        setSelectedFarmForLog(nextFarm);
+                        const matching = visibleBatches.filter((b) => b.farmCode === nextFarm);
+                        if (matching.length > 0) {
+                          setSelectedBatchForLog(matching[0].code);
+                        } else {
+                          setSelectedBatchForLog("");
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white font-bold text-gray-800"
+                    >
+                      {visibleFarms.map((f) => (
+                        <option key={f.id} value={f.code}>
+                          🏡 {f.name} ({f.code}) - {f.province}
                         </option>
                       ))}
-                    {visibleBatches.filter((b) => b.farmCode === selectedFarmForLog).length === 0 && (
-                      <option value="">Chưa có lô cho nông trại này</option>
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">3. Ngày thực hiện *</label>
-                  <input
-                    type="date"
-                    value={logDate}
-                    onChange={(e) => setLogDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl font-semibold"
-                    required
-                  />
-                </div>
-              </div>
+                    </select>
+                  </div>
+
+                  {/* Bước 2: Chọn Lô Thu Hoạch Thuộc Nông Trại Đó */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-gray-700 font-bold mb-1">
+                        2. Lô Thu Hoạch Thuộc Nông Trại *
+                      </label>
+                      <select
+                        value={selectedBatchForLog}
+                        onChange={(e) => setSelectedBatchForLog(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white font-mono font-bold text-emerald-800"
+                        required
+                      >
+                        {visibleBatches
+                          .filter((b) => b.farmCode === selectedFarmForLog)
+                          .map((b) => (
+                            <option key={b.code} value={b.code}>
+                              Lô {b.code} ({b.product})
+                            </option>
+                          ))}
+                        {visibleBatches.filter((b) => b.farmCode === selectedFarmForLog).length === 0 && (
+                          <option value="">Chưa có lô cho nông trại này</option>
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 font-bold mb-1">3. Ngày thực hiện *</label>
+                      <input
+                        type="date"
+                        value={logDate}
+                        onChange={(e) => setLogDate(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-xl font-semibold"
+                        required
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="block text-gray-700 font-bold mb-1">4. Giai đoạn chăm sóc</label>
