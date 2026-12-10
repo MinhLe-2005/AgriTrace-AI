@@ -249,6 +249,26 @@ class DistributorShipmentChatServiceTest {
         assertEquals(clientMessageId, response.clientMessageId());
     }
 
+    @Test
+    void typingDispatchUsesAuthorizedRecipientsWithoutPersistingAnything() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users,
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        User admin = User.builder().email("admin@example.com").fullName("Admin").build();
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(users.findByEmailIgnoreCase("admin@example.com")).thenReturn(Optional.of(admin));
+
+        var dispatch = service.typingDispatch("SHIP-10", "admin@example.com", true, true);
+
+        assertEquals("ADMIN", dispatch.signal().senderRole());
+        assertEquals(List.of("driver@example.com"), dispatch.recipientEmails());
+        verifyNoInteractions(messages, reads);
+    }
+
     private DistributorShipmentMessage incomingMessage(String shipmentCode, String senderEmail) {
         return DistributorShipmentMessage.builder().id(UUID.randomUUID()).shipmentCode(shipmentCode)
                 .senderId(UUID.randomUUID()).senderEmail(senderEmail).senderName("Admin")

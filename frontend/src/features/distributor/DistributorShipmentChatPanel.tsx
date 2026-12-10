@@ -59,6 +59,7 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
   const scrollRef = useRef<HTMLDivElement>(null);
   const confirmationTimers = useRef(new Map<string, number>());
   const typingExpiryTimer = useRef<number | null>(null);
+  const hadLiveConnection = useRef(false);
   const markPendingFailed = useCallback((clientMessageId: string, error: string) => {
     const timer = confirmationTimers.current.get(clientMessageId);
     if (timer !== undefined) window.clearTimeout(timer);
@@ -145,6 +146,22 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
     // effect, so real-time delivery is active before REST history is fetched.
     void loadHistory();
   }, [loadHistory]);
+
+  // STOMP restores subscriptions after reconnect, then history is reconciled
+  // once to cover messages sent while the device was offline.
+  useEffect(() => {
+    if (!connected) return;
+    if (hadLiveConnection.current) void loadHistory();
+    hadLiveConnection.current = true;
+  }, [connected, loadHistory]);
+
+  useEffect(() => {
+    if (user) return;
+    setMessages([]);
+    setPending([]);
+    setInput("");
+    setTypingUser(null);
+  }, [user]);
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
