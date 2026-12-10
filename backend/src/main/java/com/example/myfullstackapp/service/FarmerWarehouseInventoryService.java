@@ -280,7 +280,7 @@ public class FarmerWarehouseInventoryService {
                     String canonicalName = productName;
                     Product resolvedProd = lot.getProductId() != null
                             ? productById.get("SKU:" + lot.getProductId())
-                            : productByNameLower.get(productName.toLowerCase(Locale.ROOT));
+                            : findMatchingProduct(productName, List.of(item), ownerProducts, productByNameLower);
                     if (resolvedProd != null && resolvedProd.getName() != null) {
                         canonicalName = resolvedProd.getName().trim();
                     }
