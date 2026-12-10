@@ -3950,14 +3950,14 @@ function FarmerPortalContent() {
                         <th className="py-3 px-4 text-right">Còn Trên Kệ</th>
                         <th className="py-3 px-4 text-center">Số Lô</th>
                         <th className="py-3 px-4">HSD Gần Nhất</th>
-                        <th className="py-3 px-4">Giảm Cận HSD ≤10N</th>
+                        {warehouseSubTab === "active" && <th className="py-3 px-4">Giảm Cận HSD ≤10N</th>}
                         <th className="py-3 px-4">Trạng Thái</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 text-xs">
                       {displayedProducts.length === 0 ? (
                         <tr>
-                          <td colSpan={9} className="py-8 text-center text-gray-500">
+                          <td colSpan={warehouseSubTab === "active" ? 9 : 8} className="py-8 text-center text-gray-500">
                             {isLoadingWarehouseInventory
                               ? "Đang tải dữ liệu tồn kho..."
                               : warehouseSubTab === "held"
@@ -4036,59 +4036,61 @@ function FarmerPortalContent() {
                                 <td className="py-3 px-4 font-mono text-gray-600">
                                   {item.nearestExpiryDate ? new Date(item.nearestExpiryDate).toLocaleDateString("vi-VN") : "—"}
                                 </td>
-                                {/* Nút bật/tắt tự động giảm giá 15%-30% khi lô khả dụng còn <= 10 ngày HSD */}
-                                <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
-                                  {matchedCatalogProd ? (
-                                    <div className="space-y-1">
-                                      <button
-                                        type="button"
-                                        onClick={async () => {
-                                          const nextEnabled = !(matchedCatalogProd.autoExpiryDiscountEnabled !== false);
-                                          try {
-                                            const updated = await farmerService.toggleAutoExpiryDiscount(matchedCatalogProd.id, nextEnabled);
-                                            setProducts((prev) =>
-                                              prev.map((prodItem) =>
-                                                prodItem.id === matchedCatalogProd.id
-                                                  ? {
-                                                      ...prodItem,
-                                                      price: Number(updated.price) || prodItem.price,
-                                                      oldPrice: updated.oldPrice != null ? Number(updated.oldPrice) : prodItem.oldPrice,
-                                                      basePrice: updated.basePrice != null ? Number(updated.basePrice) : prodItem.basePrice,
-                                                      autoExpiryDiscountEnabled: updated.autoExpiryDiscountEnabled !== false,
-                                                      expiryDiscountPercent: Number(updated.expiryDiscountPercent ?? 0),
-                                                      expiryDiscountReason: updated.expiryDiscountReason ?? null,
-                                                    }
-                                                  : prodItem
-                                              )
-                                            );
-                                            toast.info(
-                                              nextEnabled
-                                                ? `Đã bật tự giảm cận HSD cho "${matchedCatalogProd.name}"`
-                                                : `Đã tắt tự giảm cận HSD cho "${matchedCatalogProd.name}"`
-                                            );
-                                          } catch {
-                                            toast.error("Không thể cập nhật chế độ tự giảm giá cận HSD.");
-                                          }
-                                        }}
-                                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border cursor-pointer whitespace-nowrap ${
-                                          matchedCatalogProd.autoExpiryDiscountEnabled !== false
-                                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                            : "bg-gray-100 text-gray-500 border-gray-200"
-                                        }`}
-                                      >
-                                        <Clock size={10} />
-                                        {matchedCatalogProd.autoExpiryDiscountEnabled !== false ? "Đang bật" : "Đang tắt"}
-                                      </button>
-                                      {(matchedCatalogProd.expiryDiscountPercent ?? 0) > 0 && (
-                                        <div className="text-[10px] font-bold text-amber-800">
-                                          Đang giảm -{matchedCatalogProd.expiryDiscountPercent}%
-                                        </div>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <span className="text-[11px] text-gray-400">—</span>
-                                  )}
-                                </td>
+                                {/* Chỉ hiện bật/tắt tự động giảm giá ở tab Hàng Khả Dụng */}
+                                {warehouseSubTab === "active" && (
+                                  <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
+                                    {matchedCatalogProd ? (
+                                      <div className="space-y-1">
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            const nextEnabled = !(matchedCatalogProd.autoExpiryDiscountEnabled !== false);
+                                            try {
+                                              const updated = await farmerService.toggleAutoExpiryDiscount(matchedCatalogProd.id, nextEnabled);
+                                              setProducts((prev) =>
+                                                prev.map((prodItem) =>
+                                                  prodItem.id === matchedCatalogProd.id
+                                                    ? {
+                                                        ...prodItem,
+                                                        price: Number(updated.price) || prodItem.price,
+                                                        oldPrice: updated.oldPrice != null ? Number(updated.oldPrice) : prodItem.oldPrice,
+                                                        basePrice: updated.basePrice != null ? Number(updated.basePrice) : prodItem.basePrice,
+                                                        autoExpiryDiscountEnabled: updated.autoExpiryDiscountEnabled !== false,
+                                                        expiryDiscountPercent: Number(updated.expiryDiscountPercent ?? 0),
+                                                        expiryDiscountReason: updated.expiryDiscountReason ?? null,
+                                                      }
+                                                    : prodItem
+                                                )
+                                              );
+                                              toast.info(
+                                                nextEnabled
+                                                  ? `Đã bật tự giảm cận HSD cho "${matchedCatalogProd.name}"`
+                                                  : `Đã tắt tự giảm cận HSD cho "${matchedCatalogProd.name}"`
+                                              );
+                                            } catch {
+                                              toast.error("Không thể cập nhật chế độ tự giảm giá cận HSD.");
+                                            }
+                                          }}
+                                          className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border cursor-pointer whitespace-nowrap ${
+                                            matchedCatalogProd.autoExpiryDiscountEnabled !== false
+                                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                              : "bg-gray-100 text-gray-500 border-gray-200"
+                                          }`}
+                                        >
+                                          <Clock size={10} />
+                                          {matchedCatalogProd.autoExpiryDiscountEnabled !== false ? "Đang bật" : "Đang tắt"}
+                                        </button>
+                                        {(matchedCatalogProd.expiryDiscountPercent ?? 0) > 0 && (
+                                          <div className="text-[10px] font-bold text-amber-800">
+                                            Đang giảm -{matchedCatalogProd.expiryDiscountPercent}%
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="text-[11px] text-gray-400">—</span>
+                                    )}
+                                  </td>
+                                )}
                                 <td className="py-3 px-4">
                                   <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadge}`}>
                                     {statusLabel}
@@ -4097,7 +4099,7 @@ function FarmerPortalContent() {
                               </tr>
                               {isExpanded && (
                                 <tr className="bg-stone-50/80">
-                                  <td colSpan={9} className="px-5 py-3 border-t border-gray-100">
+                                  <td colSpan={warehouseSubTab === "active" ? 9 : 8} className="px-5 py-3 border-t border-gray-100">
                                     <div className="text-[11px] font-bold text-gray-600 mb-2 flex items-center justify-between">
                                       <span>Chi tiết từng lô lưu kho theo thứ tự xuất FEFO (hết hạn gần nhất trừ trước)</span>
                                       <span className="text-gray-400 font-normal">{productLots.length} lô</span>
