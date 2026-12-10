@@ -39,6 +39,9 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("ALTER TABLE IF EXISTS agri_orders ALTER COLUMN refund_note TYPE TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS admin_support_requested BOOLEAN DEFAULT FALSE");
                     st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS admin_support_requested_at TIMESTAMPTZ");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS delivery_proof_photo_url TEXT");
+                    st.execute("ALTER TABLE IF EXISTS agri_shipment_tracking_events ADD COLUMN IF NOT EXISTS proof_photo_url TEXT");
+                    st.execute("ALTER TABLE IF EXISTS agri_shipment_receipts ADD COLUMN IF NOT EXISTS proof_photo_url TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_order_messages ALTER COLUMN image_url TYPE TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_order_messages ADD COLUMN IF NOT EXISTS channel VARCHAR(16) DEFAULT 'SHOP'");
                     st.execute("UPDATE agri_order_messages SET channel = 'ADMIN' WHERE (channel IS NULL OR channel = '') AND UPPER(sender_role) = 'ADMIN'");

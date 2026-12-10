@@ -63,6 +63,7 @@ import { authService } from "@/services/auth.service";
 import { catalogService, type ApiOrder, type ApiProduct, type OrderJourney } from "@/services/catalog.service";
 import { OrderChatDrawer } from "@/features/order-chat/OrderChatDrawer";
 import { OrderDisputeModal } from "@/features/order-chat/OrderDisputeModal";
+import { DeliveryProofCard } from "@/components/common/DeliveryProofCard";
 import { CustomerMessagesPanel } from "@/features/order-chat/CustomerMessagesPanel";
 import { FarmProfileModal } from "@/components/farm/farm-profile-modal";
 import { orderChatService } from "@/services/order-chat.service";
@@ -124,6 +125,7 @@ type Order = {
   refundReason?: string;
   refundSolution?: string;
   refundAmount?: number;
+  deliveryProofPhotoUrl?: string;
   timeline: { title: string; time: string; completed: boolean }[];
 };
 
@@ -684,6 +686,7 @@ function CustomerDashboardContent() {
               refundReason: o.refundReason || undefined,
               refundSolution: o.refundSolution || undefined,
               refundAmount: o.refundAmount || undefined,
+              deliveryProofPhotoUrl: o.deliveryProofPhotoUrl || undefined,
               items: rawItems,
               timeline: [
                 {
@@ -3895,24 +3898,37 @@ function CustomerDashboardContent() {
                     {selectedOrderJourney.distributor.trackingEvents.slice(0, 4).map((ev, idx) => (
                       <div
                         key={idx}
-                        className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-blue-100"
+                        className="bg-white px-3 py-2 rounded-xl border border-blue-100"
                       >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-gray-900 truncate">{ev.location}</div>
-                          {ev.note && <div className="text-[11px] text-gray-500 truncate">{ev.note}</div>}
-                        </div>
-                        <div className="text-right font-mono text-[11px] text-blue-800 shrink-0">
-                          {ev.temperatureC != null ? `${ev.temperatureC}°C` : ""}
-                          {ev.humidityPercent != null ? ` · ${ev.humidityPercent}%` : ""}
-                          <div className="text-[10px] text-gray-400">
-                            {ev.eventTime ? new Date(ev.eventTime).toLocaleString("vi-VN") : ""}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-gray-900 truncate">{ev.location}</div>
+                            {ev.note && <div className="text-[11px] text-gray-500 truncate">{ev.note}</div>}
+                          </div>
+                          <div className="text-right font-mono text-[11px] text-blue-800 shrink-0">
+                            {ev.temperatureC != null ? `${ev.temperatureC}°C` : ""}
+                            {ev.humidityPercent != null ? ` · ${ev.humidityPercent}%` : ""}
+                            <div className="text-[10px] text-gray-400">
+                              {ev.eventTime ? new Date(ev.eventTime).toLocaleString("vi-VN") : ""}
+                            </div>
                           </div>
                         </div>
+                        {ev.proofPhotoUrl && (
+                          <DeliveryProofCard compact photoUrl={ev.proofPhotoUrl} title="Ảnh tại điểm dừng" />
+                        )}
                       </div>
                     ))}
                   </div>
                 </div>
               )}
+
+            {(selectedOrder.deliveryProofPhotoUrl || selectedOrderJourney?.distributor?.deliveryProofPhotoUrl) && (
+              <DeliveryProofCard
+                photoUrl={selectedOrder.deliveryProofPhotoUrl || selectedOrderJourney?.distributor?.deliveryProofPhotoUrl}
+                title="Ảnh xác nhận đã giao hàng tận nơi"
+                subtitle="Hình ảnh thực tế do tài xế AgriTrace chụp khi hoàn tất giao đơn"
+              />
+            )}
 
             {/* Items in order */}
             <div className="space-y-3">

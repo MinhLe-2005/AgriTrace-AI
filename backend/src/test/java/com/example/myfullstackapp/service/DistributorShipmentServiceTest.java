@@ -283,4 +283,58 @@ class DistributorShipmentServiceTest {
         org.junit.jupiter.api.Assertions.assertNotNull(order.getPaidAt());
         verify(loyalty).awardOrderPoints("khach@agri.vn", 250_000L, "AGRI-DELIV-88", 25);
     }
+
+    @Test
+    void compressedDeliveryProofPhotoPropagatesAndInvalidUrlIsRejected() throws Exception {
+        String compressedWebp = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+        Order order = Order.builder()
+                .id(99L)
+                .orderCode("AGRI-POD-99")
+                .userEmail("khach@agri.vn")
+                .total(120_000L)
+                .status("SHIPPING")
+                .paymentMethod("COD")
+                .distributorEmail("distributor@example.com")
+                .build();
+        Shipment shipment = Shipment.builder()
+                .id(9L)
+                .shipmentCode("SHIP-POD-99")
+                .orderCodes("AGRI-POD-99")
+                .distributorEmail("distributor@example.com")
+                .status("IN_TRANSIT")
+                .destination("Quận 1, TP.HCM")
+                .temperatureC(4.0)
+                .build();
+        when(shipments.findByCodeForUpdate("SHIP-POD-99")).thenReturn(Optional.of(shipment));
+        when(orders.findAllByOrderCodeInForUpdate(List.of("AGRI-POD-99"))).thenReturn(List.of(order));
+        when(warehouseOrders.hasUndeliveredWarehousePortions(99L, 9L)).thenReturn(false);
+        when(trackingEvents.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(receipts.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        // Verify Jackson record deserialization with overloaded constructors
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        UpdateShipmentStatusRequest decodedStatus = mapper.readValue(
+                "{\"status\":\"DELIVERED\",\"location\":\"Quận 1\",\"proofPhotoUrl\":\"" + compressedWebp + "\"}",
+                UpdateShipmentStatusRequest.class);
+        assertEquals(compressedWebp, decodedStatus.proofPhotoUrl());
+
+        service.updateStatus("SHIP-POD-99", decodedStatus, "distributor@example.com", false);
+        assertEquals("DELIVERED", shipment.getStatus());
+        assertEquals(compressedWebp, order.getDeliveryProofPhotoUrl());
+        verify(trackingEvents).save(argThat(ev -> compressedWebp.equals(ev.getProofPhotoUrl())));
+
+        String receiptWebp = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/";
+        service.receive("SHIP-POD-99",
+                new com.example.myfullstackapp.dto.distributor.ReceiveShipmentRequest(
+                        "Nguyễn Văn An", "0909123456", "Nhận đủ", "AGRITRACE-SHIP-POD-99", null, receiptWebp),
+                "distributor@example.com", false);
+        assertEquals(receiptWebp, order.getDeliveryProofPhotoUrl());
+        verify(receipts).save(argThat(r -> receiptWebp.equals(r.getProofPhotoUrl())));
+
+        assertThrows(IllegalArgumentException.class, () -> service.updateStatus(
+                "SHIP-POD-99",
+                new UpdateShipmentStatusRequest("DELIVERED", "Quận 1", null, null, null, null, null, null, null, "data:image/svg+xml;base64,PHN2Zz4="),
+                "distributor@example.com",
+                false));
+    }
 }

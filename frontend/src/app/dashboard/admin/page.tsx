@@ -47,6 +47,7 @@ import { AdminPageHeader, AdminStatCard } from "@/features/admin/admin-ui";
 import { AdminRevenueDashboard } from "@/features/admin/AdminRevenueDashboard";
 import { AdminMessagesPanel } from "@/features/order-chat/AdminMessagesPanel";
 import { AdminTransportChatPanel } from "@/features/distributor/AdminTransportChatPanel";
+import { DeliveryProofCard } from "@/components/common/DeliveryProofCard";
 import { useDistributorChatUnreadCount } from "@/features/distributor/distributor-chat-unread-store";
 import { useUsers } from "@/hooks/use-users";
 import { useVerificationMutations, useVerifications } from "@/hooks/use-verifications";
@@ -3229,6 +3230,14 @@ function AdminPortalContent() {
                       )}
                     </div>
                   </div>
+
+                  {selectedOrder.deliveryProofPhotoUrl && (
+                    <DeliveryProofCard
+                      photoUrl={selectedOrder.deliveryProofPhotoUrl}
+                      title="Ảnh xác nhận giao hàng (POD)"
+                      subtitle="Ảnh chứng từ giao hàng đã nén từ tài xế / nhà vận chuyển"
+                    />
+                  )}
 
                   {/* Products In Order */}
                   {selectedOrder.items && selectedOrder.items.length > 0 && (

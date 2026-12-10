@@ -55,8 +55,22 @@ public record OrderJourneyResponse(
             Double longitude,
             String status,
             String note,
-            Instant eventTime
-    ) {}
+            Instant eventTime,
+            String proofPhotoUrl
+    ) {
+        public TrackingStop(
+                String location,
+                Double temperatureC,
+                Double humidityPercent,
+                Double latitude,
+                Double longitude,
+                String status,
+                String note,
+                Instant eventTime
+        ) {
+            this(location, temperatureC, humidityPercent, latitude, longitude, status, note, eventTime, null);
+        }
+    }
 
     public record DistributorStage(
             String shipmentCode,
@@ -70,6 +84,24 @@ public record OrderJourneyResponse(
             Instant dispatchTime,
             Instant estimatedArrival,
             Instant actualArrival,
-            List<TrackingStop> trackingEvents
-    ) {}
+            List<TrackingStop> trackingEvents,
+            String deliveryProofPhotoUrl
+    ) {
+        public DistributorStage(
+                String shipmentCode,
+                String status,
+                String driverName,
+                String driverPhone,
+                String vehicleNumber,
+                String origin,
+                String destination,
+                Double temperatureC,
+                Instant dispatchTime,
+                Instant estimatedArrival,
+                Instant actualArrival,
+                List<TrackingStop> trackingEvents
+        ) {
+            this(shipmentCode, status, driverName, driverPhone, vehicleNumber, origin, destination, temperatureC, dispatchTime, estimatedArrival, actualArrival, trackingEvents, null);
+        }
+    }
 }

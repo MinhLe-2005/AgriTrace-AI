@@ -20,11 +20,31 @@ public record UpdateShipmentStatusRequest(
         @DecimalMin(value = ShipmentValidation.MIN_LONGITUDE, message = "Kinh độ phải từ -180 đến 180")
         @DecimalMax(value = ShipmentValidation.MAX_LONGITUDE, message = "Kinh độ phải từ -180 đến 180") Double longitude,
         @DecimalMin(value = ShipmentValidation.MIN_GPS_ACCURACY_METERS, message = "Độ chính xác GPS không hợp lệ")
-        @DecimalMax(value = ShipmentValidation.MAX_GPS_ACCURACY_METERS, message = "Độ chính xác GPS không hợp lệ") Double accuracyMeters
+        @DecimalMax(value = ShipmentValidation.MAX_GPS_ACCURACY_METERS, message = "Độ chính xác GPS không hợp lệ") Double accuracyMeters,
+        @Size(max = ShipmentValidation.MAX_PROOF_PHOTO_LENGTH, message = "Ảnh giao hàng sau nén quá lớn") String proofPhotoUrl
 ) {
+    public UpdateShipmentStatusRequest(
+            String status,
+            String location,
+            Double temperatureC,
+            Double humidityPercent,
+            String note,
+            String actualArrival,
+            Double latitude,
+            Double longitude,
+            Double accuracyMeters
+    ) {
+        this(status, location, temperatureC, humidityPercent, note, actualArrival, latitude, longitude, accuracyMeters, null);
+    }
+
     @AssertTrue(message = "Tọa độ GPS phải có đủ vĩ độ và kinh độ")
     public boolean isGpsCoordinateComplete() {
         return (latitude == null && longitude == null && accuracyMeters == null)
                 || (latitude != null && longitude != null);
+    }
+
+    @AssertTrue(message = "Định dạng ảnh giao hàng không hợp lệ")
+    public boolean isProofPhotoUrlValid() {
+        return ShipmentValidation.isValidProofPhotoUrlOrDataUri(proofPhotoUrl);
     }
 }

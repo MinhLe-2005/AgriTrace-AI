@@ -4,6 +4,7 @@ import { CalendarCheck2, ClipboardCheck, History, MapPin, Search, Thermometer, T
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { DistributorPageHeader, MetricCard, ShipmentStatusBadge, shipmentDate, shipmentTemperature } from "@/components/distributor/distributor-ui";
+import { DeliveryProofCard } from "@/components/common/DeliveryProofCard";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
 import type { DistributorShipment } from "@/features/distributor/types";
 import { distributorService } from "@/services/distributor.service";
@@ -59,17 +60,23 @@ export default function DistributorHistoryPage() {
           <label className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm mã chuyến, điểm giao" className="w-full sm:w-56 h-9 pl-9 pr-3 rounded-xl border border-gray-200 bg-gray-50 text-xs outline-none focus:bg-white focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10" /></label>
         </div>
         <div className="divide-y divide-gray-100">
-          {visible.map((shipment) => (
-            <div key={shipment.shipmentCode} className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-gray-50/70">
-              <div className="space-y-1.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-2"><span className="font-mono font-bold text-sm text-amber-900">{shipment.shipmentCode}</span><ShipmentStatusBadge status={shipment.status} /></div>
-                <p className="text-xs font-semibold text-gray-800">{shipment.productSummary}</p>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-500"><span className="flex items-center gap-1"><MapPin size={13} className="text-amber-600" />{shipment.destination}</span><span className="flex items-center gap-1"><Thermometer size={13} className="text-blue-600" />{shipmentTemperature(shipment)}</span><span>Hoàn tất: {shipmentDate(shipment.actualArrival ?? shipment.receipt?.receivedAt)}</span></div>
-                {shipment.receipt && <p className="text-[11px] text-emerald-700 font-medium">Đã tiếp nhận bởi {shipment.receipt.receiverName}{shipment.receipt.receiverPhone ? ` · ${shipment.receipt.receiverPhone}` : ""}</p>}
+          {visible.map((shipment) => {
+            const proofPhoto =
+              shipment.receipt?.proofPhotoUrl ??
+              [...shipment.trackingEvents].reverse().find((ev) => Boolean(ev.proofPhotoUrl))?.proofPhotoUrl;
+            return (
+              <div key={shipment.shipmentCode} className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-gray-50/70">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2"><span className="font-mono font-bold text-sm text-amber-900">{shipment.shipmentCode}</span><ShipmentStatusBadge status={shipment.status} /></div>
+                  <p className="text-xs font-semibold text-gray-800">{shipment.productSummary}</p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-500"><span className="flex items-center gap-1"><MapPin size={13} className="text-amber-600" />{shipment.destination}</span><span className="flex items-center gap-1"><Thermometer size={13} className="text-blue-600" />{shipmentTemperature(shipment)}</span><span>Hoàn tất: {shipmentDate(shipment.actualArrival ?? shipment.receipt?.receivedAt)}</span></div>
+                  {shipment.receipt && <p className="text-[11px] text-emerald-700 font-medium">Đã tiếp nhận bởi {shipment.receipt.receiverName}{shipment.receipt.receiverPhone ? ` · ${shipment.receipt.receiverPhone}` : ""}</p>}
+                  {proofPhoto && <DeliveryProofCard compact photoUrl={proofPhoto} title="Ảnh xác nhận giao hàng" />}
+                </div>
+                <Link href={`/dashboard/distributor/shipments/${encodeURIComponent(shipment.shipmentCode)}`} className="shrink-0 text-xs font-bold text-amber-700 hover:underline">Xem biên nhận & hành trình →</Link>
               </div>
-              <Link href={`/dashboard/distributor/shipments/${encodeURIComponent(shipment.shipmentCode)}`} className="shrink-0 text-xs font-bold text-amber-700 hover:underline">Xem biên nhận & hành trình →</Link>
-            </div>
-          ))}
+            );
+          })}
         </div>
         {visible.length === 0 && <p className="p-8 text-center text-sm text-gray-500">{isLoading ? "Đang tải lịch sử vận chuyển..." : "Chưa có chuyến vận chuyển hoàn tất phù hợp."}</p>}
       </section>
