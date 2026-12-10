@@ -3579,6 +3579,7 @@ function FarmerPortalContent() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {/* Nút quét & đồng bộ giá giảm tự động cho sản phẩm có lô cận HSD <= 10 ngày */}
               <button
                 type="button"
                 onClick={async () => {
@@ -3885,6 +3886,7 @@ function FarmerPortalContent() {
             const q = warehouseSearchQuery.trim().toLowerCase();
             const allLots = warehouseInventory?.lots || [];
             const allProducts = warehouseInventory?.products || [];
+            // Tách sản phẩm trong kho thành 2 tab: Hàng khả dụng và Hàng hết hạn / kiểm dịch / hết hàng
             const isInactiveStatus = (status: string) =>
               status === "EXPIRED" || status === "HELD" || status === "OUT_OF_STOCK";
 
@@ -4136,7 +4138,7 @@ function FarmerPortalContent() {
             </section>
           )}
 
-          {/* Bảng 2A: Nhật ký nhập / xuất / điều chỉnh kho */}
+          {/* Tách riêng 2 bảng: Nhật ký biến động kho (nhập/xuất/điều chỉnh) và Đơn khách mua / hoàn hủy */}
           {(() => {
             const allMovements = warehouseInventory?.recentMovements || [];
             const orderTypes = new Set(["ORDER_SALE", "ORDER_CANCEL"]);
@@ -5922,6 +5924,7 @@ function FarmerPortalContent() {
                   <Printer size={13} /> In Tem QR Chuẩn GS1
                 </button>
               </div>
+              {/* Nút quét & đồng bộ giá giảm tự động cho sản phẩm có lô cận HSD <= 10 ngày */}
               <button
                 type="button"
                 onClick={() => setIsLotTimelineModalOpen(false)}
@@ -6671,6 +6674,7 @@ function FarmerPortalContent() {
                   Vui lòng kiểm tra thông tin chứng nhận trước khi thực hiện gia hạn.
                 </p>
               </div>
+              {/* Nút quét & đồng bộ giá giảm tự động cho sản phẩm có lô cận HSD <= 10 ngày */}
               <button
                 type="button"
                 onClick={() => setIsRenewModalOpen(false)}

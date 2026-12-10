@@ -565,6 +565,7 @@ public class FarmerController {
         return ResponseEntity.ok(ApiResponse.ok("Tải tồn kho nông sản thành công", data));
     }
 
+    // Bật/tắt chế độ tự động giảm giá cận HSD (<= 10 ngày) cho từng sản phẩm của Farmer
     @PatchMapping("/products/{productId}/auto-expiry-discount")
     public ResponseEntity<ApiResponse<com.example.myfullstackapp.entity.Product>> toggleAutoExpiryDiscount(
             @PathVariable String productId,
@@ -581,6 +582,7 @@ public class FarmerController {
         ));
     }
 
+    // Quét thủ công và đồng bộ lại giá giảm cận HSD cho toàn bộ sản phẩm trong kho
     @PostMapping("/products/sync-expiry-discount")
     public ResponseEntity<ApiResponse<Integer>> syncExpiryDiscounts() {
         if (expiryDiscountService == null) {

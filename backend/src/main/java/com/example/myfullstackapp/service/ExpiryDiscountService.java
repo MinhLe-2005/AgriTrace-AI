@@ -24,9 +24,10 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Automatically discounts products when their earliest available FEFO warehouse lot
- * has 0 to 10 days remaining until expiry (15% for 6-10 days, 30% for 0-5 days),
- * and restores the original basePrice once near-expiry lots sell out or expire.
+ * Dịch vụ tự động giảm giá cho sản phẩm có lô khả dụng trong kho sắp hết hạn (<= 10 ngày):
+ * - Còn 6-10 ngày HSD: tự động giảm 15% từ giá gốc (basePrice).
+ * - Còn 0-5 ngày HSD: tự động giảm 30% từ giá gốc (basePrice).
+ * - Khi lô cận HSD bán hết hoặc quá hạn và lô kế tiếp còn > 10 ngày: tự động trả về giá gốc.
  */
 @Service
 @RequiredArgsConstructor
@@ -41,6 +42,7 @@ public class ExpiryDiscountService {
     private final HarvestLotRepository harvestLotRepository;
     private final InventoryService inventoryService;
 
+    // Tự động quét và đồng bộ giá cận HSD ngay khi khởi động hệ thống
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void onStartupRecalculate() {
@@ -54,6 +56,7 @@ public class ExpiryDiscountService {
         }
     }
 
+    // Chạy định kỳ lúc 00:05 mỗi ngày để cập nhật giảm giá khi bước sang ngày mới
     @Scheduled(cron = "0 5 0 * * *")
     @Transactional
     public void scheduledDailyRecalculate() {
@@ -63,11 +66,13 @@ public class ExpiryDiscountService {
         }
     }
 
+    // Quét toàn bộ sản phẩm theo ngày hiện tại để áp dụng hoặc hoàn giá gốc
     @Transactional
     public int recalculateAllProducts() {
         return recalculateForDate(LocalDate.now());
     }
 
+    // Bật/tắt chế độ tự động giảm giá cận HSD cho từng sản phẩm cụ thể
     @Transactional
     public Product toggleAutoExpiryDiscount(String productId, boolean enabled) {
         Product product = productRepository.findById(productId)
@@ -144,6 +149,7 @@ public class ExpiryDiscountService {
             candidates.addAll(balancesByProductKey.getOrDefault(product.getName().trim(), List.of()));
         }
 
+        // Bỏ qua các lô đang giữ kiểm dịch, hết hàng khả dụng hoặc đã quá hạn (< 0 ngày)
         Long minDaysLeft = null;
         for (StockBalance b : candidates) {
             if (b.isHeld()) continue;
@@ -166,6 +172,7 @@ public class ExpiryDiscountService {
             return restoreBasePriceIfNeeded(product);
         }
 
+        // Tính giá mới từ basePrice để tránh giảm giá chồng nhiều lần
         long basePrice = resolveBasePrice(product);
         if (basePrice <= 0L) return false;
 
@@ -192,6 +199,7 @@ public class ExpiryDiscountService {
         return true;
     }
 
+    // Khôi phục lại giá gốc nếu sản phẩm không còn lô khả dụng nào cận HSD <= 10 ngày
     private boolean restoreBasePriceIfNeeded(Product product) {
         Integer currentDiscount = product.getExpiryDiscountPercent();
         if (currentDiscount == null || currentDiscount <= 0) {

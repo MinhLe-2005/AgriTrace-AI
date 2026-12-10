@@ -277,6 +277,7 @@ public class FarmerWarehouseInventoryService {
                             status
                     );
                     lotItems.add(item);
+                    // Chuẩn hóa tên sản phẩm trước khi gom nhóm theo (tên sản phẩm + mã nông trại) để không bị tách trùng 2 dòng
                     String canonicalName = productName;
                     Product resolvedProd = lot.getProductId() != null
                             ? productById.get("SKU:" + lot.getProductId())
@@ -326,6 +327,7 @@ public class FarmerWarehouseInventoryService {
                             .min(LocalDate::compareTo)
                             .orElse(null));
 
+            // Phân biệt rõ hàng còn tồn vật lý nhưng hết hạn (EXPIRED) hoặc đang kiểm dịch (HELD) với hết hàng thật (OUT_OF_STOCK)
             boolean allExpiredOrHeld = pAvail <= 0.001 && pInitial > 0.001;
             boolean hasExpiredLot = pLots.stream().anyMatch(l -> "EXPIRED".equals(l.status()));
             boolean hasHeldLot = pLots.stream().anyMatch(l -> "HELD".equals(l.status()));
@@ -454,6 +456,7 @@ public class FarmerWarehouseInventoryService {
                 }
             });
         }
+        // Tự động tính lại giá giảm cận HSD ngay khi tồn kho thay đổi
         if (expiryDiscountService != null) {
             expiryDiscountService.recalculateAllProducts();
         }
