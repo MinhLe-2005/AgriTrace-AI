@@ -9,7 +9,11 @@ import {
   distributorChatService,
 } from "@/services/distributor-chat.service";
 import type { DistributorChatMessage, SendMessagePayload } from "@/features/distributor/chat-types";
-import { useDistributorChatSocket } from "@/features/distributor/useDistributorChatSocket";
+import {
+  useDistributorChatSocket,
+  type DistributorChatError,
+  type DistributorChatTyping,
+} from "@/features/distributor/useDistributorChatSocket";
 import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 
@@ -51,10 +55,53 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [typingUser, setTypingUser] = useState<Pick<DistributorChatTyping, "senderName" | "senderRole"> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const confirmationTimers = useRef(new Map<string, number>());
-  const { connected, connectionLabel, connectionStatus, publish } = useDistributorChatSocket({
+  const typingExpiryTimer = useRef<number | null>(null);
+  const markPendingFailed = useCallback((clientMessageId: string, error: string) => {
+    const timer = confirmationTimers.current.get(clientMessageId);
+    if (timer !== undefined) window.clearTimeout(timer);
+    confirmationTimers.current.delete(clientMessageId);
+    setPending((current) => current.map((item) => (
+      item.clientMessageId === clientMessageId ? { ...item, status: "failed", error } : item
+    )));
+  }, []);
+  const handleSocketError = useCallback((chatError: DistributorChatError) => {
+    setPending((current) => {
+      const active = [...current].reverse().find((item) => item.status === "sending");
+      if (!active) return current;
+      const timer = confirmationTimers.current.get(active.clientMessageId);
+      if (timer !== undefined) window.clearTimeout(timer);
+      confirmationTimers.current.delete(active.clientMessageId);
+      const retryHint = chatError.retryAfterSeconds
+        ? ` Thử lại sau ${chatError.retryAfterSeconds} giây.`
+        : "";
+      return current.map((item) => (
+        item.clientMessageId === active.clientMessageId
+          ? { ...item, status: "failed", error: `${chatError.message}${retryHint}` }
+          : item
+      ));
+    });
+  }, []);
+  const handleTyping = useCallback((typing: DistributorChatTyping) => {
+    if (user?.email && typing.senderEmail.toLowerCase() === user.email.toLowerCase()) return;
+    if (typingExpiryTimer.current !== null) window.clearTimeout(typingExpiryTimer.current);
+    if (!typing.isTyping) {
+      setTypingUser(null);
+      typingExpiryTimer.current = null;
+      return;
+    }
+    setTypingUser({ senderName: typing.senderName, senderRole: typing.senderRole });
+    typingExpiryTimer.current = window.setTimeout(() => {
+      setTypingUser(null);
+      typingExpiryTimer.current = null;
+    }, 2_800);
+  }, [user?.email]);
+  const { connected, connectionLabel, connectionStatus, publish, sendTyping } = useDistributorChatSocket({
     shipmentCode,
+    onError: handleSocketError,
+    onTypingReceived: handleTyping,
     onMessageReceived: (incoming) => {
       setMessages((current) => mergeDistributorChatMessages(current, incoming));
       if (incoming.clientMessageId) {
@@ -107,16 +154,10 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
     () => () => {
       confirmationTimers.current.forEach((timer) => window.clearTimeout(timer));
       confirmationTimers.current.clear();
+      if (typingExpiryTimer.current !== null) window.clearTimeout(typingExpiryTimer.current);
     },
     []
   );
-
-  const markPendingFailed = useCallback((clientMessageId: string, error: string) => {
-    confirmationTimers.current.delete(clientMessageId);
-    setPending((current) => current.map((item) => (
-      item.clientMessageId === clientMessageId ? { ...item, status: "failed", error } : item
-    )));
-  }, []);
 
   const awaitConfirmation = useCallback((payload: SendMessagePayload, recoverFromHistory = false) => {
     const timer = window.setTimeout(() => {
@@ -156,6 +197,7 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
     if (submitting) return;
     const content = (retry?.content ?? input).trim();
     if (!content) return;
+    if (!retry) sendTyping(shipmentCode, false);
 
     const payload: SendMessagePayload = {
       content,
@@ -239,10 +281,21 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
         )}
       </div>
 
+      {typingUser && (
+        <div className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-[11px] italic text-amber-900">
+          {typingUser.senderRole === "ADMIN" ? "Quản trị viên" : "Nhà phân phối"}
+          {typingUser.senderName ? ` ${typingUser.senderName}` : ""} đang soạn tin nhắn…
+        </div>
+      )}
+
       <form onSubmit={(event) => void sendMessage(event)} className="flex items-center gap-2 border-t border-gray-100 bg-white p-3">
         <input
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            setInput(next);
+            sendTyping(shipmentCode, next.trim().length > 0);
+          }}
           maxLength={2000}
           placeholder="Nhập tin nhắn điều phối..."
           className="h-10 min-w-0 flex-1 rounded-xl border border-gray-200 bg-gray-50 px-3 text-xs outline-none transition focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-100"

@@ -1,7 +1,7 @@
 "use client";
 
 import { MessageSquare } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { EmptyState } from "@/components/ui/states";
 import type { ShipmentConversation } from "@/features/distributor/chat-types";
@@ -11,6 +11,12 @@ import { DistributorShipmentChatPanel } from "@/features/distributor/Distributor
 /** Admin view over every shipment that has an assigned Distributor. */
 export function AdminTransportChatPanel() {
   const [selectedConversation, setSelectedConversation] = useState<ShipmentConversation | null>(null);
+  const refreshSelectedConversation = useCallback((conversations: ShipmentConversation[]) => {
+    setSelectedConversation((current) => {
+      if (!current) return current;
+      return conversations.find((conversation) => conversation.shipmentCode === current.shipmentCode) ?? current;
+    });
+  }, []);
 
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(20rem,0.85fr)_minmax(0,1.15fr)]">
@@ -18,6 +24,7 @@ export function AdminTransportChatPanel() {
         <DistributorChatInbox
           selectedShipmentCode={selectedConversation?.shipmentCode}
           onConversationSelect={setSelectedConversation}
+          onConversationsChange={refreshSelectedConversation}
         />
       </section>
       <section className="min-w-0">

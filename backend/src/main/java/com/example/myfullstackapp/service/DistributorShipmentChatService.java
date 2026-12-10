@@ -3,6 +3,7 @@ package com.example.myfullstackapp.service;
 import com.example.myfullstackapp.dto.distributor.CreateDistributorChatMessageRequest;
 import com.example.myfullstackapp.dto.distributor.DistributorChatInboxResponse;
 import com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse;
+import com.example.myfullstackapp.dto.distributor.DistributorChatTypingResponse;
 import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesReadRequest;
 import com.example.myfullstackapp.entity.DistributorMessageSenderRole;
 import com.example.myfullstackapp.entity.DistributorNotificationType;
@@ -187,6 +188,28 @@ public class DistributorShipmentChatService {
                 actor, shipment.getShipmentCode(), clientMessageId);
         return toResponse(existing, actor, Set.of());
     }
+
+    /**
+     * Builds a private, in-memory typing fan-out after applying exactly the
+     * same shipment authorization as a persisted chat message. No typing data
+     * is saved to the database or treated as user presence.
+     */
+    @Transactional(readOnly = true)
+    public TypingDispatch typingDispatch(String shipmentCode, String actorEmail, boolean isAdmin, boolean isTyping) {
+        Shipment shipment = assertCanAccess(shipmentCode, actorEmail, isAdmin);
+        String actor = normalize(actorEmail);
+        User sender = userRepository.findByEmailIgnoreCase(actor)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản gửi tín hiệu gõ tin"));
+        DistributorMessageSenderRole senderRole = isAdmin
+                ? DistributorMessageSenderRole.ADMIN
+                : DistributorMessageSenderRole.DISTRIBUTOR;
+        return new TypingDispatch(
+                new DistributorChatTypingResponse(shipment.getShipmentCode(), actor, sender.getFullName(),
+                        senderRole.name(), isTyping),
+                recipientEmails(shipment, isAdmin));
+    }
+
+    public record TypingDispatch(DistributorChatTypingResponse signal, List<String> recipientEmails) { }
 
     private Shipment assertCanAccess(String shipmentCode, String actorEmail, boolean isAdmin) {
         String normalizedShipmentCode = shipmentCode == null ? "" : shipmentCode.trim();
