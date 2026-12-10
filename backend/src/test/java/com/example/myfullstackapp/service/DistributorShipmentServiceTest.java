@@ -336,5 +336,12 @@ class DistributorShipmentServiceTest {
                 new UpdateShipmentStatusRequest("DELIVERED", "Quận 1", null, null, null, null, null, null, null, "data:image/svg+xml;base64,PHN2Zz4="),
                 "distributor@example.com",
                 false));
+
+        String oversized = "data:image/webp;base64," + "A".repeat(120_000);
+        assertThrows(IllegalArgumentException.class, () -> service.updateStatus(
+                "SHIP-POD-99",
+                new UpdateShipmentStatusRequest("DELIVERED", "Quận 1", null, null, null, null, null, null, null, oversized),
+                "distributor@example.com",
+                false));
     }
 }

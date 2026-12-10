@@ -14,13 +14,19 @@ type DeliveryProofPickerProps = {
   disabled?: boolean;
 };
 
-const MAX_DATA_URL_CHARS = 340_000;
+const TARGET_DATA_URL_CHARS = 70_000;
+const MAX_DATA_URL_CHARS = 110_000;
+const COMPRESSION_PRESETS = [
+  { maxEdge: 480, quality: 0.55 },
+  { maxEdge: 380, quality: 0.45 },
+  { maxEdge: 300, quality: 0.35 },
+] as const;
 
 export function DeliveryProofPicker({
   value,
   onChange,
   label = "Ảnh xác nhận giao hàng (tùy chọn · tự nén nhỏ)",
-  helperText = "Chụp hoặc tải ảnh gói hàng tại điểm giao. Hệ thống tự nén gọn (≤ 640px WebP) để tải siêu nhanh.",
+  helperText = "Chụp hoặc tải ảnh gói hàng tại điểm giao. Hệ thống tự nén siêu nhẹ (~15–50 KB WebP, ≤ 480px) để không nặng DB.",
   accent = "amber",
   disabled = false,
 }: DeliveryProofPickerProps) {
@@ -36,12 +42,18 @@ export function DeliveryProofPicker({
 
     setCompressing(true);
     try {
-      let result = await compressAvatarImage(file, 640, 640, 0.65);
-      if (result.dataUrl.length > MAX_DATA_URL_CHARS) {
-        result = await compressAvatarImage(file, 480, 480, 0.52);
+      let result = await compressAvatarImage(
+        file,
+        COMPRESSION_PRESETS[0].maxEdge,
+        COMPRESSION_PRESETS[0].maxEdge,
+        COMPRESSION_PRESETS[0].quality
+      );
+      for (const preset of COMPRESSION_PRESETS.slice(1)) {
+        if (result.dataUrl.length <= TARGET_DATA_URL_CHARS) break;
+        result = await compressAvatarImage(file, preset.maxEdge, preset.maxEdge, preset.quality);
       }
       if (result.dataUrl.length > MAX_DATA_URL_CHARS) {
-        toast.error("Ảnh vẫn quá lớn sau khi nén. Vui lòng chọn ảnh nhẹ hơn.");
+        toast.error("Ảnh vẫn quá lớn sau khi nén (< 80 KB). Vui lòng chọn ảnh nhẹ hơn.");
         return;
       }
       onChange(result.dataUrl);

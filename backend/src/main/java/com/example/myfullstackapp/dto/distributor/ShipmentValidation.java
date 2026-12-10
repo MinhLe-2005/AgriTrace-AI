@@ -13,8 +13,8 @@ public final class ShipmentValidation {
     public static final String MAX_LONGITUDE = "180.0";
     public static final String MIN_GPS_ACCURACY_METERS = "0.0";
     public static final String MAX_GPS_ACCURACY_METERS = "100000.0";
-    /** Caps compressed Proof-of-Delivery images (<= ~250KB binary -> <= 350k Base64 chars). */
-    public static final int MAX_PROOF_PHOTO_LENGTH = 350_000;
+    /** Caps compressed Proof-of-Delivery images (<= ~88KB binary -> <= 120k Base64 chars). */
+    public static final int MAX_PROOF_PHOTO_LENGTH = 120_000;
 
     private ShipmentValidation() { }
 
