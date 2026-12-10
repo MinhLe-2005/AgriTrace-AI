@@ -117,55 +117,6 @@ export type ApiFarmCertificate = {
   ownerId?: string;
 };
 
-export type ApiForecastProductItem = {
-  productId: string;
-  productName: string;
-  categoryCode: string;
-  unit: string;
-  farmCode: string;
-  farmName: string;
-  soldLast7Days: number;
-  soldLast30Days: number;
-  avgDailyDemand: number;
-  seasonalMultiplier: number;
-  seasonPhase: string;
-  campaignBoostMultiplier: number;
-  activeCampaignTitle?: string | null;
-  currentSupply: number;
-  predictedDemand: number;
-  supplyGap: number;
-  recommendedPrepQty: number;
-  growthPercent: number;
-  riskStatus: "DEFICIT" | "SURPLUS" | "BALANCED" | string;
-  recommendation: string;
-  dataBasis: string;
-  confidencePercent: number;
-};
-
-export type ApiForecastTimelinePoint = {
-  label: string;
-  predictedDemand: number;
-  supplyBaseline: number;
-};
-
-export type ApiDemandForecastResponse = {
-  ownerId: string;
-  farmCode: string;
-  horizonDays: number;
-  currentSeasonName: string;
-  generatedAt: string;
-  modelEngine: string;
-  analyzedOrdersCount: number;
-  totalPredictedDemand: number;
-  totalAvailableSupply: number;
-  deficitCount: number;
-  surplusCount: number;
-  balancedCount: number;
-  executiveSummary: string;
-  items: ApiForecastProductItem[];
-  timeline: ApiForecastTimelinePoint[];
-};
-
 export type ApiWarehouseInventorySummary = {
   totalLotsInWarehouse: number;
   totalProducts: number;
@@ -236,90 +187,6 @@ export type ApiFarmerWarehouseInventory = {
     transportStatus: string;
   }>;
   recentMovements: ApiWarehouseMovementItem[];
-};
-
-export type ApiCropSeason = {
-  id: number;
-  ownerId: string;
-  farmCode?: string;
-  productName: string;
-  categoryCode?: string;
-  startMonth: number;
-  endMonth: number;
-  peakMultiplier?: number;
-  allocatedHectares?: number;
-  estimatedYieldKg?: number;
-  notes?: string;
-  active?: boolean;
-  seasonCode?: "UPCOMING" | "IN_SEASON" | "LATE_SEASON" | "OFF_SEASON" | string;
-  seasonLabel?: "Sắp vào mùa" | "Đang vào mùa" | "Cuối mùa" | "Hết mùa" | string;
-  crossYear?: boolean;
-  durationMonths?: number;
-  effectiveDemandMultiplier?: number;
-};
-
-export type ApiPlannedCropItem = {
-  productName: string;
-  categoryCode: string;
-  cropGroup: "PERENNIAL" | "SHORT_CYCLE" | string;
-  cropGroupLabel: string;
-  allocatedHectares: number;
-  startMonth: number;
-  endMonth: number;
-  durationMonths: number;
-  crossYear: boolean;
-  estimatedYieldKg: number;
-  demandMultiplier: number;
-  recent30dSalesKg: number;
-  historicalHarvestKg: number;
-  reason: string;
-  newlyDetected: boolean;
-  monthlyPhases: ("PREPARE" | "PEAK" | "LATE" | "REST" | string)[];
-};
-
-export type ApiRotationSuggestion = {
-  windowLabel: string;
-  startMonth: number;
-  endMonth: number;
-  suggestedCrop: string;
-  suggestedHectares: number;
-  benefit: string;
-};
-
-export type ApiCropSeasonPlanResponse = {
-  ownerId: string;
-  farmCode: string;
-  farmName: string;
-  totalAreaHectares: number;
-  totalAllocatedHectares: number;
-  perennialHectares: number;
-  shortCycleHectares: number;
-  climateZone: string;
-  climateSummary: string;
-  existingSeasonsCount: number;
-  analyzedOrdersCount: number;
-  needsReplan: boolean;
-  replanReasons: string[];
-  executiveSummary: string;
-  generatedAt: string;
-  items: ApiPlannedCropItem[];
-  overlapWarnings: string[];
-  rotationSuggestions: ApiRotationSuggestion[];
-};
-
-export type ApiApplyCropSeasonPlanRequest = {
-  ownerId?: string;
-  farmCode: string;
-  items: {
-    productName: string;
-    categoryCode?: string;
-    startMonth: number;
-    endMonth: number;
-    allocatedHectares?: number;
-    estimatedYieldKg?: number;
-    peakMultiplier?: number;
-    notes?: string;
-  }[];
 };
 
 export type ApiProductItem = {
@@ -707,37 +574,6 @@ export const farmerService = {
     await api.delete(`/farmer/certificates/${encodeURIComponent(certNumber)}`);
   },
 
-  async getDemandForecast(params?: {
-    ownerId?: string;
-    farmCode?: string;
-    horizonDays?: 7 | 14 | 30;
-  }): Promise<ApiDemandForecastResponse> {
-    const res = await api.get<{
-      success: boolean;
-      message?: string;
-      data?: ApiDemandForecastResponse;
-    }>("/farmer/ai/demand-forecast", { params });
-    if (!res.data?.success || !res.data?.data) {
-      throw new Error(res.data?.message || "Không thể tải dữ liệu dự báo nhu cầu AI");
-    }
-    return res.data.data;
-  },
-
-  async askForecastAdvisor(
-    forecast: ApiDemandForecastResponse,
-    question?: string
-  ): Promise<{ advice: string; model: string }> {
-    const res = await fetch("/api/farmer-forecast-ai", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ forecast, question }),
-    });
-    if (!res.ok) {
-      throw new Error("Không thể kết nối trợ lý chiến lược AI");
-    }
-    return (await res.json()) as { advice: string; model: string };
-  },
-
   async getWarehouseInventory(params?: {
     ownerId?: string;
     farmCode?: string;
@@ -749,68 +585,6 @@ export const farmerService = {
     }>("/farmer/warehouse-inventory", { params });
     if (!res.data?.success || !res.data?.data) {
       throw new Error(res.data?.message || "Không thể tải dữ liệu tồn kho nông sản");
-    }
-    return res.data.data;
-  },
-
-  async getCropSeasons(params?: {
-    ownerId?: string;
-    farmCode?: string;
-    month?: number;
-  }): Promise<ApiCropSeason[]> {
-    const res = await api.get<ApiCropSeason[]>("/farmer/seasons", { params });
-    return res.data || [];
-  },
-
-  async createCropSeason(payload: Partial<ApiCropSeason>): Promise<ApiCropSeason> {
-    const res = await api.post<{ success: boolean; message?: string; data?: ApiCropSeason }>(
-      "/farmer/seasons",
-      payload
-    );
-    if (!res.data?.success || !res.data?.data) {
-      throw new Error(res.data?.message || "Không thể tạo cấu hình mùa vụ");
-    }
-    return res.data.data;
-  },
-
-  async updateCropSeason(id: number, payload: Partial<ApiCropSeason>): Promise<ApiCropSeason> {
-    const res = await api.put<{ success: boolean; message?: string; data?: ApiCropSeason }>(
-      `/farmer/seasons/${id}`,
-      payload
-    );
-    if (!res.data?.success || !res.data?.data) {
-      throw new Error(res.data?.message || "Không thể cập nhật cấu hình mùa vụ");
-    }
-    return res.data.data;
-  },
-
-  async deleteCropSeason(id: number): Promise<void> {
-    await api.delete(`/farmer/seasons/${id}`);
-  },
-
-  async generateAiSeasonPlan(params?: {
-    ownerId?: string;
-    farmCode?: string;
-  }): Promise<ApiCropSeasonPlanResponse> {
-    const res = await api.get<{
-      success: boolean;
-      message?: string;
-      data?: ApiCropSeasonPlanResponse;
-    }>("/farmer/seasons/ai-plan", { params, timeout: 20000 });
-    if (!res.data?.success || !res.data?.data) {
-      throw new Error(res.data?.message || "Không thể tạo đề xuất lịch mùa vụ AI");
-    }
-    return res.data.data;
-  },
-
-  async applyAiSeasonPlan(payload: ApiApplyCropSeasonPlanRequest): Promise<ApiCropSeason[]> {
-    const res = await api.post<{
-      success: boolean;
-      message?: string;
-      data?: ApiCropSeason[];
-    }>("/farmer/seasons/ai-apply", payload);
-    if (!res.data?.success || !res.data?.data) {
-      throw new Error(res.data?.message || "Không thể áp dụng lịch mùa vụ AI");
     }
     return res.data.data;
   },
