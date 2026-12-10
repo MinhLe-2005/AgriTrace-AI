@@ -3881,6 +3881,21 @@ function FarmerPortalContent() {
             </div>
           </div>
 
+          {/* Hiển thị cảnh báo các lô cũ chưa đối soát với Kho ngay phía trên bảng sản phẩm để Farmer dễ nhận biết */}
+          {!!warehouseInventory?.legacyLots?.length && (
+            <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+              <h4 className="text-sm font-bold text-amber-900">Lô cũ chưa đối soát với Kho</h4>
+              <ul className="mt-2 divide-y divide-amber-200 text-xs text-amber-900">
+                {warehouseInventory.legacyLots.map((lot) => (
+                  <li key={lot.lotCode} className="flex flex-wrap justify-between gap-2 py-2">
+                    <span className="font-semibold">{lot.lotCode} · {lot.productName}</span>
+                    <span>{lot.reportedQuantity} {lot.unit} theo hồ sơ Farmer</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {/* Bảng 1: Tồn kho tổng hợp theo sản phẩm */}
           {(() => {
             const q = warehouseSearchQuery.trim().toLowerCase();
@@ -4123,20 +4138,6 @@ function FarmerPortalContent() {
               </div>
             );
           })()}
-
-          {!!warehouseInventory?.legacyLots?.length && (
-            <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-              <h4 className="text-sm font-bold text-amber-900">Lô cũ chưa đối soát với Kho</h4>
-              <ul className="mt-2 divide-y divide-amber-200 text-xs text-amber-900">
-                {warehouseInventory.legacyLots.map((lot) => (
-                  <li key={lot.lotCode} className="flex flex-wrap justify-between gap-2 py-2">
-                    <span className="font-semibold">{lot.lotCode} · {lot.productName}</span>
-                    <span>{lot.reportedQuantity} {lot.unit} theo hồ sơ Farmer</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
 
           {/* Tách riêng 2 bảng: Nhật ký biến động kho (nhập/xuất/điều chỉnh) và Đơn khách mua / hoàn hủy */}
           {(() => {
