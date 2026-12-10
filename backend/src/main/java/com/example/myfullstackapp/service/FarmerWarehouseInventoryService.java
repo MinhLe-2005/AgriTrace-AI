@@ -277,8 +277,14 @@ public class FarmerWarehouseInventoryService {
                             status
                     );
                     lotItems.add(item);
-                    String productKey = lot.getProductId() == null
-                            ? b.getProductId() : "SKU:" + lot.getProductId();
+                    String canonicalName = productName;
+                    Product resolvedProd = lot.getProductId() != null
+                            ? productById.get("SKU:" + lot.getProductId())
+                            : productByNameLower.get(productName.toLowerCase(Locale.ROOT));
+                    if (resolvedProd != null && resolvedProd.getName() != null) {
+                        canonicalName = resolvedProd.getName().trim();
+                    }
+                    String productKey = canonicalName.toLowerCase(Locale.ROOT) + "|" + fCode.trim().toLowerCase(Locale.ROOT);
                     groupedByProduct.computeIfAbsent(productKey, k -> new ArrayList<>()).add(item);
                 }
             } else {
@@ -299,9 +305,7 @@ public class FarmerWarehouseInventoryService {
         for (Map.Entry<String, List<LotInventoryItem>> entry : groupedByProduct.entrySet()) {
             List<LotInventoryItem> pLots = entry.getValue();
             String displayName = pLots.get(0).productName();
-            Product matchingProduct = entry.getKey().startsWith("SKU:")
-                    ? productById.get(entry.getKey())
-                    : findMatchingProduct(displayName, pLots, ownerProducts, productByNameLower);
+            Product matchingProduct = findMatchingProduct(displayName, pLots, ownerProducts, productByNameLower);
             if (matchingProduct != null) displayName = matchingProduct.getName();
             String unit = matchingProduct != null && matchingProduct.getUnit() != null ? matchingProduct.getUnit() : "kg";
             String fCode = pLots.get(0).farmCode();
