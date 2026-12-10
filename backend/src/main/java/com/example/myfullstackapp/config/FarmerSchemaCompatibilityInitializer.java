@@ -62,6 +62,12 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("ALTER TABLE IF EXISTS agri_farming_logs ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS farm_code VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS base_price BIGINT");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS auto_expiry_discount_enabled BOOLEAN DEFAULT TRUE");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS expiry_discount_percent INT DEFAULT 0");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS expiry_discount_reason VARCHAR(255)");
+                    st.execute("UPDATE agri_products SET base_price = price WHERE base_price IS NULL");
+                    st.execute("UPDATE agri_products SET auto_expiry_discount_enabled = TRUE WHERE auto_expiry_discount_enabled IS NULL");
                     st.execute("ALTER TABLE IF EXISTS agri_farmer_certificates ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("UPDATE agri_harvest_lots SET owner_id = 'farmer_hung' WHERE owner_id IS NULL");
                     st.execute("UPDATE agri_farming_logs SET owner_id = 'farmer_hung' WHERE owner_id IS NULL");

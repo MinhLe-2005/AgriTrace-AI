@@ -50,6 +50,10 @@ public class FarmerWarehouseInventoryService {
     @Autowired(required = false)
     private StorageLocationRepository storageLocationRepository;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private ExpiryDiscountService expiryDiscountService;
+
     public record InventorySummary(
             int totalLotsInWarehouse,
             int totalProducts,
@@ -312,11 +316,27 @@ public class FarmerWarehouseInventoryService {
                     .filter(l -> l.availableKg() > 0 && l.expiryDate() != null)
                     .map(LotInventoryItem::expiryDate)
                     .min(LocalDate::compareTo)
-                    .orElse(null);
+                    .orElseGet(() -> pLots.stream()
+                            .filter(l -> l.expiryDate() != null)
+                            .map(LotInventoryItem::expiryDate)
+                            .min(LocalDate::compareTo)
+                            .orElse(null));
+
+            boolean allExpiredOrHeld = pAvail <= 0.001 && pInitial > 0.001;
+            boolean hasExpiredLot = pLots.stream().anyMatch(l -> "EXPIRED".equals(l.status()));
+            boolean hasHeldLot = pLots.stream().anyMatch(l -> "HELD".equals(l.status()));
 
             String pStatus;
             if (pAvail <= 0.001) {
-                pStatus = "OUT_OF_STOCK";
+                if (allExpiredOrHeld && hasExpiredLot && !hasHeldLot) {
+                    pStatus = "EXPIRED";
+                } else if (allExpiredOrHeld && hasHeldLot && !hasExpiredLot) {
+                    pStatus = "HELD";
+                } else if (allExpiredOrHeld) {
+                    pStatus = "EXPIRED";
+                } else {
+                    pStatus = "OUT_OF_STOCK";
+                }
                 lowStockCount++;
             } else if (pAvail < 50.0) {
                 pStatus = "LOW_STOCK";
@@ -429,6 +449,9 @@ public class FarmerWarehouseInventoryService {
                     batchEventStream.broadcastBatchChanged(lot, "WAREHOUSE_STOCK_SYNC", note, "WAREHOUSE");
                 }
             });
+        }
+        if (expiryDiscountService != null) {
+            expiryDiscountService.recalculateAllProducts();
         }
     }
 

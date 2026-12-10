@@ -12,7 +12,7 @@ export function resolveGeminiApiKey(userApiKey?: string): string | null {
     process.env.GEMINI_API_KEY?.trim() ||
     process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim() ||
     "";
-  if (!rawKey || !rawKey.startsWith("AIza")) {
+  if (!rawKey || (!rawKey.startsWith("AIza") && !rawKey.startsWith("AQ."))) {
     return null;
   }
   return rawKey;
@@ -51,7 +51,7 @@ export async function callGeminiMultimodal(options: {
   timeoutMs?: number;
   models?: string[];
 }): Promise<{ text: string; model: string } | null> {
-  const candidateModels = options.models ?? ["gemini-2.0-flash", "gemini-1.5-flash"];
+  const candidateModels = options.models ?? ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.0-flash"];
   for (const model of candidateModels) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${options.apiKey}`;
