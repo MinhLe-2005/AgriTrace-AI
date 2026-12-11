@@ -1,24 +1,13 @@
 "use client";
 
 import {
-  AlertCircle,
+  ArrowRight,
   Bot,
   Camera,
-  Check,
-  ChevronRight,
-  ExternalLink,
-  Key,
-  MessageSquare,
-  RefreshCw,
-  Send,
-  Settings,
-  Sparkles,
-  Trash2,
-  User,
-  X,
-  ShoppingBag,
-  ArrowRight,
   RotateCcw,
+  Send,
+  Sparkles,
+  X,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -39,7 +28,7 @@ interface Message {
   imageUrl?: string;
 }
 
-const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v4";
+const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v5";
 
 function parseMessageContent(raw: string): { cleanText: string; actions: ActionLink[] } {
   const actions: ActionLink[] = [];
@@ -58,7 +47,7 @@ const INITIAL_MESSAGES: Message[] = [
   {
     role: "assistant",
     content:
-      "Xin chào! Tôi là **Trợ lý AI Nông Sản AgriTrace**.\nTôi đồng hành cùng bạn 24/7 để cập nhật liên tục giá bán tại vườn, tiêu chuẩn an toàn VietGAP và trạng thái bảo quản chuỗi lạnh:\n\n- 🍓 **Dâu tây New Zealand Mộc Châu**: **170.100 đ** / Hộp 500g *(Trợ giá -19%, gốc 210.000 đ)*\n- 🍊 **Cam sành Hàm Yên tép vàng**: **45.000 đ** / KG *(Giảm -18%, gốc 55.000 đ)*\n- 🥬 **Xà lách thủy canh & Cải Kale**: **33.600 đ – 60.000 đ** / KG *(Vụ mùa tươi mới)*\n- 🥑 **Bơ sáp 034 Cao Nguyên**: **74.700 đ** / KG *(Xả kho -17%, gốc 90.000 đ)*\n- 📜 **Cam kết an toàn**: 100% chứng nhận VietGAP / GlobalGAP, kiểm định Quatest dư lượng BVTV = 0\n\nBạn muốn tìm hiểu thêm về loại nông sản nào, công thức món ngon hay đặt mua giao xe lạnh hôm nay ạ?\n\n[[ACTION: ⚡ Mua Ngay Dâu Tây (170.100đ) | /products?search=Dâu+Tây&buy=LOT-DT-2026-11]]\n[[ACTION: ⚡ Mua Ngay Cam Sành (45.000đ) | /products?search=Cam+Sành&buy=SP-CS-03]]\n[[ACTION: 🥬 Mua Rau Củ Thủy Canh | /products?cat=rau_la]]\n[[ACTION: 🔍 Tra Cứu Lô Dâu Tây LOT-DT-2026-11 | /traceability?batch=LOT-DT-2026-11]]\n[[ACTION: 🎁 Ví Voucher & Điểm Thưởng | /dashboard/customer?tab=vouchers]]",
+      "Xin chào! Tôi là **Trợ lý AI AgriTrace** — hỗ trợ tư vấn nông sản tươi sạch, kiểm tra tồn kho theo thời gian thực và tra cứu đơn hàng 24/7.\n\nBạn có thể hỏi tôi bất kỳ lúc nào về:\n- **Nông sản đang mở bán hôm nay**, giá tại vườn & chứng nhận VietGAP\n- **Kiểm tra trạng thái đơn hàng**, tài xế giao lạnh & điểm hội viên **AgriClub**\n- **Chụp/gửi ảnh rau củ quả** để AI kiểm tra độ tươi nhanh\n\n[[ACTION: 🛒 Xem Nông Sản Hôm Nay | /products]]\n[[ACTION: 📦 Đơn Hàng Của Tôi | /dashboard/customer?tab=orders]]\n[[ACTION: 🔍 Quét Mã Truy Xuất QR | /traceability]]\n[[ACTION: 🎁 Ví Voucher & Điểm Thưởng | /dashboard/customer?tab=vouchers]]",
     time: "Vừa xong",
   },
 ];
@@ -92,18 +81,15 @@ export function GeminiChatWidget({
   const [input, setInput] = useState("");
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [customKey, setCustomKey] = useState("");
   const [isClientLoaded, setIsClientLoaded] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 1. Load saved messages & custom API Key from localStorage on client mount
+  // 1. Load saved messages from localStorage on client mount
   useEffect(() => {
     if (typeof window !== "undefined") {
       try {
-        const savedKey = localStorage.getItem("agritrace_gemini_api_key")?.trim() || "";
-        if (savedKey) setCustomKey(savedKey);
+        localStorage.removeItem("agritrace_gemini_api_key");
 
         const savedHistory = localStorage.getItem(CHAT_STORAGE_KEY);
         if (savedHistory) {
@@ -154,21 +140,6 @@ export function GeminiChatWidget({
     if (isFloating && onClose) {
       onClose();
     }
-  };
-
-  const handleSaveKey = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = customKey.trim();
-    if (!clean) {
-      localStorage.removeItem("agritrace_gemini_api_key");
-      setCustomKey("");
-      toast.info("Đã xóa API Key tùy chỉnh. Hệ thống sẽ sử dụng key từ tệp .env.local.");
-    } else {
-      localStorage.setItem("agritrace_gemini_api_key", clean);
-      setCustomKey(clean);
-      toast.success("Đã lưu Google Gemini API Key thành công!");
-    }
-    setShowSettings(false);
   };
 
   const handleClearHistory = () => {
@@ -233,7 +204,6 @@ export function GeminiChatWidget({
             content: m.content,
             imageDataUrl: m.imageUrl,
           })),
-          apiKey: customKey || undefined,
           authToken: accessToken || undefined,
           userEmail: user?.email || undefined,
           userName: user?.name || undefined,
@@ -338,15 +308,6 @@ export function GeminiChatWidget({
           >
             <RotateCcw size={14} />
           </button>
-          <button
-            onClick={() => setShowSettings(!showSettings)}
-            className={`p-1.5 rounded-xl active:scale-95 transition-all cursor-pointer ${
-              showSettings ? "bg-white/20 text-white" : "text-emerald-300/80 hover:text-white hover:bg-white/10"
-            }`}
-            title="Cài đặt API Key"
-          >
-            <Settings size={14} />
-          </button>
           {isFloating && onClose && (
             <button
               onClick={onClose}
@@ -358,41 +319,6 @@ export function GeminiChatWidget({
           )}
         </div>
       </div>
-
-      {/* ── Settings Drawer (For API Key) ── */}
-      {showSettings && (
-        <div className="p-3 bg-white border-b border-[#EBE7DF] text-xs space-y-2 shrink-0 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between text-[11px] font-bold text-emerald-950">
-            <span className="flex items-center gap-1.5">
-              <Key size={12} className="text-emerald-700" /> Cấu Hình Google Gemini API Key
-            </span>
-            <a
-              href="https://aistudio.google.com/app/apikey"
-              target="_blank"
-              rel="noreferrer"
-              className="text-emerald-700 hover:text-emerald-900 underline flex items-center gap-0.5"
-            >
-              Lấy Key miễn phí <ExternalLink size={10} />
-            </a>
-          </div>
-
-          <form onSubmit={handleSaveKey} className="flex gap-1.5">
-            <input
-              type="password"
-              value={customKey}
-              onChange={(e) => setCustomKey(e.target.value)}
-              placeholder="Dán key AIzaSy... (hoặc để trống dùng mặc định)"
-              className="flex-1 px-3 py-1.5 rounded-lg border border-gray-300 focus:outline-none focus:border-emerald-600 font-mono text-[11px] bg-white shadow-2xs"
-            />
-            <button
-              type="submit"
-              className="px-3.5 py-1.5 bg-[#16261E] hover:bg-emerald-800 text-white font-bold rounded-lg text-[11px] transition-colors cursor-pointer shrink-0 shadow-2xs"
-            >
-              Lưu
-            </button>
-          </form>
-        </div>
-      )}
 
       {/* ── Message Area (Gentle on the eyes, warm botanical tones) ── */}
       <div className="flex-1 min-h-0 p-3.5 overflow-y-auto space-y-3 bg-[#FBF9F5]">

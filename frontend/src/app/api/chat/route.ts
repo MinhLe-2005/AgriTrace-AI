@@ -437,7 +437,7 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
 
   if (hasImage) {
     return (
-      "Dạ mình đã nhận được ảnh của bạn 📸! Tuy nhiên trình phân tích ảnh chuyên sâu AI Vision cần Google Gemini API Key đang hoạt động.\n\n" +
+      "Dạ mình đã nhận được ảnh của bạn 📸! Hiện trình phân tích ảnh tự động đang bận tạm thời.\n\n" +
       "- Nếu nông sản có dấu hiệu dập nát hoặc không đạt chuẩn tươi sạch khi nhận hàng, bạn được **đổi trả 1-đổi-1 miễn phí hoặc hoàn tiền 100% trong 24 giờ**.\n" +
       "- Bạn có thể vào **Đơn Mua → Khiếu nại / Hoàn tiền** để gửi ảnh trực tiếp cho Chủ vườn và Admin xử lý ngay!\n\n" +
       "[[ACTION: 📦 Gửi Khiếu Nại Kèm Ảnh | /dashboard/customer?tab=messages]]\n" +
@@ -649,14 +649,12 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       messages,
-      apiKey: userApiKey,
       authToken,
       userEmail,
       userName,
       imageDataUrl,
     } = body as {
       messages: Array<{ role: string; content: string; imageDataUrl?: string }>;
-      apiKey?: string;
       authToken?: string;
       userEmail?: string;
       userName?: string;
@@ -681,7 +679,7 @@ export async function POST(req: NextRequest) {
       imageDataUrl || [...messages].reverse().find((m) => m.imageDataUrl)?.imageDataUrl
     );
 
-    const apiKey = resolveGeminiApiKey(userApiKey);
+    const apiKey = resolveGeminiApiKey();
     if (!apiKey) {
       return NextResponse.json({
         reply: buildSmartFallbackReply(lastUserMessage, liveContext, Boolean(latestImage)),
