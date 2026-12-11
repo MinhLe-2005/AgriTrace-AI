@@ -29,7 +29,18 @@ public final class WarehouseOperations {
             @NotNull String lotId,
             @NotNull UUID locationId,
             UUID targetLocationId,
-            @NotNull @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal quantityKg) {}
+            @NotNull @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal quantityKg,
+            @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal damagedKg,
+            @Size(max = 500) String defectReason) {
+        public LineInput(
+                String lotId, UUID locationId, UUID targetLocationId, BigDecimal quantityKg) {
+            this(lotId, locationId, targetLocationId, quantityKg, BigDecimal.ZERO, null);
+        }
+
+        public BigDecimal safeDamagedKg() {
+            return damagedKg == null ? BigDecimal.ZERO : damagedKg;
+        }
+    }
 
     public record DocumentInput(
             UUID targetWarehouseId,
@@ -59,7 +70,20 @@ public final class WarehouseOperations {
             UUID targetLocationId,
             BigDecimal quantityKg,
             BigDecimal expectedKg,
-            BigDecimal receivedKg) {}
+            BigDecimal receivedKg,
+            BigDecimal damagedKg,
+            String defectReason) {
+        public LineView(
+                UUID id,
+                String lotId,
+                UUID locationId,
+                UUID targetLocationId,
+                BigDecimal quantityKg,
+                BigDecimal expectedKg,
+                BigDecimal receivedKg) {
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, BigDecimal.ZERO, null);
+        }
+    }
 
     public record DocumentView(
             UUID id,
@@ -356,7 +380,43 @@ public final class WarehouseOperations {
             String transportStatus,
             String shipmentCode,
             String shipmentStatus,
-            String productName) {
+            String productName,
+            BigDecimal damagedKg,
+            UUID targetWarehouseId,
+            String targetWarehouseName) {
+        public LotSummary(
+                String id,
+                String productId,
+                String lotCode,
+                LocalDate expiryDate,
+                BigDecimal initialQuantity,
+                String unit,
+                String status,
+                BigDecimal receivedKg,
+                BigDecimal remainingReceivableKg,
+                String transportStatus,
+                String shipmentCode,
+                String shipmentStatus,
+                String productName) {
+            this(
+                    id,
+                    productId,
+                    lotCode,
+                    expiryDate,
+                    initialQuantity,
+                    unit,
+                    status,
+                    receivedKg,
+                    remainingReceivableKg,
+                    transportStatus,
+                    shipmentCode,
+                    shipmentStatus,
+                    productName,
+                    BigDecimal.ZERO,
+                    null,
+                    null);
+        }
+
         public LotSummary(
                 String id,
                 String productId,
@@ -365,7 +425,23 @@ public final class WarehouseOperations {
                 BigDecimal initialQuantity,
                 String unit,
                 String status) {
-            this(id, productId, lotCode, expiryDate, initialQuantity, unit, status, null, null, null, null, null, productId);
+            this(
+                    id,
+                    productId,
+                    lotCode,
+                    expiryDate,
+                    initialQuantity,
+                    unit,
+                    status,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    productId,
+                    BigDecimal.ZERO,
+                    null,
+                    null);
         }
     }
 }

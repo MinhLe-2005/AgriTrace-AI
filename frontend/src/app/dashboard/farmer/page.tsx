@@ -92,7 +92,11 @@ export type BatchItem = {
   cert: string;
   cultivation: string;
   transportDestination?: string;
-  transportStatus?: "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" | "Đã nhập một phần";
+  targetWarehouseId?: string | null;
+  receivedGoodKg?: number | null;
+  damagedKg?: number | null;
+  defectNote?: string | null;
+  transportStatus?: "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" | "Đã nhập một phần" | "Đã nhập kho (có hàng lỗi)";
 };
 
 export type FarmingLogItem = {
@@ -452,8 +456,11 @@ const DEFAULT_CERTS: CertificationItem[] = [
 
 function normalizeTransportStatus(
   raw?: string | null
-): "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" | "Đã nhập một phần" {
+): "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" | "Đã nhập một phần" | "Đã nhập kho (có hàng lỗi)" {
   const lower = (raw || "").trim().toLowerCase();
+  if (lower.includes("có hàng lỗi") || lower.includes("hao hụt")) {
+    return "Đã nhập kho (có hàng lỗi)";
+  }
   if (
     lower.includes("đang vận chuyển") ||
     lower.includes("đang giao") ||
@@ -1133,6 +1140,10 @@ function FarmerPortalContent() {
             cert: b.cert || "VietGAP",
             cultivation: b.cultivation || "Theo tiêu chuẩn",
             transportDestination: b.transportDestination || "Lưu tại kho bảo quản nông trại",
+            targetWarehouseId: b.targetWarehouseId ?? null,
+            receivedGoodKg: b.receivedGoodKg ?? null,
+            damagedKg: b.damagedKg ?? null,
+            defectNote: b.defectNote ?? null,
             transportStatus: normalizeTransportStatus(b.transportStatus),
           }));
           setBatches(mapped);
@@ -1265,6 +1276,10 @@ function FarmerPortalContent() {
                     statusColor: resolveBatchStatusColor(data.status, data.statusColor),
                     transportStatus: data.transportStatus ? normalizeTransportStatus(data.transportStatus) : item.transportStatus,
                     transportDestination: data.transportDestination || item.transportDestination,
+                    targetWarehouseId: data.targetWarehouseId ?? item.targetWarehouseId,
+                    receivedGoodKg: data.receivedGoodKg ?? item.receivedGoodKg,
+                    damagedKg: data.damagedKg ?? item.damagedKg,
+                    defectNote: data.defectNote ?? item.defectNote,
                   };
                 }
                 return item;
@@ -1297,8 +1312,15 @@ function FarmerPortalContent() {
               toast.error(`⚠️ [Admin Thẩm Định] Từ chối xuất kho lô ${data.code}: ${data.note || "Yêu cầu tái kiểm định"}`);
             } else if (data.actionType === "DRIVER_PICKUP") {
               toast.success(`🚚 [Tài Xế Nhận Hàng] Đã quét QR tiếp nhận lô ${data.code} lên xe lạnh!`);
+            } else if (data.actionType === "WAREHOUSE_INBOUND_DEFECT") {
+              toast.error(
+                `⚠️ [Kho Báo Hàng Lỗi] ${data.note || `Lô ${data.code} phát hiện ${data.damagedKg ?? 0} kg bị hư hỏng/lỗi khi nhập kho!`}`
+              );
+              loadWarehouseInventory(true);
             } else if (data.actionType === "WAREHOUSE_INBOUND") {
-              toast.success(`🏢 [Thủ Kho Nhập Kho] Đã quét QR hoàn tất nhập kho đích cho lô ${data.code}!`);
+              toast.success(
+                `🏢 [Thủ Kho Nhập Kho] ${data.note || `Đã xác nhận nhập kho đích cho lô ${data.code}!`}`
+              );
               loadWarehouseInventory(true);
             } else if (data.actionType === "WAREHOUSE_STOCK_SYNC") {
               loadWarehouseInventory(true);
@@ -1807,6 +1829,9 @@ function FarmerPortalContent() {
     }
 
     const targetFarm = visibleFarms.find((f) => f.code === formFarmCode) || currentFarm;
+    const matchedWarehouseDest = warehouseDestinations.find(
+      (w) => w.name.trim().toLowerCase() === formTransportDest.trim().toLowerCase()
+    );
     const newBatch: BatchItem = {
       code: codeUpper,
       farmCode: targetFarm.code,
@@ -1822,6 +1847,7 @@ function FarmerPortalContent() {
       cert: formCert,
       cultivation: formCultivation.trim() || "Theo quy trình an toàn",
       transportDestination: formTransportDest,
+      targetWarehouseId: matchedWarehouseDest?.id ?? null,
       transportStatus: "Chưa vận chuyển",
     };
 
@@ -1844,6 +1870,7 @@ function FarmerPortalContent() {
         cultivation: newBatch.cultivation,
         farmName: `${targetFarm.name} (Mã: ${targetFarm.code})`,
         transportDestination: newBatch.transportDestination,
+        targetWarehouseId: matchedWarehouseDest?.id ?? null,
         transportStatus: newBatch.transportStatus,
       });
 
@@ -3214,9 +3241,18 @@ function FarmerPortalContent() {
                                       <Clock size={11} className="text-amber-600" /> Chưa vận chuyển
                                     </span>
                                   )}
-                                  <div className="text-[10px] text-gray-500 font-medium mt-1 truncate max-w-[150px]" title={b.transportDestination}>
+                                  <div className="text-[10px] text-gray-500 font-medium mt-1 truncate max-w-[165px]" title={b.transportDestination}>
                                     Đến: {b.transportDestination || "Kho phân phối"}
                                   </div>
+                                  {(b.damagedKg ?? 0) > 0 && (
+                                    <div
+                                      className="mt-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800"
+                                      title={b.defectNote || "Kho báo cáo phát hiện hàng hư hỏng/lỗi khi kiểm nhận"}
+                                    >
+                                      Đạt {(b.receivedGoodKg ?? 0).toLocaleString("vi-VN")}/{b.qty} {b.unit} · Lỗi {(b.damagedKg ?? 0).toLocaleString("vi-VN")} kg
+                                      {b.defectNote ? ` (${b.defectNote})` : ""}
+                                    </div>
+                                  )}
                                 </td>
 
                                 {/* Trạng Thái Kiểm Duyệt 3 bước: Duyệt xuất kho -> Vận chuyển tới kho -> Đã nhập kho */}
@@ -3946,6 +3982,90 @@ function FarmerPortalContent() {
             </div>
           </div>
 
+          {/* Thông báo hàng lỗi / hao hụt từ Kho khi kiểm nhận đầu vào */}
+          {(() => {
+            const defectiveLots = Array.from(
+              new Map(
+                (warehouseInventory?.lots || [])
+                  .filter((l) => (l.damagedKg ?? 0) > 0)
+                  .map((l) => [l.lotCode, l])
+              ).values()
+            );
+            const defectiveBatchesOnly = visibleBatches.filter(
+              (b) =>
+                (b.damagedKg ?? 0) > 0 &&
+                !defectiveLots.some((l) => l.lotCode.toUpperCase() === b.code.toUpperCase())
+            );
+            if (defectiveLots.length === 0 && defectiveBatchesOnly.length === 0) return null;
+            return (
+              <section className="rounded-2xl border border-rose-200 bg-rose-50/90 p-4 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="flex items-center gap-2 text-sm font-bold text-rose-900">
+                    <AlertTriangle size={16} className="text-rose-600" />
+                    Thông báo hàng lỗi / hư hỏng từ Kho khi kiểm nhận (
+                    {defectiveLots.length + defectiveBatchesOnly.length} lô ·{" "}
+                    {(warehouseInventory?.summary.totalDamagedKg ?? 0).toLocaleString("vi-VN")} kg bị loại)
+                  </h4>
+                  <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                    Đối chiếu thực nhận / khai báo
+                  </span>
+                </div>
+                <ul className="mt-2.5 divide-y divide-rose-200/70 text-xs text-rose-950">
+                  {defectiveLots.map((lot) => {
+                    const declared = lot.declaredKg ?? lot.quantityKg + (lot.damagedKg ?? 0);
+                    return (
+                      <li key={lot.lotCode} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <div>
+                          <span className="font-mono font-bold">{lot.lotCode}</span> ·{" "}
+                          <span className="font-semibold">{lot.productName}</span> ·{" "}
+                          <span className="text-rose-800">
+                            {lot.warehouseName}
+                            {lot.zoneCode ? ` [${lot.zoneCode}]` : ""}
+                          </span>
+                          {lot.defectNote && (
+                            <p className="mt-0.5 text-[11px] text-rose-800">
+                              Lý do từ thủ kho: <strong>{lot.defectNote}</strong>
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono">
+                          <span className="rounded-lg bg-white px-2 py-0.5 font-bold text-emerald-800 border border-emerald-200">
+                            Đạt {lot.quantityKg.toLocaleString("vi-VN")} / {declared.toLocaleString("vi-VN")} kg
+                          </span>
+                          <span className="rounded-lg bg-rose-600 px-2 py-0.5 font-bold text-white">
+                            Lỗi {(lot.damagedKg ?? 0).toLocaleString("vi-VN")} kg
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                  {defectiveBatchesOnly.map((b) => (
+                    <li key={b.code} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <div>
+                        <span className="font-mono font-bold">{b.code}</span> ·{" "}
+                        <span className="font-semibold">{b.product}</span> ·{" "}
+                        <span className="text-rose-800">{b.transportDestination}</span>
+                        {b.defectNote && (
+                          <p className="mt-0.5 text-[11px] text-rose-800">
+                            Lý do từ thủ kho: <strong>{b.defectNote}</strong>
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 font-mono">
+                        <span className="rounded-lg bg-white px-2 py-0.5 font-bold text-emerald-800 border border-emerald-200">
+                          Đạt {(b.receivedGoodKg ?? 0).toLocaleString("vi-VN")} / {b.qty} {b.unit}
+                        </span>
+                        <span className="rounded-lg bg-rose-600 px-2 py-0.5 font-bold text-white">
+                          Lỗi {(b.damagedKg ?? 0).toLocaleString("vi-VN")} kg
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })()}
+
           {/* Hiển thị cảnh báo các lô cũ chưa đối soát với Kho ngay phía trên bảng sản phẩm để Farmer dễ nhận biết */}
           {!!warehouseInventory?.legacyLots?.length && (
             <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
@@ -4217,7 +4337,7 @@ function FarmerPortalContent() {
                                             <tr className="bg-gray-50 text-gray-500 uppercase font-bold border-b border-gray-200">
                                               <th className="py-2 px-3">Mã Lô</th>
                                               <th className="py-2 px-3">Kho Tiếp Nhận & Vị Trí</th>
-                                              <th className="py-2 px-3 text-right">Còn Lại / Nhập Kho</th>
+                                              <th className="py-2 px-3 text-right">Thực Nhận / Khai Báo &amp; Lỗi</th>
                                               <th className="py-2 px-3">Hạn Sử Dụng</th>
                                               <th className="py-2 px-3">Tình Trạng</th>
                                             </tr>
@@ -4248,15 +4368,48 @@ function FarmerPortalContent() {
                                                 <tr key={lot.balanceId} className="hover:bg-stone-50/60">
                                                   <td className="py-2 px-3 font-mono font-bold text-gray-900">{lot.lotCode}</td>
                                                   <td className="py-2 px-3 text-gray-600">
-                                                    {lot.warehouseName} · <span className="font-mono text-gray-800">{lot.locationCode}</span>
+                                                    {lot.warehouseName} ·{" "}
+                                                    {lot.zoneCode && (
+                                                      <span className="mr-1 rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800 border border-emerald-200">
+                                                        {lot.zoneCode}
+                                                      </span>
+                                                    )}
+                                                    <span className="font-mono text-gray-800">{lot.locationCode}</span>
                                                     {lot.locationName && <span className="text-gray-400"> ({lot.locationName})</span>}
                                                   </td>
                                                   <td className="py-2 px-3 text-right font-mono">
-                                                    <span className="font-bold text-emerald-700">{lot.availableKg.toLocaleString("vi-VN")} kg</span>
-                                                    <span className="text-gray-400"> / {lot.quantityKg.toLocaleString("vi-VN")} kg</span>
-                                                    {lot.reservedKg > 0 && (
-                                                      <span className="text-amber-700 ml-1.5">(Giữ {lot.reservedKg.toLocaleString("vi-VN")} kg)</span>
-                                                    )}
+                                                    {(() => {
+                                                      const declared = lot.declaredKg && lot.declaredKg > 0 ? lot.declaredKg : lot.quantityKg;
+                                                      const damaged = lot.damagedKg ?? 0;
+                                                      return (
+                                                        <div>
+                                                          <span className="font-bold text-emerald-700">
+                                                            {lot.availableKg.toLocaleString("vi-VN")} kg
+                                                          </span>
+                                                          <span className="text-gray-400">
+                                                            {" "}/ {declared.toLocaleString("vi-VN")} kg
+                                                          </span>
+                                                          {damaged > 0 && (
+                                                            <span
+                                                              className="ml-1.5 inline-flex rounded-full bg-rose-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-rose-800"
+                                                              title={lot.defectNote || "Hàng hư hỏng/lỗi khi kho kiểm nhận"}
+                                                            >
+                                                              Lỗi {damaged.toLocaleString("vi-VN")} kg
+                                                            </span>
+                                                          )}
+                                                          {lot.reservedKg > 0 && (
+                                                            <span className="text-amber-700 ml-1.5">
+                                                              (Giữ {lot.reservedKg.toLocaleString("vi-VN")} kg)
+                                                            </span>
+                                                          )}
+                                                          {damaged > 0 && lot.defectNote && (
+                                                            <div className="mt-0.5 font-sans text-[10px] text-rose-700">
+                                                              Lý do: {lot.defectNote}
+                                                            </div>
+                                                          )}
+                                                        </div>
+                                                      );
+                                                    })()}
                                                   </td>
                                                   <td className="py-2 px-3 font-mono text-gray-600">
                                                     {lot.expiryDate ? new Date(lot.expiryDate).toLocaleDateString("vi-VN") : "—"}

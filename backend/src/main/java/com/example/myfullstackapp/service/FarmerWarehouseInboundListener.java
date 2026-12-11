@@ -47,6 +47,15 @@ public class FarmerWarehouseInboundListener {
                 ? event.actor().trim()
                 : "Thủ kho hệ thống";
 
+        Map<String, WarehouseLotInboundEvent.LotReceiptSummary> summaryByCode = new HashMap<>();
+        if (event.lotSummaries() != null) {
+            for (var s : event.lotSummaries()) {
+                if (s != null && s.lotCode() != null) {
+                    summaryByCode.put(s.lotCode().trim().toUpperCase(Locale.ROOT), s);
+                }
+            }
+        }
+
         for (String code : event.lotCodes()) {
             try {
                 Optional<HarvestLot> lotOpt = harvestLotRepository.findByCodeIgnoreCase(code.trim());
@@ -54,16 +63,66 @@ public class FarmerWarehouseInboundListener {
                     continue;
                 }
                 HarvestLot lot = lotOpt.get();
-                boolean complete = event.fullyReceivedLotCodes().contains(code);
-                lot.setTransportStatus(complete ? "Đã nhập kho đích" : "Đã nhập một phần");
+                var summary = summaryByCode.get(code.trim().toUpperCase(Locale.ROOT));
+                boolean complete = summary != null
+                        ? summary.fullyAccounted()
+                        : event.fullyReceivedLotCodes().contains(code);
+                boolean hasReceiptDefect = summary != null
+                        && summary.receiptDamagedKg() != null
+                        && summary.receiptDamagedKg().signum() > 0;
+                boolean hasTotalDefect = summary != null
+                        && summary.totalDamagedKg() != null
+                        && summary.totalDamagedKg().signum() > 0;
+
+                if (summary != null) {
+                    if (summary.totalGoodKg() != null) {
+                        lot.setReceivedGoodKg(summary.totalGoodKg().doubleValue());
+                    }
+                    if (summary.totalDamagedKg() != null) {
+                        lot.setDamagedKg(summary.totalDamagedKg().doubleValue());
+                    }
+                    if (hasReceiptDefect && summary.defectReason() != null && !summary.defectReason().isBlank()) {
+                        lot.setDefectNote(summary.defectReason().trim());
+                    }
+                }
+                lot.setTransportStatus(
+                        complete
+                                ? (hasTotalDefect ? "Đã nhập kho (có hàng lỗi)" : "Đã nhập kho đích")
+                                : "Đã nhập một phần");
                 lot.setTransportDestination(warehouseName);
                 HarvestLot saved = harvestLotRepository.save(lot);
 
-                appendInboundTimeline(saved, warehouseName, staffName, complete);
+                appendInboundTimeline(saved, warehouseName, staffName, complete, summary);
+
+                String sseAction = hasReceiptDefect ? "WAREHOUSE_INBOUND_DEFECT" : "WAREHOUSE_INBOUND";
+                String sseMessage;
+                if (hasReceiptDefect) {
+                    String reasonPart = summary.defectReason() != null && !summary.defectReason().isBlank()
+                            ? " · Lý do: " + summary.defectReason()
+                            : "";
+                    sseMessage = String.format(
+                            "Kho %s kiểm nhận lô %s: đạt %s/%s kg, phát hiện %s kg bị hư hỏng/lỗi%s",
+                            warehouseName,
+                            saved.getCode(),
+                            fmtKg(summary.totalGoodKg()),
+                            fmtKg(summary.declaredKg()),
+                            fmtKg(summary.receiptDamagedKg()),
+                            reasonPart);
+                } else if (summary != null) {
+                    sseMessage = String.format(
+                            "Thủ kho %s đã xác nhận nhập %s/%s kg tại %s",
+                            staffName,
+                            fmtKg(summary.totalGoodKg()),
+                            fmtKg(summary.declaredKg()),
+                            warehouseName);
+                } else {
+                    sseMessage = "Thủ kho " + staffName + " đã xác nhận nhập kho tại " + warehouseName;
+                }
+
                 batchEventStream.broadcastBatchChanged(
                         saved,
-                        "WAREHOUSE_INBOUND",
-                        "Thủ kho " + staffName + " đã xác nhận nhập kho tại " + warehouseName,
+                        sseAction,
+                        sseMessage,
                         "WAREHOUSE"
                 );
             } catch (Exception ex) {
@@ -72,7 +131,17 @@ public class FarmerWarehouseInboundListener {
         }
     }
 
-    private void appendInboundTimeline(HarvestLot lot, String warehouseName, String staffName, boolean complete) {
+    private static String fmtKg(java.math.BigDecimal value) {
+        if (value == null) return "0";
+        return value.stripTrailingZeros().toPlainString();
+    }
+
+    private void appendInboundTimeline(
+            HarvestLot lot,
+            String warehouseName,
+            String staffName,
+            boolean complete,
+            WarehouseLotInboundEvent.LotReceiptSummary summary) {
         TraceabilityRecord record = traceabilityRecordRepository
                 .findByBatchCodeIgnoreCase(lot.getCode())
                 .orElseGet(() -> TraceabilityRecord.builder()
@@ -96,14 +165,55 @@ public class FarmerWarehouseInboundListener {
             }
         }
 
+        boolean hasTotalDefect = summary != null
+                && summary.totalDamagedKg() != null
+                && summary.totalDamagedKg().signum() > 0;
         Map<String, String> entry = new LinkedHashMap<>();
         entry.put("stage", "Nhập kho đích");
         entry.put("time", LocalDateTime.now().format(TS_FMT));
-        entry.put("badge", complete ? "Đã nhập kho đích" : "Đã nhập một phần");
-        entry.put("note", String.format(
-                "Thủ kho %s đã xác nhận %s tại %s.",
-                staffName, complete ? "nhập đủ lô" : "nhập một phần lô", warehouseName
-        ));
+        entry.put(
+                "badge",
+                complete
+                        ? (hasTotalDefect ? "Đã nhập kho (có hàng lỗi)" : "Đã nhập kho đích")
+                        : "Đã nhập một phần");
+        if (summary != null && hasTotalDefect) {
+            String rackPart = summary.rackSummary() != null && !summary.rackSummary().isBlank()
+                    ? " (" + summary.rackSummary() + ")"
+                    : "";
+            String reasonPart = summary.defectReason() != null && !summary.defectReason().isBlank()
+                    ? " Lý do: " + summary.defectReason() + "."
+                    : "";
+            entry.put(
+                    "note",
+                    String.format(
+                            "Thủ kho %s kiểm nhận tại %s%s: đạt %s/%s kg, loại bỏ %s kg bị hư hỏng/lỗi.%s",
+                            staffName,
+                            warehouseName,
+                            rackPart,
+                            fmtKg(summary.totalGoodKg()),
+                            fmtKg(summary.declaredKg()),
+                            fmtKg(summary.totalDamagedKg()),
+                            reasonPart));
+        } else if (summary != null) {
+            String rackPart = summary.rackSummary() != null && !summary.rackSummary().isBlank()
+                    ? " (" + summary.rackSummary() + ")"
+                    : "";
+            entry.put(
+                    "note",
+                    String.format(
+                            "Thủ kho %s đã xác nhận nhập %s/%s kg tại %s%s.",
+                            staffName,
+                            fmtKg(summary.totalGoodKg()),
+                            fmtKg(summary.declaredKg()),
+                            warehouseName,
+                            rackPart));
+        } else {
+            entry.put(
+                    "note",
+                    String.format(
+                            "Thủ kho %s đã xác nhận %s tại %s.",
+                            staffName, complete ? "nhập đủ lô" : "nhập một phần lô", warehouseName));
+        }
         int existingIdx = -1;
         for (int i = 0; i < timeline.size(); i++) {
             Map<String, String> prev = timeline.get(i);

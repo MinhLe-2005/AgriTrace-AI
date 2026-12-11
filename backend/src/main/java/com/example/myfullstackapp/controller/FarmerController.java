@@ -84,6 +84,9 @@ public class FarmerController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.ExpiryDiscountService expiryDiscountService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.WarehouseRepository warehouseRepository;
+
     @PostMapping(value = "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<FarmerMediaStorageService.StoredMediaResult>> uploadProofImage(
             @RequestParam("file") MultipartFile file,
@@ -663,6 +666,26 @@ public class FarmerController {
         if (req.getTransportDestination() != null) {
             req.setTransportDestination(req.getTransportDestination().trim());
         }
+        if (warehouseRepository != null) {
+            if (req.getTargetWarehouseId() != null) {
+                var targetWh = warehouseRepository.findById(req.getTargetWarehouseId()).orElse(null);
+                if (targetWh == null || !targetWh.isActive()) {
+                    return ResponseEntity.badRequest()
+                            .body(ApiResponse.error("Kho nhận hàng đích không tồn tại hoặc đã ngừng hoạt động."));
+                }
+                req.setTargetWarehouseId(targetWh.getId());
+                req.setTransportDestination(targetWh.getName());
+            } else if (req.getTransportDestination() != null && !req.getTransportDestination().isBlank()) {
+                String destName = req.getTransportDestination().trim();
+                warehouseRepository.findAll().stream()
+                        .filter(w -> w.isActive() && w.getName() != null && w.getName().trim().equalsIgnoreCase(destName))
+                        .findFirst()
+                        .ifPresent(w -> req.setTargetWarehouseId(w.getId()));
+            }
+        }
+        req.setReceivedGoodKg(null);
+        req.setDamagedKg(null);
+        req.setDefectNote(null);
         if (req.getCreatedAt() == null) {
             req.setCreatedAt(LocalDateTime.now());
         }

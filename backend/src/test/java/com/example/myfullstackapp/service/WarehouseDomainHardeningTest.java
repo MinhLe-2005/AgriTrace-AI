@@ -869,4 +869,170 @@ class WarehouseDomainHardeningTest {
         verify(evaluator).evaluateWarehouse(whId);
         verify(events).publishEvent(new Changed(whId, "TELEMETRY"));
     }
+
+    @Test
+    void inboundWithDamagedKgAddsOnlyGoodStockClosesLotAndNotifiesFarmerWithDefectDetails() {
+        InventoryService inventory = mock(InventoryService.class);
+        FefoAllocationService fefo = mock(FefoAllocationService.class);
+        StockReservationService reservationService = mock(StockReservationService.class);
+        WarehouseDocumentRepository documents = mock(WarehouseDocumentRepository.class);
+        StockMovementRepository movements = mock(StockMovementRepository.class);
+        WarehouseLotQuery lots = mock(WarehouseLotQuery.class);
+        StockBalanceRepository balances = mock(StockBalanceRepository.class);
+        QualityInspectionRepository inspections = mock(QualityInspectionRepository.class);
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        OrderRepository orders = mock(OrderRepository.class);
+        FarmerWarehouseInventoryService farmerInventory =
+                mock(FarmerWarehouseInventoryService.class);
+        DistributorShipmentService distributorShipments = mock(DistributorShipmentService.class);
+        ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+
+        WarehouseDocumentService docService =
+                new WarehouseDocumentService(
+                        inventory,
+                        fefo,
+                        reservationService,
+                        documents,
+                        movements,
+                        lots,
+                        balances,
+                        inspections,
+                        shipments,
+                        orders,
+                        farmerInventory,
+                        distributorShipments);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                docService, "eventPublisher", events);
+
+        UUID dnWhId = UUID.randomUUID();
+        UUID locId = UUID.randomUUID();
+        Warehouse dnWh =
+                Warehouse.builder().id(dnWhId).name("Kho Lạnh Miền Trung - Đà Nẵng").active(true).build();
+        StorageLocation rack =
+                StorageLocation.builder().id(locId).warehouse(dnWh).code("DN-K01").name("Kệ DN1").active(true).build();
+        LotSummary lot200 =
+                new LotSummary(
+                        "201",
+                        "SKU:rau",
+                        "LOT-DN-200",
+                        InventoryService.today().plusDays(10),
+                        new BigDecimal("200"),
+                        "KG",
+                        "APPROVED",
+                        BigDecimal.ZERO,
+                        new BigDecimal("200"),
+                        "Đang vận chuyển",
+                        null,
+                        null,
+                        "Rau Cải Xanh",
+                        BigDecimal.ZERO,
+                        dnWhId,
+                        dnWh.getName());
+
+        when(inventory.requireWarehouse(dnWhId)).thenReturn(dnWh);
+        when(inventory.location(eq(dnWhId), eq(locId), anyBoolean())).thenReturn(rack);
+        when(lots.get("201")).thenReturn(lot200);
+        when(lots.lockForReceipt("201")).thenReturn(lot200);
+        when(documents.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(shipments.inboundCodes(any(), any(), any())).thenReturn(List.of());
+
+        // Require defect reason when damagedKg > 0
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        docService.create(
+                                dnWhId,
+                                WarehouseDocument.Type.INBOUND,
+                                new DocumentInput(
+                                        null,
+                                        null,
+                                        "",
+                                        List.of(
+                                                new LineInput(
+                                                        "201",
+                                                        locId,
+                                                        null,
+                                                        new BigDecimal("150"),
+                                                        new BigDecimal("50"),
+                                                        null))),
+                                "staff-dn"));
+
+        // Valid 150 kg good + 50 kg damaged with defect reason
+        var draft =
+                docService.create(
+                        dnWhId,
+                        WarehouseDocument.Type.INBOUND,
+                        new DocumentInput(
+                                null,
+                                null,
+                                "Kiểm nhận lô từ vườn",
+                                List.of(
+                                        new LineInput(
+                                                "201",
+                                                locId,
+                                                null,
+                                                new BigDecimal("150"),
+                                                new BigDecimal("50"),
+                                                "Dập nát do vận chuyển đường dài"))),
+                        "staff-dn");
+        assertEquals(0, new BigDecimal("50").compareTo(draft.lines().getFirst().damagedKg()));
+        assertEquals("Dập nát do vận chuyển đường dài", draft.lines().getFirst().defectReason());
+
+        // Confirm receipt: validate against 200 kg declared, stock only receives 150 kg,
+        // Farmer event reports 150/200 kg with 50 kg defective and fullyAccounted = true
+        WarehouseDocument entity = new WarehouseDocument();
+        entity.setWarehouseId(dnWhId);
+        entity.setType(WarehouseDocument.Type.INBOUND);
+        entity.setStatus(WarehouseDocument.Status.DRAFT);
+        entity.setCreatedBy("staff-dn");
+        WarehouseDocumentLine line = new WarehouseDocumentLine();
+        line.setDocument(entity);
+        line.setLotId("201");
+        line.setLocationId(locId);
+        line.setQuantityKg(new BigDecimal("150"));
+        line.setDamagedKg(new BigDecimal("50"));
+        line.setDefectReason("Dập nát do vận chuyển đường dài");
+        entity.getLines().add(line);
+
+        var scope = mock(WarehouseDocumentRepository.LockScope.class);
+        when(scope.getWarehouseId()).thenReturn(dnWhId);
+        when(documents.findLockScopeByIdAndWarehouseId(entity.getId(), dnWhId))
+                .thenReturn(Optional.of(scope));
+        when(documents.findScopedForUpdate(entity.getId(), dnWhId))
+                .thenReturn(Optional.of(entity));
+        when(movements.totalReceived("201"))
+                .thenReturn(BigDecimal.ZERO)
+                .thenReturn(new BigDecimal("150"));
+        when(documents.totalConfirmedDamagedKg("201"))
+                .thenReturn(BigDecimal.ZERO)
+                .thenReturn(new BigDecimal("50"));
+
+        docService.confirm(dnWhId, entity.getId(), "staff-dn");
+
+        // Only 150 kg good stock enters inventory
+        verify(inventory)
+                .change(
+                        eq(dnWhId),
+                        eq(locId),
+                        eq(lot200),
+                        eq(new BigDecimal("150")),
+                        eq(entity.getId()),
+                        eq("INBOUND"),
+                        eq("staff-dn"),
+                        isNull());
+
+        // Farmer event carries exact 150/200 kg + 50 kg damaged + reason + fullyAccounted=true
+        ArgumentCaptor<WarehouseLotInboundEvent> eventCaptor =
+                ArgumentCaptor.forClass(WarehouseLotInboundEvent.class);
+        verify(events).publishEvent(eventCaptor.capture());
+        var ev = eventCaptor.getValue();
+        assertEquals(List.of("LOT-DN-200"), ev.fullyReceivedLotCodes());
+        assertEquals(1, ev.lotSummaries().size());
+        var sum = ev.lotSummaries().getFirst();
+        assertEquals(0, new BigDecimal("200").compareTo(sum.declaredKg()));
+        assertEquals(0, new BigDecimal("150").compareTo(sum.totalGoodKg()));
+        assertEquals(0, new BigDecimal("50").compareTo(sum.totalDamagedKg()));
+        assertEquals("Dập nát do vận chuyển đường dài", sum.defectReason());
+        assertTrue(sum.fullyAccounted());
+    }
 }

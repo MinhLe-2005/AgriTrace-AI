@@ -176,6 +176,24 @@ export function WarehouseDocumentsTab({
             </td>
             <td>
               {DOC_TYPE_LABELS[d.type]}
+              {d.type === "INBOUND" && (() => {
+                const goodTotal = d.lines.reduce((n, l) => n + l.quantityKg, 0);
+                const dmgTotal = d.lines.reduce((n, l) => n + (l.damagedKg ?? 0), 0);
+                const reason = d.lines.map((l) => l.defectReason).filter(Boolean).join("; ");
+                return (
+                  <div className="text-xs text-slate-500">
+                    Đạt {quantity(goodTotal)} kg
+                    {dmgTotal > 0 && (
+                      <span
+                        className="ml-1.5 inline-flex rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-800"
+                        title={reason || undefined}
+                      >
+                        Lỗi {quantity(dmgTotal)} kg
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
               {d.type === "TRANSFER" && (
                 <div className="text-xs text-slate-500">
                   {d.warehouseId === warehouseId && d.targetWarehouseId === warehouseId

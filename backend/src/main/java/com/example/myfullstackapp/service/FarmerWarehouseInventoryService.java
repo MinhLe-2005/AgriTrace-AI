@@ -63,8 +63,36 @@ public class FarmerWarehouseInventoryService {
             double totalSoldKg,
             double totalExpiredOrHeldKg,
             int lowStockProductsCount,
-            int expiringSoonCount
-    ) {}
+            int expiringSoonCount,
+            double totalDeclaredKg,
+            double totalDamagedKg,
+            int defectiveLotsCount
+    ) {
+        public InventorySummary(
+                int totalLotsInWarehouse,
+                int totalProducts,
+                double totalQuantityKg,
+                double totalAvailableKg,
+                double totalReservedKg,
+                double totalSoldKg,
+                double totalExpiredOrHeldKg,
+                int lowStockProductsCount,
+                int expiringSoonCount) {
+            this(
+                    totalLotsInWarehouse,
+                    totalProducts,
+                    totalQuantityKg,
+                    totalAvailableKg,
+                    totalReservedKg,
+                    totalSoldKg,
+                    totalExpiredOrHeldKg,
+                    lowStockProductsCount,
+                    expiringSoonCount,
+                    totalQuantityKg,
+                    0.0,
+                    0);
+        }
+    }
 
     public record ProductInventoryItem(
             String productName,
@@ -98,8 +126,58 @@ public class FarmerWarehouseInventoryService {
             long daysUntilExpiry,
             boolean held,
             Instant receivedAt,
-            String status
-    ) {}
+            String status,
+            double declaredKg,
+            double damagedKg,
+            String defectNote,
+            String zoneCode,
+            String zoneName
+    ) {
+        public LotInventoryItem(
+                UUID balanceId,
+                UUID warehouseId,
+                String warehouseName,
+                String locationCode,
+                String locationName,
+                String lotId,
+                String lotCode,
+                String productName,
+                String farmCode,
+                String farmName,
+                double quantityKg,
+                double reservedKg,
+                double availableKg,
+                LocalDate expiryDate,
+                long daysUntilExpiry,
+                boolean held,
+                Instant receivedAt,
+                String status) {
+            this(
+                    balanceId,
+                    warehouseId,
+                    warehouseName,
+                    locationCode,
+                    locationName,
+                    lotId,
+                    lotCode,
+                    productName,
+                    farmCode,
+                    farmName,
+                    quantityKg,
+                    reservedKg,
+                    availableKg,
+                    expiryDate,
+                    daysUntilExpiry,
+                    held,
+                    receivedAt,
+                    status,
+                    quantityKg,
+                    0.0,
+                    null,
+                    null,
+                    null);
+        }
+    }
 
     public record MovementItem(
             UUID id,
@@ -260,6 +338,12 @@ public class FarmerWarehouseInventoryService {
                                     : "Kho phân phối AgriTrace");
                     String locationCode = loc != null ? loc.getCode() : (lot.getCode() != null ? lot.getCode() : "KHO");
                     String locationName = loc != null ? loc.getName() : "Vị trí lưu kho";
+                    String zoneCode = loc != null && loc.getZone() != null ? loc.getZone().getCode() : null;
+                    String zoneName = loc != null && loc.getZone() != null ? loc.getZone().getName() : null;
+
+                    double declaredKg = parseDeclaredKg(lot, onHand);
+                    double damagedKg = lot.getDamagedKg() != null ? round3(Math.max(0.0, lot.getDamagedKg())) : 0.0;
+                    String defectNote = lot.getDefectNote();
 
                     String productName = lot.getProduct() != null ? lot.getProduct().trim() : b.getProductId();
                     String fCode = lot.getFarmCode() != null ? lot.getFarmCode() : "";
@@ -283,7 +367,12 @@ public class FarmerWarehouseInventoryService {
                             daysLeft,
                             b.isHeld(),
                             b.getReceivedAt() != null ? b.getReceivedAt() : Instant.now(),
-                            status
+                            status,
+                            declaredKg,
+                            damagedKg,
+                            defectNote,
+                            zoneCode,
+                            zoneName
                     );
                     lotItems.add(item);
                     // Chuẩn hóa tên sản phẩm trước khi gom nhóm theo (tên sản phẩm + mã nông trại) để không bị tách trùng 2 dòng
@@ -443,6 +532,23 @@ public class FarmerWarehouseInventoryService {
                 .mapToDouble(LotInventoryItem::quantityKg)
                 .sum());
 
+        Map<String, Double> declaredByLot = new HashMap<>();
+        Map<String, Double> damagedByLot = new HashMap<>();
+        for (LotInventoryItem item : lotItems) {
+            declaredByLot.putIfAbsent(item.lotId(), item.declaredKg());
+            damagedByLot.putIfAbsent(item.lotId(), item.damagedKg());
+        }
+        for (HarvestLot lot : inWarehouseLots) {
+            if (lot.getDamagedKg() != null && lot.getDamagedKg() > 0 && lot.getId() != null) {
+                String key = Long.toString(lot.getId());
+                declaredByLot.putIfAbsent(key, parseDeclaredKg(lot, lot.getDamagedKg()));
+                damagedByLot.putIfAbsent(key, round3(lot.getDamagedKg()));
+            }
+        }
+        double totalDeclaredKg = round3(declaredByLot.values().stream().mapToDouble(Double::doubleValue).sum());
+        double totalDamagedKg = round3(damagedByLot.values().stream().mapToDouble(Double::doubleValue).sum());
+        int defectiveLotsCount = (int) damagedByLot.values().stream().filter(d -> d > 0.0001).count();
+
         InventorySummary summary = new InventorySummary(
                 (int) lotItems.stream().filter(lot -> lot.quantityKg() > 0).map(LotInventoryItem::lotId).distinct().count(),
                 productItems.size(),
@@ -452,10 +558,31 @@ public class FarmerWarehouseInventoryService {
                 totalSoldKg,
                 totalExpiredOrHeldKg,
                 lowStockCount,
-                expiringSoonLotIds.size()
+                expiringSoonLotIds.size(),
+                totalDeclaredKg,
+                totalDamagedKg,
+                defectiveLotsCount
         );
 
         return new FarmerWarehouseInventoryResponse(summary, productItems, lotItems, legacyLots, movementItems);
+    }
+
+    private static double parseDeclaredKg(HarvestLot lot, double fallback) {
+        if (lot == null || lot.getQty() == null || lot.getQty().isBlank()) return round3(fallback);
+        try {
+            double raw = Double.parseDouble(lot.getQty().trim());
+            if (!Double.isFinite(raw) || raw <= 0) return round3(fallback);
+            String u = lot.getUnit() == null ? "kg" : lot.getUnit().trim().toLowerCase(Locale.ROOT);
+            if (u.equals("t") || u.equals("ton") || u.equals("tonne") || u.equals("tấn")) {
+                return round3(raw * 1000.0);
+            }
+            if (u.equals("g") || u.equals("gam")) {
+                return round3(raw / 1000.0);
+            }
+            return round3(raw);
+        } catch (NumberFormatException ex) {
+            return round3(fallback);
+        }
     }
 
     @Transactional

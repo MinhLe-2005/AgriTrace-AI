@@ -118,7 +118,18 @@ export function documentLineError(
     if (!line.locationId) {
       return `${label}: vui lòng chọn vị trí lưu trữ.`;
     }
-    if (invalidPrecision(line.quantityKg, count)) {
+    const damagedKg = line.damagedKg ?? 0;
+    if (type === "INBOUND") {
+      if (invalidPrecision(line.quantityKg, true)) {
+        return `${label}: số lượng thực nhận phải lớn hơn hoặc bằng 0 và tối đa 3 chữ số thập phân.`;
+      }
+      if (invalidPrecision(damagedKg, true)) {
+        return `${label}: số kg hàng lỗi/hỏng phải lớn hơn hoặc bằng 0 và tối đa 3 chữ số thập phân.`;
+      }
+      if (Math.round((line.quantityKg + damagedKg) * 1000) <= 0) {
+        return `${label}: tổng khối lượng thực nhận và hàng hỏng phải lớn hơn 0.`;
+      }
+    } else if (invalidPrecision(line.quantityKg, count)) {
       return count
         ? `${label}: số lượng phải lớn hơn hoặc bằng 0 và có tối đa 3 chữ số thập phân.`
         : `${label}: số lượng phải lớn hơn 0 và tối đa 3 chữ số thập phân.`;

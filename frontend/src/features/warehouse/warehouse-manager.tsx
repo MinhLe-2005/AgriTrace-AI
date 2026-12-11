@@ -2294,7 +2294,15 @@ export function WarehouseManager() {
                         {(confirmation.type === "COUNT" || confirmation.type === "ADJUSTMENT") && l.expectedKg != null ? <>
                           {quantity(l.expectedKg)} → {quantity(l.quantityKg)} kg
                           <span className="block text-xs">Chênh lệch {l.quantityKg > l.expectedKg ? "+" : ""}{quantity(l.quantityKg - l.expectedKg)} kg</span>
-                        </> : <>{quantity(l.quantityKg)} kg</>}
+                        </> : <>
+                          <span>{quantity(l.quantityKg)} kg đạt</span>
+                          {(l.damagedKg ?? 0) > 0 && (
+                            <span className="block text-xs font-semibold text-rose-700">
+                              Hư hỏng/lỗi: {quantity(l.damagedKg ?? 0)} kg
+                              {l.defectReason ? ` (${l.defectReason})` : ""}
+                            </span>
+                          )}
+                        </>}
                       </td>
                     </tr>
                   ))}
@@ -2412,7 +2420,13 @@ export function WarehouseManager() {
                   )}
                 </p>
                 <p>
-                  Số lượng: {quantity(l.quantityKg)} kg
+                  Số lượng: <strong>{quantity(l.quantityKg)} kg</strong>
+                  {(l.damagedKg ?? 0) > 0 && (
+                    <span className="ml-2 inline-flex rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-800">
+                      Hư hỏng/lỗi: {quantity(l.damagedKg ?? 0)} kg
+                      {l.defectReason ? ` · ${l.defectReason}` : ""}
+                    </span>
+                  )}
                   {l.receivedKg != null && detail.type === "TRANSFER"
                     ? ` · Đã thực nhận: ${quantity(l.receivedKg)} kg`
                     : ""}

@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "agri_harvest_lots")
@@ -73,6 +74,18 @@ public class HarvestLot {
 
     @Column(length = 255)
     private String transportDestination;
+
+    @Column(name = "target_warehouse_id")
+    private UUID targetWarehouseId;
+
+    @Column(name = "received_good_kg")
+    private Double receivedGoodKg;
+
+    @Column(name = "damaged_kg")
+    private Double damagedKg;
+
+    @Column(name = "defect_note", length = 500)
+    private String defectNote;
 
     @Column(length = 64)
     @Builder.Default

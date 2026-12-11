@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocument, UUID> {
@@ -145,4 +146,9 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
             @Param("warehouseIds") Collection<UUID> warehouseIds,
             @Param("type") WarehouseDocument.Type type,
             @Param("status") WarehouseDocument.Status status);
+
+    @Query(
+            "select coalesce(sum(l.damagedKg), 0) from WarehouseDocumentLine l join l.document d"
+                    + " where l.lotId = :lotId and d.type = 'INBOUND' and d.status = 'CONFIRMED'")
+    BigDecimal totalConfirmedDamagedKg(@Param("lotId") String lotId);
 }

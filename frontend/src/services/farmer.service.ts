@@ -40,6 +40,10 @@ export type ApiHarvestLot = {
   farmCode?: string;
   ownerId?: string;
   transportDestination?: string;
+  targetWarehouseId?: string | null;
+  receivedGoodKg?: number | null;
+  damagedKg?: number | null;
+  defectNote?: string | null;
   transportStatus?: string;
   createdAt?: string;
 };
@@ -59,11 +63,16 @@ export type BatchChangeEvent = {
   statusColor?: string;
   transportStatus?: string;
   transportDestination?: string;
+  targetWarehouseId?: string | null;
+  receivedGoodKg?: number | null;
+  damagedKg?: number | null;
+  defectNote?: string | null;
   actionType:
     | "ADMIN_APPROVED"
     | "ADMIN_REJECTED"
     | "DRIVER_PICKUP"
     | "WAREHOUSE_INBOUND"
+    | "WAREHOUSE_INBOUND_DEFECT"
     | "WAREHOUSE_ORDER_DEDUCT"
     | "WAREHOUSE_ORDER_RESTORE"
     | "WAREHOUSE_OUTBOUND"
@@ -127,6 +136,9 @@ export type ApiWarehouseInventorySummary = {
   totalExpiredOrHeldKg?: number;
   lowStockProductsCount: number;
   expiringSoonCount: number;
+  totalDeclaredKg?: number;
+  totalDamagedKg?: number;
+  defectiveLotsCount?: number;
 };
 
 export type ApiWarehouseProductInventoryItem = {
@@ -162,6 +174,11 @@ export type ApiWarehouseLotInventoryItem = {
   held: boolean;
   receivedAt: string | null;
   status: string;
+  declaredKg?: number;
+  damagedKg?: number;
+  defectNote?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
 };
 
 export type ApiWarehouseMovementItem = {

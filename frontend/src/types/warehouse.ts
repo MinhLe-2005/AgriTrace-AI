@@ -232,8 +232,11 @@ export interface LotSummary {
   unit: string;
   status: string;
   receivedKg?: number;
+  damagedKg?: number;
   remainingReceivableKg?: number;
   transportStatus?: string;
+  targetWarehouseId?: string | null;
+  targetWarehouseName?: string | null;
   shipmentCode?: string;
   shipmentStatus?: "IN_TRANSIT" | "DELIVERED";
 }
@@ -304,6 +307,8 @@ export interface DocumentLine {
   quantityKg: number;
   expectedKg?: number;
   receivedKg?: number;
+  damagedKg?: number;
+  defectReason?: string | null;
 }
 export interface WarehouseDocument {
   id: string;

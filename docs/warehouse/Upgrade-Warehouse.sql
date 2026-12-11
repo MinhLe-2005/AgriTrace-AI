@@ -10,3 +10,4 @@
 \ir P15_multi_warehouse_logistics.sql
 \ir P16_multi_warehouse_zones.sql
 \ir P17_warehouse_domain_hardening.sql
+\i P18_inbound_defect_and_warehouse_routing.sql
