@@ -14,6 +14,7 @@ export interface MonitoringSettings {
 export interface SensorDevice {
   id: string;
   warehouseId: string;
+  zoneId?: string | null;
   locationId: string | null;
   name: string;
   active: boolean;
@@ -29,6 +30,7 @@ export interface SensorSecret {
 export interface MonitoringRuleInput {
   name: string;
   kind: MonitoringRuleKind;
+  zoneId?: string | null;
   locationId: string | null;
   threshold: number;
   durationMinutes: number;
@@ -45,6 +47,7 @@ export interface MonitoringRule extends MonitoringRuleInput {
 export interface SensorReading {
   id: string;
   deviceId: string;
+  zoneId?: string | null;
   locationId: string | null;
   deviceName: string;
   recordedAt: string;

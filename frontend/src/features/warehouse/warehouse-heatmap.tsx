@@ -76,7 +76,7 @@ const layers = {
 } as const;
 
 type Layer = keyof typeof layers;
-type ViewMode = "2d" | "2.5d";
+type ViewMode = "zones" | "2d" | "2.5d";
 
 function Signal({ signal }: { signal: HeatmapSignal }) {
   const Icon = icons[signal.state];
@@ -331,7 +331,7 @@ export function WarehouseHeatmapPanel({
 }) {
   const client = useQueryClient();
   const [layer, setLayer] = useState<Layer>("overall");
-  const [viewMode, setViewMode] = useState<ViewMode>("2d");
+  const [viewMode, setViewMode] = useState<ViewMode>("zones");
   const [level, setLevel] = useState(1);
   const [search, setSearch] = useState("");
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
@@ -519,6 +519,19 @@ export function WarehouseHeatmapPanel({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl border border-[#E4DFD5] bg-[#F4F1EA] p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("zones")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition",
+                viewMode === "zones"
+                  ? "bg-white text-[#166534] shadow-xs"
+                  : "text-[#576B60] hover:text-[#16261E]"
+              )}
+            >
+              <MapPin size={13} />
+              Theo Khu vực
+            </button>
             <button
               type="button"
               onClick={() => setViewMode("2d")}
@@ -709,6 +722,147 @@ export function WarehouseHeatmapPanel({
           </div>
 
           {/* Interactive Warehouse Floor Plan */}
+          {viewMode === "zones" ? (
+            <div className="space-y-4">
+              {(() => {
+                const visibleCells = cells.filter(matches);
+                const zoneList = warehouseZones.data ?? [];
+                const grouped: {
+                  key: string;
+                  title: string;
+                  subtitle: string;
+                  color: string;
+                  zoneType?: string;
+                  items: HeatmapCell[];
+                }[] = [];
+
+                for (const z of zoneList) {
+                  if (zoneFilter !== "ALL" && zoneFilter !== z.id) continue;
+                  const zCells = visibleCells.filter((c) => c.zoneId === z.id);
+                  grouped.push({
+                    key: z.id,
+                    title: `${z.code} · ${z.name}`,
+                    subtitle: `${z.tempMinC}–${z.tempMaxC} °C · Độ ẩm ${z.humidityMin}–${z.humidityMax}% · ${z.onHandKg.toLocaleString("vi-VN")} kg${z.capacityTons ? ` / ${(z.capacityTons * 1000).toLocaleString("vi-VN")} kg` : ""}`,
+                    color: z.colorHex || "#0f766e",
+                    zoneType: z.zoneType,
+                    items: zCells,
+                  });
+                }
+
+                const unassignedCells = visibleCells.filter(
+                  (c) => !c.zoneId || !zoneList.some((z) => z.id === c.zoneId)
+                );
+                if (
+                  unassignedCells.length > 0 &&
+                  (zoneFilter === "ALL" || zoneFilter === "UNASSIGNED")
+                ) {
+                  grouped.push({
+                    key: "UNASSIGNED",
+                    title: "Kệ chưa gán khu vực (Zone)",
+                    subtitle: `${unassignedCells.length} vị trí lưu trữ dùng ngưỡng mục tiêu mặc định của kho`,
+                    color: "#64748b",
+                    items: unassignedCells,
+                  });
+                }
+
+                if (grouped.length === 0) {
+                  return (
+                    <div className="rounded-2xl border border-[#E4DFD5] bg-white p-8 text-center text-sm text-[#576B60]">
+                      Chưa có khu vực hoặc kệ nào khớp bộ lọc. Chuyển sang chế độ{" "}
+                      <strong>2D Mặt bằng</strong> để sắp xếp kệ hoặc tạo Khu vực mới.
+                    </div>
+                  );
+                }
+
+                return grouped.map((room) => {
+                  const roomReading = room.items.find((c) => c.reading?.fresh)?.reading;
+                  const dangerCount = room.items.filter(
+                    (c) => c.overall.state === "DANGER"
+                  ).length;
+                  return (
+                    <section
+                      key={room.key}
+                      className="overflow-hidden rounded-2xl border border-[#E4DFD5] bg-white shadow-2xs"
+                    >
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFECE4] px-4 py-3"
+                        style={{
+                          borderLeft: `6px solid ${room.color}`,
+                          background: `linear-gradient(90deg, ${room.color}12 0%, #FFFFFF 55%)`,
+                        }}
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-bold text-[#16261E]">
+                              {room.title}
+                            </h3>
+                            {room.zoneType && (
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+                                style={{ backgroundColor: room.color }}
+                              >
+                                {room.zoneType}
+                              </span>
+                            )}
+                            {dangerCount > 0 && (
+                              <span className="rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                                {dangerCount} kệ cần xử lý
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-[#576B60]">
+                            {room.subtitle}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs">
+                          {roomReading ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono font-semibold text-emerald-900">
+                              <Thermometer size={13} />
+                              {quantity(roomReading.temperature)}°C ·{" "}
+                              {quantity(roomReading.humidity)}%
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-1 text-[#576B60]">
+                              Chưa có số đo mới
+                            </span>
+                          )}
+                          <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-1 font-semibold text-[#16261E]">
+                            {room.items.length} kệ
+                          </span>
+                        </div>
+                      </div>
+                      <div className="bg-[#FBF9F5]/65 p-4">
+                        {room.items.length === 0 ? (
+                          <p className="text-xs text-[#576B60]">
+                            Khu vực này chưa có kệ nào được gán. Vào tab{" "}
+                            <strong>Danh sách vị trí</strong> để thêm kệ vào khu.
+                          </p>
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                            {room.items.map((cell) => (
+                              <Shelf
+                                key={cell.locationId}
+                                cell={cell}
+                                layer={layer}
+                                viewMode="2d"
+                                highlighted={!!searchTerm}
+                                dimmed={false}
+                                busy={busy}
+                                onDragStart={() =>
+                                  setDraggedLocationId(cell.locationId)
+                                }
+                                open={() => setSelectedId(cell.locationId)}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  );
+                });
+              })()}
+            </div>
+          ) : (
           <div className="rounded-2xl border border-[#E4DFD5] bg-gradient-to-b from-[#F4F1EA] to-[#EFECE4] p-4 shadow-inner">
             {/* Inbound Dock Header */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white/90 px-3.5 py-2 text-xs">
@@ -848,10 +1002,11 @@ export function WarehouseHeatmapPanel({
                 LỐI ĐI XE NÂNG & CỬA XUẤT KHO FEFO
               </span>
               <span className="text-[#576B60]">
-                Nhiệt độ gắn nhãn “cả kho” là số đo đại diện môi trường chung
+                Nhiệt độ ưu tiên theo cảm biến Kệ → Khu vực (Zone) → Cả kho
               </span>
             </div>
           </div>
+          )}
 
           {map.data.warehouseAlerts > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-sm text-amber-900">
@@ -1010,7 +1165,9 @@ export function WarehouseHeatmapPanel({
                     {selected.reading.deviceName} ·{" "}
                     {selected.measurementScope === "WAREHOUSE"
                       ? "Số đo đại diện cả kho"
-                      : "Cảm biến tại kệ"}
+                      : selected.measurementScope === "ZONE"
+                        ? "Cảm biến cấp khu vực (Zone)"
+                        : "Cảm biến tại kệ"}
                   </p>
                   <p className="text-xs text-[#576B60]">
                     Đo lúc {time(selected.reading.recordedAt)} · Nhận lúc{" "}

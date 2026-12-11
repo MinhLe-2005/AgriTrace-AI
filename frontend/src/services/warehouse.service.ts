@@ -30,6 +30,9 @@ import type {
   Movement,
   WarehouseDashboard,
   UnitConversion,
+  MyWarehouseAccess,
+  WarehouseStaffAssignment,
+  WarehouseStaffAssignmentInput,
 } from "@/types/warehouse";
 
 async function get<T>(url: string, params?: object) {
@@ -40,6 +43,9 @@ async function post<T>(url: string, body?: object) {
 }
 async function put<T>(url: string, body?: object) {
   return unpack((await api.put<ApiResponse<T>>(url, body)).data);
+}
+async function del(url: string) {
+  await api.delete(url);
 }
 
 const path = (id: string) => "/warehouses/" + id;
@@ -59,6 +65,13 @@ export const warehouseService = {
     zoneType?: string;
   }) => get<NetworkStockItem[]>("/warehouses/network/inventory", params),
   managers: () => get<ManagerOption[]>("/warehouses/network/managers"),
+  myAccess: () => get<MyWarehouseAccess>("/warehouses/my-access"),
+  assignments: (id: string) =>
+    get<WarehouseStaffAssignment[]>(path(id) + "/assignments"),
+  upsertAssignment: (id: string, input: WarehouseStaffAssignmentInput) =>
+    put<WarehouseStaffAssignment>(path(id) + "/assignments", input),
+  removeAssignment: (id: string, userId: string) =>
+    del(path(id) + "/assignments/" + userId),
   capacity: (id: string) => get<WarehouseCapacity>(path(id) + "/capacity"),
   zones: (id: string) => get<WarehouseZone[]>(path(id) + "/zones"),
   saveZone: (id: string, input: WarehouseZoneInput, zoneId?: string) =>

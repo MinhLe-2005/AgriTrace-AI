@@ -74,14 +74,15 @@ const farmerNavigation: NavItem[] = [
 ];
 
 const warehouseNavigation: NavItem[] = [
-  { href: "/dashboard/warehouse?tab=network", label: "Mạng Lưới Đa Kho", icon: Building2 },
-  { href: "/dashboard/warehouse?tab=overview", label: "Tổng Quan Kho", icon: Warehouse },
-  { href: "/dashboard/warehouse?tab=map", label: "Sơ Đồ & Khu Vực (Zone)", icon: Layers },
-  { href: "/dashboard/warehouse?tab=stock", label: "Tồn Kho & Kiểm Định", icon: PackageCheck },
-  { href: "/dashboard/warehouse?tab=documents", label: "Chứng Từ & FEFO", icon: ClipboardList },
-  { href: "/dashboard/warehouse?action=inbound", label: "Quét Mã Nhập Kho", icon: QrCode },
-  { href: "/dashboard/warehouse?tab=monitoring", label: "Giám Sát IoT & Cảnh Báo", icon: Activity },
-  { href: "/dashboard/distributor/messages", label: "Hộp Thư Điều Phối", icon: MessageSquare, badge: "distributor-chat" },
+  { href: "/dashboard/warehouse?tab=network", label: "Trung Tâm Đa Kho", icon: Building2, group: "Toàn mạng lưới" },
+  { href: "/dashboard/distributor/messages", label: "Hộp Thư Điều Phối", icon: MessageSquare, badge: "distributor-chat", group: "Toàn mạng lưới" },
+  { href: "/dashboard/warehouse?tab=overview", label: "Bàn Điều Hành Hôm Nay", icon: Warehouse, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=map", label: "Sơ Đồ Khu Vực & Kệ", icon: Layers, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=stock", label: "Tồn Kho & Kiểm Định", icon: PackageCheck, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=documents", label: "Phiếu Kho & FEFO", icon: ClipboardList, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=monitoring", label: "Chuỗi Lạnh IoT & Cảnh Báo", icon: Activity, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=movements", label: "Nhân Sự, Quyền & Nhật Ký", icon: History, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?action=inbound", label: "Quét Mã Nhập Kho", icon: QrCode, group: "Thao tác nhanh" },
 ];
 
 const distributorNavigation: NavItem[] = [

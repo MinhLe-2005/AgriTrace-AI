@@ -40,7 +40,12 @@ export const warehouseMonitoringService = {
   devices: (id: string) => get<SensorDevice[]>(path(id) + "/devices"),
   createDevice: (
     id: string,
-    body: { name: string; locationId: string | null; simulated: boolean }
+    body: {
+      name: string;
+      locationId: string | null;
+      zoneId?: string | null;
+      simulated: boolean;
+    }
   ) => post<SensorSecret>(path(id) + "/devices", body),
   disableDevice: (id: string, deviceId: string) =>
     put<SensorDevice>(path(id) + "/devices/" + deviceId + "/disable", {}),

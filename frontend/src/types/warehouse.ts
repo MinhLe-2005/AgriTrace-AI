@@ -257,7 +257,45 @@ export interface ProductOption {
   productName: string;
 }
 export type DocumentType =
-  "INBOUND" | "OUTBOUND" | "COUNT" | "ADJUSTMENT" | "TRANSFER";
+  | "INBOUND"
+  | "OUTBOUND"
+  | "COUNT"
+  | "ADJUSTMENT"
+  | "TRANSFER"
+  | "RETURN_IN"
+  | "DISPOSAL";
+
+export type WarehouseAccessRole = "MANAGER" | "OPERATOR" | "VIEWER";
+
+export interface WarehouseGrant {
+  warehouseId: string;
+  warehouseCode?: string | null;
+  warehouseName: string;
+  region?: string | null;
+  accessRole: WarehouseAccessRole;
+}
+
+export interface MyWarehouseAccess {
+  scopeMode: "ADMIN" | "SCOPED" | "NETWORK_FALLBACK";
+  canCreateWarehouse: boolean;
+  grants: WarehouseGrant[];
+}
+
+export interface WarehouseStaffAssignment {
+  id: string | null;
+  warehouseId: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  accessRole: WarehouseAccessRole;
+  assignedBy: string;
+  createdAt?: string | null;
+}
+
+export interface WarehouseStaffAssignmentInput {
+  userId: string;
+  accessRole: WarehouseAccessRole;
+}
 export interface DocumentLine {
   id?: string;
   lotId: string;
@@ -399,6 +437,8 @@ export interface WarehouseDashboard {
   draftDocuments: number;
   from: string;
   to: string;
+  returnedKg?: number;
+  disposedKg?: number;
 }
 
 export interface UnitConversion {

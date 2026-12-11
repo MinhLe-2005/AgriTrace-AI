@@ -52,6 +52,8 @@ const names: Record<DocumentType, string> = {
   COUNT: "kiểm kê",
   ADJUSTMENT: "điều chỉnh",
   TRANSFER: "chuyển kho",
+  RETURN_IN: "hoàn nhập KCS",
+  DISPOSAL: "xuất hủy hàng hỏng",
 };
 
 function expiryLabel(value: string) {
@@ -243,10 +245,19 @@ export function WarehouseDocumentEditor({
       lines,
       warehouseId,
       target,
-      issueStock
+      type === "DISPOSAL" ? balances : issueStock
     );
     if (validationError) {
       setFormError(validationError);
+      return;
+    }
+
+    if ((type === "RETURN_IN" || type === "DISPOSAL") && !note) {
+      setFormError(
+        type === "RETURN_IN"
+          ? "Vui lòng ghi rõ lý do hoàn nhập (vd: mã đơn, giao thất bại, khách trả hàng)."
+          : "Vui lòng ghi rõ lý do/biên bản xuất hủy (hết hạn, hỏng lạnh, dập nát...)."
+      );
       return;
     }
 
@@ -341,7 +352,9 @@ export function WarehouseDocumentEditor({
             shipmentCode:
               type === "TRANSFER" && !isSameWarehouseTransfer
                 ? shipmentCode.trim() || undefined
-                : inboundShipmentCode,
+                : type === "RETURN_IN"
+                  ? shipmentCode.trim() || undefined
+                  : inboundShipmentCode,
             lines: lines.map((l) => ({ ...l, lotId: l.lotId.trim() })),
           }),
         "Đã lưu phiếu nháp. Xác nhận trong Chứng từ để ghi nhận tồn kho."
@@ -388,6 +401,28 @@ export function WarehouseDocumentEditor({
             ? "Nhập số lượng thực tế, gồm cả 0. Hệ thống lưu mốc tồn và kiểm tra lại khi xác nhận."
             : "Số lượng tính theo kg. Phiếu nháp chưa làm thay đổi tồn kho."}
         </p>
+
+        {type === "RETURN_IN" && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5 text-sm text-amber-950">
+            <p className="font-semibold">
+              Hoàn nhập hàng giao thất bại / khách hoàn trả (Reverse Logistics)
+            </p>
+            <p className="mt-0.5 text-xs text-amber-900">
+              Hàng hoàn nhập sau khi xác nhận sẽ <strong>tự động chuyển sang trạng thái Giữ kiểm định (KCS)</strong> và ghi nhận phiếu kiểm tra, không lọt vào tồn bán FEFO cho đến khi KCS mở khóa.
+            </p>
+          </div>
+        )}
+
+        {type === "DISPOSAL" && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/90 p-3.5 text-sm text-rose-950">
+            <p className="font-semibold">
+              Xuất hủy hàng hết hạn / hư hỏng chuỗi lạnh (Spoilage Write-Off)
+            </p>
+            <p className="mt-0.5 text-xs text-rose-900">
+              Cho phép chọn cả lô <strong>đã hết hạn hoặc đang cách ly (held)</strong>. Hệ thống vẫn tự động chặn nếu số lượng đang bị giữ cho đơn hàng khách.
+            </p>
+          </div>
+        )}
 
         {type === "OUTBOUND" && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/90 p-3.5 text-sm text-sky-950">
@@ -467,10 +502,16 @@ export function WarehouseDocumentEditor({
           </label>
         )}
 
-        {((type === "TRANSFER" && target !== warehouseId) || type === "INBOUND") && (
+        {((type === "TRANSFER" && target !== warehouseId) ||
+          type === "INBOUND" ||
+          type === "RETURN_IN") && (
           <label className="block space-y-1 text-sm">
             <span className="font-medium">
-              {type === "TRANSFER" ? "Mã chuyến chuyển kho (nếu có)" : "Mã chuyến nhập (khi nhận theo chuyến)"}
+              {type === "TRANSFER"
+                ? "Mã chuyến chuyển kho (nếu có)"
+                : type === "RETURN_IN"
+                  ? "Mã chuyến giao hoàn trả (nếu có)"
+                  : "Mã chuyến nhập (khi nhận theo chuyến)"}
             </span>
             <Input
               value={shipmentCode}
@@ -1017,9 +1058,20 @@ export function WarehouseDocumentEditor({
             name="note"
             maxLength={500}
             disabled={busy || checkingFefo}
-            required={count || type === "OUTBOUND"}
+            required={
+              count ||
+              type === "OUTBOUND" ||
+              type === "RETURN_IN" ||
+              type === "DISPOSAL"
+            }
             placeholder={
-              type === "OUTBOUND" ? "Ghi rõ lý do xuất trực tiếp" : undefined
+              type === "OUTBOUND"
+                ? "Ghi rõ lý do xuất trực tiếp"
+                : type === "RETURN_IN"
+                  ? "VD: Giao thất bại đơn #ORD-102, khách từ chối nhận"
+                  : type === "DISPOSAL"
+                    ? "VD: Biên bản BB-HUY-01 — rau quá hạn/hỏng lạnh"
+                    : undefined
             }
           />
         </label>

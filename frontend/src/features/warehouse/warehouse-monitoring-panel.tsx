@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { WarehouseErrorNotice as ErrorNotice } from "./warehouse-utils";
-import type { StorageLocation } from "@/types/warehouse";
+import type { StorageLocation, WarehouseZone } from "@/types/warehouse";
 import type {
   MonitoringRule,
   MonitoringRuleInput,
@@ -243,13 +243,37 @@ function ReadingChart({
     </div>
   );
 }
+function decodeScope(raw: string): {
+  zoneId: string | null;
+  locationId: string | null;
+} {
+  if (raw.startsWith("zone:")) {
+    return { zoneId: raw.slice(5) || null, locationId: null };
+  }
+  if (raw.startsWith("loc:")) {
+    return { zoneId: null, locationId: raw.slice(4) || null };
+  }
+  return { zoneId: null, locationId: null };
+}
+
+function encodeScope(
+  zoneId?: string | null,
+  locationId?: string | null
+): string {
+  if (locationId) return "loc:" + locationId;
+  if (zoneId) return "zone:" + zoneId;
+  return "";
+}
+
 function RuleForm({
   initial,
+  zones,
   locations,
   busy,
   save,
 }: {
   initial?: MonitoringRule;
+  zones: WarehouseZone[];
   locations: StorageLocation[];
   busy: boolean;
   save: (input: MonitoringRuleInput, id?: string) => Promise<void>;
@@ -262,11 +286,13 @@ function RuleForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const scope = decodeScope(value(data, "scope"));
     await save(
       {
         name: value(data, "name"),
         kind,
-        locationId: value(data, "locationId") || null,
+        zoneId: scope.zoneId,
+        locationId: scope.locationId,
         threshold: number(data, "threshold"),
         durationMinutes: stock ? 0 : number(data, "duration"),
         recoveryMinutes: stock ? 0 : number(data, "recovery"),
@@ -302,14 +328,30 @@ function RuleForm({
           ))}
         </Select>
       </Field>
-      <Field label="Phạm vi">
-        <Select name="locationId" defaultValue={initial?.locationId ?? ""}>
+      <Field label="Phạm vi áp dụng (Toàn kho / Khu vực / Kệ)">
+        <Select
+          name="scope"
+          defaultValue={encodeScope(initial?.zoneId, initial?.locationId)}
+        >
           <option value="">Toàn kho</option>
-          {locations.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.code} · {l.name}
-            </option>
-          ))}
+          {zones.length > 0 && (
+            <optgroup label="Theo Khu vực (Zone)">
+              {zones.map((z) => (
+                <option key={z.id} value={"zone:" + z.id}>
+                  Khu {z.code} · {z.name} ({z.tempMinC}–{z.tempMaxC}°C)
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {locations.length > 0 && (
+            <optgroup label="Theo Kệ cụ thể">
+              {locations.map((l) => (
+                <option key={l.id} value={"loc:" + l.id}>
+                  Kệ {l.code} · {l.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </Select>
       </Field>
       <Field
@@ -413,10 +455,12 @@ function RuleForm({
 }
 export function WarehouseMonitoringPanel({
   warehouseId,
+  zones = [],
   locations,
   liveStatus,
 }: {
   warehouseId: string;
+  zones?: WarehouseZone[];
   locations: StorageLocation[];
   liveStatus: WarehouseLiveStatus;
 }) {
@@ -493,10 +537,20 @@ export function WarehouseMonitoringPanel({
     retry: false,
     refetchInterval: 30000,
   });
-  const locationName = (id: string | null) =>
-    id
-      ? (locations.find((l) => l.id === id)?.code ?? id.slice(0, 8))
-      : "Cả kho";
+  const scopeName = (
+    locationId: string | null | undefined,
+    zoneId?: string | null
+  ) => {
+    if (locationId) {
+      const loc = locations.find((l) => l.id === locationId);
+      return loc ? `Kệ ${loc.code} · ${loc.name}` : locationId.slice(0, 8);
+    }
+    if (zoneId) {
+      const zone = zones.find((z) => z.id === zoneId);
+      return zone ? `Khu ${zone.code} · ${zone.name}` : `Khu ${zoneId.slice(0, 8)}`;
+    }
+    return "Cả kho";
+  };
   async function run(
     action: () => Promise<unknown>,
     message = "Đã lưu thay đổi."
@@ -615,7 +669,9 @@ export function WarehouseMonitoringPanel({
                     {device.simulated ? "Giả lập" : "Thiết bị đăng ký"}
                   </span>
                 </div>
-                <p className="text-sm">{locationName(device.locationId)}</p>
+                <p className="text-sm font-medium text-[#166534]">
+                  {scopeName(device.locationId, device.zoneId)}
+                </p>
                 <p className="text-2xl font-semibold">
                   {reading
                     ? `${reading.temperature} °C · ${reading.humidity}%`
@@ -687,7 +743,7 @@ export function WarehouseMonitoringPanel({
                     : rule.kind.startsWith("TEMPERATURE")
                       ? " °C"
                       : " %"}{" "}
-                · {locationName(rule.locationId)}
+                · {scopeName(rule.locationId, rule.zoneId)}
               </p>
               {rule.kind !== "NEAR_EXPIRY_HIGH_STOCK" &&
                 rule.kind !== "SHELF_LIFE_LOW_HIGH_STOCK" && (
@@ -844,13 +900,15 @@ export function WarehouseMonitoringPanel({
             onSubmit={async (event) => {
               event.preventDefault();
               const data = new FormData(event.currentTarget);
+              const scope = decodeScope(value(data, "scope"));
               if (
                 await run(
                   async () =>
                     setSecret(
                       await service.createDevice(warehouseId, {
                         name: value(data, "name"),
-                        locationId: value(data, "locationId") || null,
+                        zoneId: scope.zoneId,
+                        locationId: scope.locationId,
                         simulated: data.has("simulated"),
                       })
                     ),
@@ -863,18 +921,36 @@ export function WarehouseMonitoringPanel({
             <Field label="Tên cảm biến">
               <Input name="name" required maxLength={100} />
             </Field>
-            <Field label="Vị trí đo">
-              <Select name="locationId">
+            <Field label="Phạm vi đo (Cả kho / Khu vực / Kệ)">
+              <Select name="scope" defaultValue="">
                 <option value="">Đại diện cả kho</option>
-                {locations
-                  .filter((l) => l.active)
-                  .map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.code} · {l.name}
-                    </option>
-                  ))}
+                {zones.filter((z) => z.active).length > 0 && (
+                  <optgroup label="Theo Khu vực / Phòng lạnh (Zone)">
+                    {zones
+                      .filter((z) => z.active)
+                      .map((z) => (
+                        <option key={z.id} value={"zone:" + z.id}>
+                          Khu {z.code} · {z.name} ({z.tempMinC}–{z.tempMaxC}°C)
+                        </option>
+                      ))}
+                  </optgroup>
+                )}
+                {locations.filter((l) => l.active).length > 0 && (
+                  <optgroup label="Theo Kệ cụ thể">
+                    {locations
+                      .filter((l) => l.active)
+                      .map((l) => (
+                        <option key={l.id} value={"loc:" + l.id}>
+                          Kệ {l.code} · {l.name}
+                        </option>
+                      ))}
+                  </optgroup>
+                )}
               </Select>
             </Field>
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
+              Cảm biến gắn theo <strong>Khu vực (Zone)</strong> sẽ tự động bảo vệ mọi kệ trong khu và kích hoạt cảnh báo <strong>CRITICAL</strong> ngay khi nhiệt/ẩm vượt dải chuẩn của khu, kể cả khi chưa tạo quy tắc tay.
+            </p>
             <label className="flex items-center gap-2 text-sm">
               <input name="simulated" type="checkbox" defaultChecked />
               Cảm biến giả lập dùng thử
@@ -930,7 +1006,7 @@ export function WarehouseMonitoringPanel({
                         : " %"}
                 </p>
                 <p>
-                  {locationName(r.definition.locationId)} ·{" "}
+                  {scopeName(r.definition.locationId, r.definition.zoneId)} ·{" "}
                   {r.definition.severity} · Duy trì{" "}
                   {r.definition.durationMinutes} phút · phục hồi{" "}
                   {r.definition.recoveryMinutes} phút
@@ -970,6 +1046,7 @@ export function WarehouseMonitoringPanel({
           <RuleForm
             key={editingRule?.id ?? "new"}
             initial={editingRule}
+            zones={zones}
             locations={locations}
             busy={busy}
             save={async (input, id) => {
@@ -1078,7 +1155,7 @@ export function WarehouseMonitoringPanel({
             }}
           >
             <p className="text-sm">
-              {sample.name} · {locationName(sample.locationId)}
+              {sample.name} · {scopeName(sample.locationId, sample.zoneId)}
             </p>
             <Field label="Khóa thiết bị">
               <Input

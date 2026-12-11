@@ -34,7 +34,7 @@ export interface HeatmapCell {
   temperature: HeatmapSignal;
   overall: HeatmapSignal;
   reading: SensorReading | null;
-  measurementScope: "LOCATION" | "WAREHOUSE" | "NONE";
+  measurementScope: "LOCATION" | "ZONE" | "WAREHOUSE" | "NONE";
   temperaturePolicy: string;
   lots: Balance[];
   alerts: RiskAlert[];

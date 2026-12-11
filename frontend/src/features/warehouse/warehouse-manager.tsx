@@ -62,6 +62,8 @@ import { WarehouseDocumentsTab } from "./warehouse-documents-tab";
 import { WarehouseAlertsTab } from "./warehouse-alerts-tab";
 import { WarehouseMovementsTab } from "./warehouse-movements-tab";
 import { WarehouseVoucherPrintModal } from "./warehouse-voucher-print";
+import { WarehouseOpsQueue } from "./warehouse-ops-queue";
+import { WarehouseAccessPanel } from "./warehouse-access-panel";
 import type {
   DocumentType,
   WarehouseDocument,
@@ -250,11 +252,42 @@ export function WarehouseManager() {
     enabled: authorized,
     retry: false,
   });
+  const myAccess = useQuery({
+    queryKey: ["warehouse", "my-access"],
+    queryFn: service.myAccess,
+    enabled: authorized,
+    retry: false,
+  });
+  const isNetworkAdmin =
+    !myAccess.data ||
+    myAccess.data.scopeMode === "ADMIN" ||
+    myAccess.data.scopeMode === "NETWORK_FALLBACK";
+  const currentGrant = myAccess.data?.grants.find((g) => g.warehouseId === id);
+  const currentAccessRole = isNetworkAdmin
+    ? "MANAGER"
+    : (currentGrant?.accessRole ?? null);
+  const canOperateWarehouse =
+    isNetworkAdmin ||
+    currentAccessRole === "MANAGER" ||
+    currentAccessRole === "OPERATOR";
+  const canManageWarehouse =
+    isNetworkAdmin || currentAccessRole === "MANAGER";
+  const canCreateWarehouse = myAccess.data
+    ? myAccess.data.canCreateWarehouse
+    : true;
   useEffect(() => {
     if (!urlReady || id || !warehouses.data?.length) return;
     const matched = warehouses.data.find((w) => w.id === requestedWarehouseId);
-    setId(matched ? matched.id : warehouses.data[0].id);
-  }, [id, warehouses.data, requestedWarehouseId, urlReady]);
+    if (matched) {
+      setId(matched.id);
+      return;
+    }
+    const firstGrantedId = myAccess.data?.grants[0]?.warehouseId;
+    const firstAccessible = firstGrantedId
+      ? warehouses.data.find((w) => w.id === firstGrantedId)
+      : undefined;
+    setId(firstAccessible ? firstAccessible.id : warehouses.data[0].id);
+  }, [id, warehouses.data, myAccess.data, requestedWarehouseId, urlReady]);
   useEffect(() => {
     setPage(0);
     setAllocation(null);
@@ -308,13 +341,19 @@ export function WarehouseManager() {
   const documents = useQuery({
     queryKey: ["warehouse", id, "documents", page],
     queryFn: () => service.documents(id, page),
-    enabled: enabled && tab === "Chứng từ & FEFO" && docView === "documents",
+    enabled:
+      enabled &&
+      (tab === "Tổng quan" ||
+        (tab === "Chứng từ & FEFO" && docView === "documents")),
     retry: false,
   });
   const reservations = useQuery({
     queryKey: ["warehouse", id, "reservations", page],
     queryFn: () => service.reservations(id, page),
-    enabled: enabled && tab === "Chứng từ & FEFO" && docView === "fefo",
+    enabled:
+      enabled &&
+      (tab === "Tổng quan" ||
+        (tab === "Chứng từ & FEFO" && docView === "fefo")),
     retry: false,
   });
   const expiredPaidOrders = useQuery({
@@ -334,7 +373,9 @@ export function WarehouseManager() {
     queryFn: () => service.zones(id),
     enabled:
       enabled &&
-      (tab === "Sơ đồ & Vị trí" || tab === "Tồn kho & Kiểm định"),
+      (tab === "Sơ đồ & Vị trí" ||
+        tab === "Tồn kho & Kiểm định" ||
+        tab === "Giám sát & Cảnh báo"),
     retry: false,
   });
   const capacity = useQuery({
@@ -390,7 +431,10 @@ export function WarehouseManager() {
   const alerts = useQuery({
     queryKey: ["warehouse", id, "alerts"],
     queryFn: () => service.alerts(id),
-    enabled: enabled && tab === "Giám sát & Cảnh báo" && monitorView === "alerts",
+    enabled:
+      enabled &&
+      (tab === "Tổng quan" ||
+        (tab === "Giám sát & Cảnh báo" && monitorView === "alerts")),
     retry: false,
   });
   const rules = useQuery({
@@ -941,7 +985,13 @@ export function WarehouseManager() {
           <Button
             size="sm"
             variant="secondary"
-            className="border-0 bg-white text-[#16261E] shadow-xs hover:bg-amber-50"
+            disabled={!canCreateWarehouse}
+            title={
+              !canCreateWarehouse
+                ? "Chỉ ADMIN hoặc MANAGER mới có quyền tạo kho mới"
+                : undefined
+            }
+            className="border-0 bg-white text-[#16261E] shadow-xs hover:bg-amber-50 disabled:opacity-50"
             onClick={() => editWarehouse()}
           >
             <Plus size={14} />
@@ -955,32 +1005,88 @@ export function WarehouseManager() {
           Đang tải danh sách kho…
         </p>
       )}
-      <nav
-        aria-label="Chức năng kho"
-        className="flex gap-1.5 overflow-x-auto rounded-2xl border border-[#E4DFD5] bg-white p-1.5 shadow-2xs"
-      >
-        {tabs.map((t) => {
-          const disabledTab = t !== "Mạng lưới đa kho" && !enabled;
-          return (
-            <button
-              key={t}
-              type="button"
-              disabled={disabledTab}
-              aria-current={tab === t ? "page" : undefined}
-              onClick={() => setTab(t)}
+      {/* 2-Tier Context Bar: Network Command Center vs Single Warehouse Workspace */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E4DFD5] bg-white px-3 py-2.5 shadow-2xs">
+        <div className="inline-flex items-center gap-1 rounded-xl border border-[#E4DFD5] bg-[#F4F1EA] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setTab("Mạng lưới đa kho")}
+            className={
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition " +
+              (tab === "Mạng lưới đa kho"
+                ? "bg-[#166534] text-white shadow-2xs"
+                : "text-[#45564D] hover:text-[#16261E]")
+            }
+          >
+            <Globe2 size={14} />
+            Trung tâm Đa kho
+          </button>
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={() => {
+              if (tab === "Mạng lưới đa kho") setTab("Tổng quan");
+            }}
+            className={
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition disabled:opacity-45 " +
+              (tab !== "Mạng lưới đa kho"
+                ? "bg-[#166534] text-white shadow-2xs"
+                : "text-[#45564D] hover:text-[#16261E]")
+            }
+          >
+            <WarehouseIcon size={14} />
+            {warehouse ? warehouse.name : "Không gian 1 kho"}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {tab !== "Mạng lưới đa kho" && (
+            <div className="flex flex-wrap items-center gap-1 lg:hidden">
+              {tabs
+                .filter((t) => t !== "Mạng lưới đa kho")
+                .map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    disabled={!enabled}
+                    onClick={() => setTab(t)}
+                    className={
+                      "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition " +
+                      (tab === t
+                        ? "bg-emerald-100 text-[#166534]"
+                        : "text-[#576B60] hover:bg-[#F4F1EA]")
+                    }
+                  >
+                    {tabIcons[t]}
+                    <span>{t}</span>
+                  </button>
+                ))}
+            </div>
+          )}
+          {myAccess.data && (
+            <span
               className={
-                "inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-[13px] font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 " +
-                (tab === t
-                  ? "bg-[#166534] text-white shadow-xs"
-                  : "text-[#45564D] hover:bg-[#F4F1EA] hover:text-[#16261E]")
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold " +
+                (myAccess.data.scopeMode === "ADMIN"
+                  ? "border-purple-200 bg-purple-50 text-purple-900"
+                  : currentAccessRole === "MANAGER"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    : currentAccessRole === "OPERATOR"
+                      ? "border-sky-200 bg-sky-50 text-sky-900"
+                      : currentAccessRole === "VIEWER"
+                        ? "border-slate-200 bg-slate-100 text-slate-800"
+                        : "border-rose-200 bg-rose-50 text-rose-800")
               }
             >
-              {tabIcons[t]}
-              <span>{t}</span>
-            </button>
-          );
-        })}
-      </nav>
+              {myAccess.data.scopeMode === "ADMIN"
+                ? "Quyền: Quản trị mạng lưới (ADMIN)"
+                : currentAccessRole
+                  ? `Quyền tại kho: ${currentAccessRole}`
+                  : "Chưa được phân quyền kho này"}
+            </span>
+          )}
+        </div>
+      </div>
 
       {tab === "Mạng lưới đa kho" && (
         <WarehouseNetworkPanel
@@ -1069,7 +1175,7 @@ export function WarehouseManager() {
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
-                disabled={!warehouse?.active}
+                disabled={!warehouse?.active || !canOperateWarehouse}
                 onClick={() => setDocumentType("INBOUND")}
               >
                 Nhập kho
@@ -1077,7 +1183,7 @@ export function WarehouseManager() {
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={!warehouse?.active}
+                disabled={!warehouse?.active || !canOperateWarehouse}
                 onClick={() => setDocumentType("OUTBOUND")}
               >
                 Xuất kho
@@ -1085,7 +1191,7 @@ export function WarehouseManager() {
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={!warehouse?.active}
+                disabled={!warehouse?.active || !canOperateWarehouse}
                 onClick={() => setDocumentType("TRANSFER")}
               >
                 Chuyển kho
@@ -1172,6 +1278,7 @@ export function WarehouseManager() {
                 <WarehouseMonitoringPanel
                   key={id}
                   warehouseId={id}
+                  zones={zones.data ?? []}
                   locations={locations.data ?? []}
                   liveStatus={liveStatus}
                 />
@@ -1189,86 +1296,121 @@ export function WarehouseManager() {
           )}
 
           {tab === "Tổng quan" && (
-            <WarehouseOverviewPanel
-              dashboard={dashboard.data}
-              dashboardPending={dashboard.isPending}
-              dashboardError={dashboard.error}
-              forecasts={forecast.data}
-              forecastError={forecast.error}
-              movements={movements.data}
-              onJumpInbound={() => {
-                setDocTypeFilter("INBOUND");
-                setDocStatusFilter("ALL");
-                setDocView("documents");
-                setTab("Chứng từ & FEFO");
-              }}
-              onJumpOutbound={() => {
-                setDocTypeFilter("OUTBOUND");
-                setDocStatusFilter("ALL");
-                setDocView("documents");
-                setTab("Chứng từ & FEFO");
-              }}
-              onJumpExpiring={() => {
-                setStockFilterMode("EXPIRING");
-                setTab("Tồn kho & Kiểm định");
-              }}
-              onJumpHeld={() => {
-                setStockFilterMode("HELD");
-                setTab("Tồn kho & Kiểm định");
-              }}
-              onJumpAlerts={() => {
-                setAlertStatusFilter("OPEN_ALL");
-                setMonitorView("alerts");
-                setTab("Giám sát & Cảnh báo");
-              }}
-              onJumpDrafts={() => {
-                setDocTypeFilter("ALL");
-                setDocStatusFilter("DRAFT");
-                setDocView("documents");
-                setTab("Chứng từ & FEFO");
-              }}
-              onSuggestFefo={(f) => {
-                setDocView("fefo");
-                setTab("Chứng từ & FEFO");
-                setAction({
-                  title: "Đề xuất FEFO · " + (f.productName || f.productId),
-                  fields: [
-                    {
-                      name: "productId",
-                      label: "Sản phẩm",
-                      value: f.productId,
-                      options: [
-                        {
-                          value: f.productId,
-                          label: f.productName || f.productId,
-                        },
-                      ],
+            <div className="space-y-4">
+              <WarehouseOpsQueue
+                warehouseId={id}
+                warehouseActive={warehouse?.active}
+                canOperate={canOperateWarehouse}
+                documents={documents.data ?? []}
+                reservations={reservations.data ?? []}
+                alerts={alerts.data ?? []}
+                warehouseNamesById={warehouseNamesById}
+                onCreateDocument={(docType) => setDocumentType(docType)}
+                onReceiveTransfer={(d) => {
+                  setTab("Chứng từ & FEFO");
+                  setDocView("documents");
+                  setDetail(d);
+                }}
+                onOpenDocument={(d) => {
+                  setConfirmation(d);
+                }}
+                onJumpOrders={() => {
+                  setDocView("fefo");
+                  setTab("Chứng từ & FEFO");
+                }}
+                onJumpAlerts={() => {
+                  setAlertStatusFilter("OPEN_ALL");
+                  setMonitorView("alerts");
+                  setTab("Giám sát & Cảnh báo");
+                }}
+                onJumpDrafts={() => {
+                  setDocTypeFilter("ALL");
+                  setDocStatusFilter("DRAFT");
+                  setDocView("documents");
+                  setTab("Chứng từ & FEFO");
+                }}
+              />
+              <WarehouseOverviewPanel
+                dashboard={dashboard.data}
+                dashboardPending={dashboard.isPending}
+                dashboardError={dashboard.error}
+                forecasts={forecast.data}
+                forecastError={forecast.error}
+                movements={movements.data}
+                onJumpInbound={() => {
+                  setDocTypeFilter("INBOUND");
+                  setDocStatusFilter("ALL");
+                  setDocView("documents");
+                  setTab("Chứng từ & FEFO");
+                }}
+                onJumpOutbound={() => {
+                  setDocTypeFilter("OUTBOUND");
+                  setDocStatusFilter("ALL");
+                  setDocView("documents");
+                  setTab("Chứng từ & FEFO");
+                }}
+                onJumpExpiring={() => {
+                  setStockFilterMode("EXPIRING");
+                  setTab("Tồn kho & Kiểm định");
+                }}
+                onJumpHeld={() => {
+                  setStockFilterMode("HELD");
+                  setTab("Tồn kho & Kiểm định");
+                }}
+                onJumpAlerts={() => {
+                  setAlertStatusFilter("OPEN_ALL");
+                  setMonitorView("alerts");
+                  setTab("Giám sát & Cảnh báo");
+                }}
+                onJumpDrafts={() => {
+                  setDocTypeFilter("ALL");
+                  setDocStatusFilter("DRAFT");
+                  setDocView("documents");
+                  setTab("Chứng từ & FEFO");
+                }}
+                onSuggestFefo={(f) => {
+                  setDocView("fefo");
+                  setTab("Chứng từ & FEFO");
+                  setAction({
+                    title: "Đề xuất FEFO · " + (f.productName || f.productId),
+                    fields: [
+                      {
+                        name: "productId",
+                        label: "Sản phẩm",
+                        value: f.productId,
+                        options: [
+                          {
+                            value: f.productId,
+                            label: f.productName || f.productId,
+                          },
+                        ],
+                      },
+                      {
+                        name: "quantityKg",
+                        label: "Số lượng (kg)",
+                        type: "number",
+                        min: 0.001,
+                        max: f.availableKg,
+                        step: 0.001,
+                        value: Math.min(
+                          f.availableKg,
+                          Math.max(1, roundKg(f.dailyOutboundKg || f.availableKg))
+                        ),
+                      },
+                    ],
+                    submit: async (data) => {
+                      setAllocation(
+                        await service.fefo(
+                          id,
+                          str(data, "productId"),
+                          num(data, "quantityKg")
+                        )
+                      );
                     },
-                    {
-                      name: "quantityKg",
-                      label: "Số lượng (kg)",
-                      type: "number",
-                      min: 0.001,
-                      max: f.availableKg,
-                      step: 0.001,
-                      value: Math.min(
-                        f.availableKg,
-                        Math.max(1, roundKg(f.dailyOutboundKg || f.availableKg))
-                      ),
-                    },
-                  ],
-                  submit: async (data) => {
-                    setAllocation(
-                      await service.fefo(
-                        id,
-                        str(data, "productId"),
-                        num(data, "quantityKg")
-                      )
-                    );
-                  },
-                });
-              }}
-            />
+                  });
+                }}
+              />
+            </div>
           )}
           {tab === "Sơ đồ & Vị trí" && spaceView === "locations" && (
             <>
@@ -1939,15 +2081,23 @@ export function WarehouseManager() {
             />
           )}
           {tab === "Nhật ký" && (
-            <WarehouseMovementsTab
-              warehouseName={warehouse?.name}
-              movements={movements.data ?? []}
-              error={movements.error}
-              locationLabel={locationLabel}
-              getLotMeta={(lotId) =>
-                labelByLotId.get(lotId) ?? inboundLotById.get(lotId)
-              }
-            />
+            <div className="space-y-5">
+              <WarehouseAccessPanel
+                warehouseId={id}
+                warehouseName={warehouse?.name}
+                canManageAssignments={canManageWarehouse}
+                eligibleStaff={managers.data ?? []}
+              />
+              <WarehouseMovementsTab
+                warehouseName={warehouse?.name}
+                movements={movements.data ?? []}
+                error={movements.error}
+                locationLabel={locationLabel}
+                getLotMeta={(lotId) =>
+                  labelByLotId.get(lotId) ?? inboundLotById.get(lotId)
+                }
+              />
+            </div>
           )}
           {paginated && (
             <div className="flex items-center justify-end gap-3 text-sm">

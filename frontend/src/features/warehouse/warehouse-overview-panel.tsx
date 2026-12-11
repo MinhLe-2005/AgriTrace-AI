@@ -310,6 +310,16 @@ export function WarehouseOverviewPanel({
                 >
                   <ArrowUpFromLine size={11} />-{quantity(dashboard.outboundKg)} kg
                 </button>
+                {(dashboard.returnedKg ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-900">
+                    Hoàn +{quantity(dashboard.returnedKg)} kg
+                  </span>
+                )}
+                {(dashboard.disposedKg ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-medium text-rose-800">
+                    Hủy -{quantity(dashboard.disposedKg)} kg
+                  </span>
+                )}
               </div>
             </article>
           </div>

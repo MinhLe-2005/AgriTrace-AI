@@ -11,6 +11,8 @@ export const DOC_TYPE_LABELS: Record<DocumentType, string> = {
   COUNT: "Kiểm kê",
   ADJUSTMENT: "Điều chỉnh",
   TRANSFER: "Chuyển kho",
+  RETURN_IN: "Hoàn nhập",
+  DISPOSAL: "Xuất hủy",
 };
 
 export const MOVEMENT_LABELS: Record<string, { label: string; cls: string }> = {
@@ -37,6 +39,14 @@ export const MOVEMENT_LABELS: Record<string, { label: string; cls: string }> = {
   ADJUSTMENT: {
     label: "Điều chỉnh",
     cls: "border-orange-300 bg-orange-50 text-orange-900",
+  },
+  RETURN_IN: {
+    label: "Hoàn nhập KCS",
+    cls: "border-amber-300 bg-amber-50 text-amber-950",
+  },
+  DISPOSAL: {
+    label: "Xuất hủy",
+    cls: "border-rose-300 bg-rose-50 text-rose-900",
   },
 };
 
