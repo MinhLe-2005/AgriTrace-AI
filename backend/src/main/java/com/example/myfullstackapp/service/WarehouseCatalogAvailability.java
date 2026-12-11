@@ -22,8 +22,9 @@ public class WarehouseCatalogAvailability {
     private final WarehouseWeightService weights;
     private final ProductRepository catalog;
 
-    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:true}")
-    private boolean fallbackFarmStock = true;
+    // Mặc định tắt fallback tồn tại vườn để gian hàng luôn đối chiếu đúng tồn kho thực tế trong Warehouse
+    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:false}")
+    private boolean fallbackFarmStock = false;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<Product> apply(List<Product> products) {

@@ -34,7 +34,8 @@ public class StockReservationService {
     @Autowired(required = false)
     private WarehouseRepository warehouses;
 
-    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:true}")
+    // Mặc định không cho đặt đơn nếu sản phẩm chưa có tồn đã xác nhận trong Warehouse
+    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:false}")
     private boolean fallbackFarmStock = false;
 
     void setFallbackFarmStock(boolean fallbackFarmStock) {

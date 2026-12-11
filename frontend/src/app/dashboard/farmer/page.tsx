@@ -566,6 +566,16 @@ function parseVnOrIsoDate(raw?: string): Date | null {
   return null;
 }
 
+// Tính số ngày còn lại đến hạn sử dụng (so theo ngày lịch để lô hết hạn hôm nay vẫn còn bán trong ngày)
+function getBatchExpiryDaysLeft(expiryDate?: string, nowMs?: number | null): number | null {
+  const parsed = parseVnOrIsoDate(expiryDate);
+  if (!parsed) return null;
+  const ref = nowMs ? new Date(nowMs) : new Date();
+  const todayStart = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate()).getTime();
+  const expStart = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
+  return Math.round((expStart - todayStart) / (1000 * 60 * 60 * 24));
+}
+
 function getCategoryLabel(categoryValue?: string): string {
   if (!categoryValue) return "Trái Cây Tươi & Đặc Sản";
   const found = PRODUCT_CATEGORIES.find((c) => c.value === categoryValue);
@@ -919,6 +929,8 @@ function FarmerPortalContent() {
   const [batches, setBatches] = useState<BatchItem[]>([]);
   const [activeFilter, setActiveFilter] = useState<string>("Tất cả");
   const [selectedBatchFarm, setSelectedBatchFarm] = useState<string>("ALL");
+  // Phân tách lô còn HSD và lô đã hết HSD để bảng Lô Thu Hoạch không bị rối
+  const [batchExpirySubTab, setBatchExpirySubTab] = useState<"valid" | "expired">("valid");
   const [selectedTransportFilter, setSelectedTransportFilter] = useState<string>("Tất cả");
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
   const [isSubmittingBatch, setIsSubmittingBatch] = useState(false);
@@ -2572,7 +2584,7 @@ function FarmerPortalContent() {
     return oId === activeOwnerId;
   });
 
-  const filteredBatches = visibleBatches.filter((b) => {
+  const baseFilteredBatches = visibleBatches.filter((b) => {
     const matchStatus = activeFilter === "Tất cả" || b.status === activeFilter;
     const matchFarm = selectedBatchFarm === "ALL" || b.farmCode === selectedBatchFarm;
     const effectiveTransport = normalizeTransportStatus(b.transportStatus);
@@ -2580,6 +2592,31 @@ function FarmerPortalContent() {
       selectedTransportFilter === "Tất cả" || effectiveTransport === selectedTransportFilter;
     return matchStatus && matchFarm && matchTransport;
   });
+
+  const isBatchExpiredByDate = (b: BatchItem) => {
+    const daysLeft = getBatchExpiryDaysLeft(b.expiryDate, clientNowMs);
+    return daysLeft !== null && daysLeft < 0;
+  };
+
+  const validExpiryCount = baseFilteredBatches.filter((b) => !isBatchExpiredByDate(b)).length;
+  const expiredExpiryCount = baseFilteredBatches.filter((b) => isBatchExpiredByDate(b)).length;
+
+  const filteredBatches = baseFilteredBatches
+    .filter((b) => (batchExpirySubTab === "valid" ? !isBatchExpiredByDate(b) : isBatchExpiredByDate(b)))
+    .sort((a, b) => {
+      const expA = parseVnOrIsoDate(a.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      const expB = parseVnOrIsoDate(b.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+      if (batchExpirySubTab === "valid") {
+        // Lô còn HSD: sắp xếp theo HSD gần nhất trước để tiện ưu tiên xuất kho
+        if (expA !== expB) return expA - expB;
+      } else {
+        // Lô đã hết HSD: mới hết hạn gần đây lên trước
+        if (expA !== expB) return expB - expA;
+      }
+      const harA = parseVnOrIsoDate(a.harvestDate)?.getTime() ?? 0;
+      const harB = parseVnOrIsoDate(b.harvestDate)?.getTime() ?? 0;
+      return harB - harA;
+    });
 
   const harvestStats = computeHarvestStats(visibleBatches);
 
@@ -2717,8 +2754,11 @@ function FarmerPortalContent() {
           }`}
         >
           <Package size={15} className={activeTab === "batches" ? "text-[#166534]" : ""} /> Lô Thu Hoạch
-          <span className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full">
-            {visibleBatches.length}
+          <span
+            className="bg-[#F6F3EC] border border-[#E4DFD5] text-[#16261E] font-mono text-[10px] px-2 py-0.5 rounded-full"
+            title={`Còn HSD: ${visibleBatches.filter((b) => !isBatchExpiredByDate(b)).length} / Tổng: ${visibleBatches.length} lô`}
+          >
+            {visibleBatches.filter((b) => !isBatchExpiredByDate(b)).length}
           </span>
         </button>
 
@@ -2790,17 +2830,6 @@ function FarmerPortalContent() {
               Sắp hết hạn
             </span>
           ) : null}
-        </button>
-
-        <button
-          onClick={() => selectCoreTab("profile")}
-          className={`pb-3 px-3 flex items-center gap-1.5 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === "profile"
-              ? "border-[#166534] text-[#16261E] font-extrabold"
-              : "border-transparent text-stone-500 hover:text-[#16261E]"
-          }`}
-        >
-          <User size={15} className={activeTab === "profile" ? "text-[#166534]" : ""} /> Hồ Sơ Cá Nhân
         </button>
       </div>
 
@@ -3092,6 +3121,46 @@ function FarmerPortalContent() {
 
               {/* Status Filters */}
               <div className="flex items-center gap-2 flex-wrap">
+                {/* Phân tách lô còn HSD / đã hết HSD theo thời gian */}
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-gray-200 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setBatchExpirySubTab("valid")}
+                    className={`px-2.5 py-0.5 rounded-lg font-bold text-[11px] cursor-pointer transition-all flex items-center gap-1 ${
+                      batchExpirySubTab === "valid"
+                        ? "bg-emerald-700 text-white"
+                        : "text-gray-600 hover:bg-gray-100"
+                    }`}
+                  >
+                    <span>Còn HSD</span>
+                    <span
+                      className={`font-mono text-[10px] px-1.5 rounded-full ${
+                        batchExpirySubTab === "valid" ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
+                      }`}
+                    >
+                      {validExpiryCount}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBatchExpirySubTab("expired")}
+                    className={`px-2.5 py-0.5 rounded-lg font-bold text-[11px] cursor-pointer transition-all flex items-center gap-1 ${
+                      batchExpirySubTab === "expired"
+                        ? "bg-rose-600 text-white"
+                        : "text-gray-600 hover:bg-gray-100"
+                    }`}
+                  >
+                    <span>Đã hết HSD</span>
+                    <span
+                      className={`font-mono text-[10px] px-1.5 rounded-full ${
+                        batchExpirySubTab === "expired" ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
+                      }`}
+                    >
+                      {expiredExpiryCount}
+                    </span>
+                  </button>
+                </div>
+
                 {/* Lọc trạng thái kiểm duyệt */}
                 <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-gray-200 text-xs flex-wrap">
                   {["Tất cả", "Chờ duyệt xuất kho", "Đã duyệt xuất kho", "Đang lưu kho lạnh", "Đang chăm sóc"].map((st) => {
@@ -3191,6 +3260,29 @@ function FarmerPortalContent() {
                           <td className="py-3 px-3">
                             <div className="text-gray-800 font-medium">Hái: {b.harvestDate}</div>
                             <div className="text-rose-600 font-semibold text-[11px]">HSD: {b.expiryDate}</div>
+                            {(() => {
+                              const daysLeft = getBatchExpiryDaysLeft(b.expiryDate, clientNowMs);
+                              if (daysLeft === null) return null;
+                              if (daysLeft < 0) {
+                                return (
+                                  <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200">
+                                    Hết hạn {Math.abs(daysLeft)} ngày
+                                  </span>
+                                );
+                              }
+                              if (daysLeft <= 3) {
+                                return (
+                                  <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                    Sắp hết ({daysLeft} ngày)
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="inline-block mt-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Còn {daysLeft} ngày
+                                </span>
+                              );
+                            })()}
                           </td>
 
                           {/* Sản Lượng */}
@@ -3991,7 +4083,7 @@ function FarmerPortalContent() {
                 <span className={`text-2xl font-black ${(warehouseInventory?.summary.expiringSoonCount ?? 0) > 0 ? "text-rose-600" : "text-gray-800"}`}>
                   {warehouseInventory?.summary.expiringSoonCount ?? 0}
                 </span>
-                <span className="text-xs text-gray-500">Ưu tiên FEFO &amp; tự giảm giá</span>
+                <span className="text-xs text-gray-500">Ưu tiên xử lý lô cận hạn &amp; tự giảm giá</span>
               </div>
             </div>
           </div>
@@ -4342,11 +4434,28 @@ function FarmerPortalContent() {
                       ) : (
                         displayedProducts.map((item) => {
                           const rowKey = `${item.productName}-${item.farmCode}`;
-                          const productLots = allLots.filter(
-                            (lot) =>
+                          const productLots = allLots.filter((lot) => {
+                            const matchesProduct =
                               lot.productName.toLowerCase() === item.productName.toLowerCase() &&
-                              (!item.farmCode || !lot.farmCode || lot.farmCode.toLowerCase() === item.farmCode.toLowerCase())
-                          );
+                              (!item.farmCode || !lot.farmCode || lot.farmCode.toLowerCase() === item.farmCode.toLowerCase());
+                            if (!matchesProduct) return false;
+                            // Lọc chi tiết lô khớp với từng tab đang xem (tránh lẫn lô kiểm dịch / hết hạn vào Hàng Khả Dụng)
+                            if (warehouseSubTab === "held") return lot.held || lot.status === "HELD";
+                            if (warehouseSubTab === "active") {
+                              return (
+                                !lot.held &&
+                                lot.status !== "HELD" &&
+                                lot.status !== "EXPIRED" &&
+                                lot.status !== "OUT_OF_STOCK" &&
+                                lot.availableKg > 0
+                              );
+                            }
+                            return (
+                              lot.status === "EXPIRED" ||
+                              lot.status === "OUT_OF_STOCK" ||
+                              (!lot.held && lot.status !== "HELD" && lot.availableKg <= 0)
+                            );
+                          });
                           const isExpanded = Boolean(expandedInventoryKeys[rowKey]) || (q.length > 0 && productLots.some((l) => l.lotCode.toLowerCase().includes(q)));
                           const displayLotCount = productLots.length > 0 ? productLots.length : item.lotCount;
                           const matchedFarm = item.farmCode
@@ -4403,7 +4512,7 @@ function FarmerPortalContent() {
                                 </td>
                                 <td className="py-3 px-4 text-center">
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
-                                    {displayLotCount} lô FEFO
+                                    {displayLotCount} lô
                                     {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                                   </span>
                                 </td>
@@ -4475,7 +4584,7 @@ function FarmerPortalContent() {
                                 <tr className="bg-stone-50/80">
                                   <td colSpan={warehouseSubTab === "active" ? 9 : 8} className="px-5 py-3 border-t border-gray-100">
                                     <div className="text-[11px] font-bold text-gray-600 mb-2 flex items-center justify-between">
-                                      <span>Chi tiết từng lô lưu kho theo thứ tự xuất FEFO (hết hạn gần nhất trừ trước)</span>
+                                      <span>Chi tiết các lô lưu kho</span>
                                       <span className="text-gray-400 font-normal">{productLots.length} lô</span>
                                     </div>
                                     {productLots.length === 0 ? (
