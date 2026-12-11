@@ -29,7 +29,7 @@ interface Message {
   imageUrl?: string;
 }
 
-const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v6";
+const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v7";
 
 function parseMessageContent(raw: string): { cleanText: string; actions: ActionLink[] } {
   const actions: ActionLink[] = [];
@@ -207,7 +207,6 @@ export function GeminiChatWidget({
             imageDataUrl: m.imageUrl,
           })),
           authToken: accessToken || undefined,
-          userEmail: user?.email || undefined,
           userName: user?.name || undefined,
           imageDataUrl: imageToSend || undefined,
           pageContext,
@@ -591,17 +590,20 @@ export function GeminiChatWidget({
 
         {/* Loading state */}
         {loading && (
-          <div className="flex gap-2 justify-start animate-in fade-in duration-150">
+          <div
+            className="flex gap-2 justify-start animate-in fade-in duration-150"
+            role="status"
+            aria-live="polite"
+            aria-label="Trợ lý AI đang soạn phản hồi"
+          >
             <div className="w-6 h-6 rounded-lg bg-[#16261E] text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
               <Bot size={13} />
             </div>
-            <div className="bg-white border border-[#EBE7DF] p-3 rounded-2xl rounded-tl-xs text-xs text-gray-500 shadow-2xs flex items-center gap-2">
-              <span className="flex gap-1 items-center">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" />
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:0.2s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:0.4s]" />
-              </span>
-              <span className="text-[11px] text-gray-500 font-medium">AgriTrace AI đang tra cứu dữ liệu...</span>
+            <div className="bg-white border border-[#EBE7DF] px-3.5 py-3 rounded-2xl rounded-tl-xs shadow-2xs flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600/85 animate-bounce" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600/85 animate-bounce [animation-delay:0.16s]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600/85 animate-bounce [animation-delay:0.32s]" />
+              <span className="sr-only">Đang soạn phản hồi...</span>
             </div>
           </div>
         )}
