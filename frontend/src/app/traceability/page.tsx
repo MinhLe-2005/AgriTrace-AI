@@ -36,7 +36,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { catalogService } from "@/services/catalog.service";
 import { farmerService } from "@/services/farmer.service";
-import { QrLabelModal } from "@/components/farmer/qr-label-modal";
+import { QrLabelModal } from "@/features/farmer/qr-label-modal";
 import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 
