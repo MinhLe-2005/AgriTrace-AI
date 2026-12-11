@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800;900&family=Lora:ital,wght@0,500;0,600;0,700;1,500&family=JetBrains+Mono:wght@500;600;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -46,9 +44,9 @@
   --color-destructive: #DC2626;
   --color-on-destructive: #FFFFFF;
   --color-ring: #166534;
-  --font-heading: 'Lora', 'Be Vietnam Pro', Georgia, serif;
-  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-heading: var(--font-serif-noto), 'Noto Serif', var(--font-sans-vietnam), 'Be Vietnam Pro', 'Times New Roman', serif;
+  --font-body: var(--font-sans-vietnam), 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono-jetbrains), 'JetBrains Mono', monospace;
 }
 
 * { border-color: hsl(var(--border)); box-sizing: border-box; }
