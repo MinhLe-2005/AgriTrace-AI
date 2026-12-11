@@ -70,7 +70,13 @@ export interface TelemetryInput {
   recordedAt: string;
   temperature: number;
   humidity: number;
-  simulated: boolean;
+  simulated?: boolean;
+}
+export interface ManualReadingInput {
+  deviceId: string;
+  temperature: number;
+  humidity: number;
+  recordedAt?: string;
 }
 export interface MonitoringStatus {
   serverTime: string;

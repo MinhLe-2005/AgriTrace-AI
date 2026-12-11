@@ -59,9 +59,7 @@ public class WarehouseDashboardService {
                                                                         .plusDays(
                                                                                 expiryWarningDays)))
                         .count(),
-                alerts.findByWarehouseIdAndStatusNotOrderByUpdatedAtDesc(id, "RESOLVED").stream()
-                        .filter(a -> a.getMessage() == null || !a.getMessage().startsWith("[GIẢ LẬP] "))
-                        .count(),
+                alerts.findByWarehouseIdAndStatusNotOrderByUpdatedAtDesc(id, "RESOLVED").size(),
                 documents.countByWarehouseIdAndStatus(id, WarehouseDocument.Status.DRAFT),
                 from,
                 to,

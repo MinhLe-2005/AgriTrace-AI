@@ -813,4 +813,60 @@ class WarehouseDomainHardeningTest {
                         eq("staff"),
                         isNull());
     }
+
+    @Test
+    void manualSensorReadingRunsRealEvaluationAndNeverMarksSimulated() {
+        InventoryService inventory = mock(InventoryService.class);
+        WarehouseSensorDeviceRepository devices = mock(WarehouseSensorDeviceRepository.class);
+        WarehouseSensorReadingRepository readings = mock(WarehouseSensorReadingRepository.class);
+        WarehouseMonitoringSettingsRepository settings =
+                mock(WarehouseMonitoringSettingsRepository.class);
+        WarehouseMonitoringEvaluator evaluator = mock(WarehouseMonitoringEvaluator.class);
+        ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-11T10:00:00Z"), ZoneOffset.UTC);
+
+        WarehouseTelemetryService telemetry =
+                new WarehouseTelemetryService(
+                        inventory, devices, readings, settings, evaluator, events, fixedClock);
+
+        UUID whId = UUID.randomUUID();
+        UUID zoneId = UUID.randomUUID();
+        UUID deviceId = UUID.randomUUID();
+        Warehouse wh = Warehouse.builder().id(whId).name("Kho A1").active(true).build();
+        WarehouseSensorDevice device = new WarehouseSensorDevice();
+        device.setId(deviceId);
+        device.setWarehouseId(whId);
+        device.setZoneId(zoneId);
+        device.setName("Cảm biến phòng lạnh Z1");
+        device.setActive(true);
+        device.setSimulated(true); // legacy row should still behave as real sensor
+
+        when(inventory.requireWarehouse(whId)).thenReturn(wh);
+        when(devices.findByIdAndWarehouseId(deviceId, whId)).thenReturn(Optional.of(device));
+        when(settings.findById(whId)).thenReturn(Optional.empty());
+        when(readings.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var view =
+                telemetry.recordManual(
+                        whId,
+                        new ManualReadingInput(
+                                deviceId,
+                                new BigDecimal("14.5"),
+                                new BigDecimal("88.0"),
+                                null),
+                        "staff");
+
+        assertFalse(view.simulated(), "Manual reading must always be treated as real measurement");
+        assertEquals(zoneId, view.zoneId());
+        assertEquals(new BigDecimal("14.5"), view.temperature());
+        verify(readings)
+                .saveAndFlush(
+                        argThat(
+                                r ->
+                                        whId.equals(r.getWarehouseId())
+                                                && zoneId.equals(r.getZoneId())
+                                                && deviceId.equals(r.getDeviceId())));
+        verify(evaluator).evaluateWarehouse(whId);
+        verify(events).publishEvent(new Changed(whId, "TELEMETRY"));
+    }
 }

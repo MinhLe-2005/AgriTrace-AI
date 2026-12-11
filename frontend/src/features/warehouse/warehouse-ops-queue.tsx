@@ -85,12 +85,7 @@ export function WarehouseOpsQueue({
   );
 
   const openAlerts = useMemo(
-    () =>
-      alerts.filter(
-        (a) =>
-          a.status !== "RESOLVED" &&
-          !(a.message ?? "").startsWith("[GIẢ LẬP] ")
-      ),
+    () => alerts.filter((a) => a.status !== "RESOLVED"),
     [alerts]
   );
 

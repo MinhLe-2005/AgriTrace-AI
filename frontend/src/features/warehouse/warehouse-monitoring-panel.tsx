@@ -171,7 +171,7 @@ function ReadingChart({
     <div className="space-y-3 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
       <div className="flex items-center justify-between border-b pb-2">
         <h4 className="text-sm font-semibold text-slate-800">
-          {points[0].simulated ? "Biểu đồ cảm biến giả lập" : "Biểu đồ từ thiết bị thật"}
+          Biểu đồ nhiệt độ & độ ẩm
         </h4>
         <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
           <button
@@ -620,8 +620,8 @@ export function WarehouseMonitoringPanel({
       {devices.isPending && <p role="status">Đang tải cảm biến…</p>}
       {!devices.isPending && !devices.error && !devices.data?.length && (
         <p className="rounded-2xl border border-[#E4DFD5] bg-white p-5 text-sm text-[#576B60]">
-          Chưa có cảm biến. Đăng ký thiết bị hoặc cảm biến giả lập để bắt đầu
-          nhận dữ liệu.
+          Chưa có cảm biến. Đăng ký cảm biến cho kho, khu vực hoặc kệ để bắt đầu
+          giám sát nhiệt độ và độ ẩm (qua thiết bị IoT hoặc ghi nhận thủ công).
         </p>
       )}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -665,8 +665,8 @@ export function WarehouseMonitoringPanel({
               >
                 <div className="flex justify-between gap-2">
                   <h3 className="font-semibold">{device.name}</h3>
-                  <span className="text-xs">
-                    {device.simulated ? "Giả lập" : "Thiết bị đăng ký"}
+                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-[#166534]">
+                    Thiết bị đăng ký
                   </span>
                 </div>
                 <p className="text-sm font-medium text-[#166534]">
@@ -692,15 +692,13 @@ export function WarehouseMonitoringPanel({
                   Nhận: {formatTime(reading?.receivedAt)}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {device.simulated && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setSample(device)}
-                    >
-                      Gửi mẫu giả lập
-                    </Button>
-                  )}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setSample(device)}
+                  >
+                    Ghi nhận số đo
+                  </Button>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -793,7 +791,6 @@ export function WarehouseMonitoringPanel({
               {devices.data?.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
-                  {d.simulated ? " (giả lập)" : " (thiết bị thật)"}
                   {d.active ? "" : " (đã ngừng)"}
                 </option>
               ))}
@@ -825,8 +822,7 @@ export function WarehouseMonitoringPanel({
         )}
         {history.data?.slice(0, 5).map((r) => (
           <p key={r.id} className="text-sm text-slate-600">
-            {formatTime(r.recordedAt)} · {r.temperature} °C · {r.humidity}% ·{" "}
-            {r.simulated ? "giả lập" : "thiết bị đăng ký"}
+            {formatTime(r.recordedAt)} · {r.temperature} °C · {r.humidity}%
           </p>
         ))}
       </section>
@@ -909,7 +905,6 @@ export function WarehouseMonitoringPanel({
                         name: value(data, "name"),
                         zoneId: scope.zoneId,
                         locationId: scope.locationId,
-                        simulated: data.has("simulated"),
                       })
                     ),
                   "Đã đăng ký thiết bị."
@@ -951,13 +946,11 @@ export function WarehouseMonitoringPanel({
             <p className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
               Cảm biến gắn theo <strong>Khu vực (Zone)</strong> sẽ tự động bảo vệ mọi kệ trong khu và kích hoạt cảnh báo <strong>CRITICAL</strong> ngay khi nhiệt/ẩm vượt dải chuẩn của khu, kể cả khi chưa tạo quy tắc tay.
             </p>
-            <label className="flex items-center gap-2 text-sm">
-              <input name="simulated" type="checkbox" defaultChecked />
-              Cảm biến giả lập dùng thử
-            </label>
             <p className="text-sm text-slate-500">
-              Mỗi phạm vi có một cảm biến đang hoạt động. Dữ liệu giả lập được
-              ghi nhãn riêng.
+              Mỗi phạm vi có một cảm biến đang hoạt động. Sau khi đăng ký, bạn
+              có thể nạp khóa vào thiết bị IoT (ESP32/Gateway) hoặc bấm{" "}
+              <strong>Ghi nhận số đo</strong> để nhập trực tiếp từ nhiệt kế cầm
+              tay.
             </p>
             <Button type="submit" disabled={busy}>
               Đăng ký
@@ -969,8 +962,10 @@ export function WarehouseMonitoringPanel({
         <Modal title="Khóa thiết bị mới" onClose={() => setSecret(null)}>
           <div className="space-y-3">
             <p className="text-sm">
-              Khóa chỉ hiển thị lần này. Sao chép vào thiết bị hoặc công cụ giả
-              lập; danh sách cảm biến không trả lại khóa.
+              Khóa chỉ hiển thị lần này. Sao chép vào thiết bị IoT (ESP32 /
+              Gateway) để đẩy số đo tự động; danh sách cảm biến không trả lại
+              khóa. Bạn cũng có thể ghi nhận số đo thủ công trực tiếp trên giao
+              diện kho mà không cần nhập lại khóa.
             </p>
             <Field label="ID thiết bị">
               <Input readOnly value={secret.device.id} />
@@ -1128,7 +1123,7 @@ export function WarehouseMonitoringPanel({
       )}
       {sample && (
         <Modal
-          title="Gửi mẫu đo giả lập"
+          title="Ghi nhận số đo thủ công"
           onClose={() => !busy && setSample(null)}
         >
           <form
@@ -1139,33 +1134,20 @@ export function WarehouseMonitoringPanel({
               if (
                 await run(
                   () =>
-                    service.ingest({
+                    service.recordManualReading(warehouseId, {
                       deviceId: sample.id,
-                      deviceKey: value(data, "key"),
-                      messageId: crypto.randomUUID(),
-                      recordedAt: new Date().toISOString(),
                       temperature: number(data, "temperature"),
                       humidity: number(data, "humidity"),
-                      simulated: true,
                     }),
-                  "Đã nhận mẫu đo giả lập."
+                  "Đã ghi nhận số đo và cập nhật trạng thái chuỗi lạnh."
                 )
               )
                 setSample(null);
             }}
           >
-            <p className="text-sm">
+            <p className="text-sm font-medium text-[#16261E]">
               {sample.name} · {scopeName(sample.locationId, sample.zoneId)}
             </p>
-            <Field label="Khóa thiết bị">
-              <Input
-                name="key"
-                type="password"
-                autoComplete="off"
-                required
-                maxLength={100}
-              />
-            </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Nhiệt độ (°C)">
                 <Input
@@ -1191,11 +1173,13 @@ export function WarehouseMonitoringPanel({
               </Field>
             </div>
             <p className="text-xs text-slate-500">
-              Một bản đo không chứng minh được điều kiện kéo dài. Dùng lịch sử
-              giả lập để thử quy tắc theo thời gian.
+              Dùng khi kiểm tra kho bằng nhiệt kế/ẩm kế cầm tay hoặc khi chưa
+              lắp mạch ESP32. Số đo sẽ được lưu thật vào sổ giám sát, tự động
+              đánh giá ngưỡng cảnh báo Zone/Quy tắc và hiển thị trên truy xuất
+              QR.
             </p>
             <Button type="submit" disabled={busy}>
-              Gửi bản đo
+              Lưu số đo
             </Button>
           </form>
         </Modal>

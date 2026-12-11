@@ -482,9 +482,7 @@ public class WarehouseNetworkService {
                 alerts.findByWarehouseIdInAndStatusNotOrderByUpdatedAtDesc(warehouseIds, "RESOLVED");
         if (batched != null) {
             for (var a : batched) {
-                if (a.getMessage() == null || !a.getMessage().startsWith("[GIẢ LẬP] ")) {
-                    map.computeIfAbsent(a.getWarehouseId(), k -> new ArrayList<>()).add(a);
-                }
+                map.computeIfAbsent(a.getWarehouseId(), k -> new ArrayList<>()).add(a);
             }
         }
         return map;

@@ -41,9 +41,9 @@ public class BatchWarehouseTraceQuery {
                 FROM stays s JOIN warehouses w ON w.id = s.warehouse_id
                 LEFT JOIN balances b ON b.warehouse_id = w.id
                 LEFT JOIN LATERAL (
-                    SELECT sr.temperature, sr.humidity, sr.recorded_at, dev.simulated
+                    SELECT sr.temperature, sr.humidity, sr.recorded_at, false AS simulated
                     FROM wh_sensor_readings sr JOIN wh_sensor_devices dev ON dev.id = sr.device_id
-                    WHERE sr.warehouse_id = w.id AND sr.location_id IS NULL AND NOT dev.simulated
+                    WHERE sr.warehouse_id = w.id AND sr.location_id IS NULL
                       AND sr.recorded_at >= s.first_receipt
                       AND sr.recorded_at <= CASE WHEN coalesce(b.on_hand, 0) > 0 THEN now() ELSE s.last_change END
                     ORDER BY sr.recorded_at DESC, sr.received_at DESC, sr.id LIMIT 1

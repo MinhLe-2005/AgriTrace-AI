@@ -84,8 +84,7 @@ public class WarehouseMonitoringEvaluator {
                         offline,
                         "SENSOR_OFFLINE",
                         "HIGH",
-                        (device.isSimulated() ? "[GIẢ LẬP] " : "")
-                                + device.getName()
+                        device.getName()
                                 + ": không có số đo mới trong "
                                 + gap
                                 + " giây",
@@ -157,8 +156,7 @@ public class WarehouseMonitoringEvaluator {
                                     || rule.getKind() == RuleKind.TEMPERATURE_LOW;
                     String value = plain(temperature ? last.getTemperature() : last.getHumidity());
                     String message =
-                            (device.isSimulated() ? "[GIẢ LẬP] " : "")
-                                    + rule.getName()
+                            rule.getName()
                                     + " · "
                                     + device.getName()
                                     + ": "
@@ -314,8 +312,7 @@ public class WarehouseMonitoringEvaluator {
                         default -> "Vượt ngưỡng khu " + zone.getCode();
                     };
             String message =
-                    (device.isSimulated() ? "[GIẢ LẬP] " : "")
-                            + metricLabel
+                    metricLabel
                             + " · "
                             + device.getName()
                             + ": "

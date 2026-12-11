@@ -769,17 +769,8 @@ function TracePage() {
                                 Lúc {when(s.measurement.recordedAt)}
                               </span>
                             </div>
-                            <span
-                              className={
-                                "rounded-full px-2 py-0.5 text-[11px] font-medium " +
-                                (s.measurement.simulated
-                                  ? "bg-amber-50 text-amber-800"
-                                  : "bg-emerald-50 text-emerald-800")
-                              }
-                            >
-                              {s.measurement.simulated
-                                ? "Cảm biến giả lập"
-                                : "Thiết bị đăng ký"}
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                              Cảm biến kho lạnh
                             </span>
                           </div>
                         ) : (

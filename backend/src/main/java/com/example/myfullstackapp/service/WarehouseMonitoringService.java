@@ -128,7 +128,7 @@ public class WarehouseMonitoringService {
         device.setZoneId(input.zoneId());
         device.setLocationId(input.locationId());
         device.setName(input.name().trim());
-        device.setSimulated(input.simulated());
+        device.setSimulated(false);
         device.setKeyHash(hash(key));
         device.setCreatedBy(actor);
         device.setCreatedAt(clock.instant());
@@ -371,7 +371,7 @@ public class WarehouseMonitoringService {
                 d.getLocationId(),
                 d.getName(),
                 d.isActive(),
-                d.isSimulated(),
+                false,
                 d.getCreatedAt(),
                 latest == null ? null : latest.getRecordedAt(),
                 latest == null ? null : latest.getReceivedAt(),
@@ -408,7 +408,7 @@ public class WarehouseMonitoringService {
                 r.getHumidity(),
                 !r.getRecordedAt().isBefore(now.minusSeconds(gap))
                         && !r.getRecordedAt().isAfter(now),
-                d.isSimulated(),
+                false,
                 r.getZoneId() != null ? r.getZoneId() : d.getZoneId());
     }
 

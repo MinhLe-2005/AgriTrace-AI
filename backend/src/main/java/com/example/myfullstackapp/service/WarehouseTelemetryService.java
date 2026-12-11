@@ -55,9 +55,6 @@ public class WarehouseTelemetryService {
             throw new WarehouseSensorAuthenticationException();
         if (!inventory.requireWarehouse(warehouseId).isActive())
             throw new ConflictException("Warehouse is inactive");
-        if (device.isSimulated() != input.simulated())
-            throw new IllegalArgumentException(
-                    "Reading source must match the registered sensor mode");
         var now = clock.instant();
         var recordedAt = input.recordedAt().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         if (recordedAt.isAfter(now.plusSeconds(30))
@@ -87,6 +84,49 @@ public class WarehouseTelemetryService {
         reading.setZoneId(device.getZoneId());
         reading.setLocationId(device.getLocationId());
         reading.setMessageId(input.messageId());
+        reading.setRecordedAt(recordedAt);
+        reading.setReceivedAt(now);
+        reading.setTemperature(input.temperature());
+        reading.setHumidity(input.humidity());
+        readings.saveAndFlush(reading);
+        evaluator.evaluateWarehouse(warehouseId);
+        events.publishEvent(new Changed(warehouseId, "TELEMETRY"));
+        return WarehouseMonitoringService.readingView(reading, device, gap, now);
+    }
+
+    @Transactional
+    public ReadingView recordManual(UUID warehouseId, ManualReadingInput input, String actor) {
+        if (!inventory.requireWarehouse(warehouseId).isActive())
+            throw new ConflictException("Kho đã ngừng hoạt động");
+        if (advisoryLocks != null) {
+            advisoryLocks.lockTransaction("wh_telemetry_device", input.deviceId());
+        }
+        var device =
+                devices.findByIdAndWarehouseId(input.deviceId(), warehouseId)
+                        .orElseThrow(
+                                () ->
+                                        new ResourceNotFoundException(
+                                                "Không tìm thấy cảm biến trong kho này"));
+        if (!device.isActive())
+            throw new ConflictException("Cảm biến đã ngừng hoạt động");
+        var now = clock.instant();
+        var recordedAt =
+                (input.recordedAt() == null ? now : input.recordedAt())
+                        .truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        if (recordedAt.isAfter(now.plusSeconds(30))
+                || recordedAt.isBefore(now.minus(Duration.ofHours(24))))
+            throw new IllegalArgumentException(
+                    "Thời điểm đo phải nằm trong 24 giờ gần nhất (sai lệch tối đa 30 giây)");
+        int gap =
+                settings.findById(warehouseId)
+                        .map(WarehouseMonitoringSettings::getMaxGapSeconds)
+                        .orElse(120);
+        var reading = new WarehouseSensorReading();
+        reading.setWarehouseId(warehouseId);
+        reading.setDeviceId(device.getId());
+        reading.setZoneId(device.getZoneId());
+        reading.setLocationId(device.getLocationId());
+        reading.setMessageId(UUID.randomUUID());
         reading.setRecordedAt(recordedAt);
         reading.setReceivedAt(now);
         reading.setTemperature(input.temperature());

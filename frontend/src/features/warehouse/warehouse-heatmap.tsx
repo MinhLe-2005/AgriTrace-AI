@@ -259,7 +259,7 @@ function Shelf({
               style={{ width: `${fillPct}%` }}
             />
           </div>
-          {(cell.heldKg > 0 || !cell.active || cell.reading?.simulated) && (
+          {(cell.heldKg > 0 || !cell.active) && (
             <div className="flex flex-wrap gap-1 text-[10px] font-medium">
               {cell.heldKg > 0 && (
                 <span className="rounded-full bg-white/90 px-1.5 py-0.5 text-rose-800">
@@ -269,11 +269,6 @@ function Shelf({
               {!cell.active && (
                 <span className="rounded-full bg-white/90 px-1.5 py-0.5 text-slate-700">
                   Tạm ngưng
-                </span>
-              )}
-              {cell.reading?.simulated && (
-                <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[#576B60]">
-                  Giả lập
                 </span>
               )}
             </div>
@@ -1154,12 +1149,7 @@ export function WarehouseHeatmapPanel({
                 <div className="mt-2 space-y-1 border-t border-[#EFECE4] pt-2">
                   <p className="font-mono text-base font-bold text-[#16261E]">
                     {quantity(selected.reading.temperature)} °C · Độ ẩm{" "}
-                    {quantity(selected.reading.humidity)}%{" "}
-                    {selected.reading.simulated && (
-                      <span className="font-sans text-xs font-semibold text-[#A3630A]">
-                        (GIẢ LẬP)
-                      </span>
-                    )}
+                    {quantity(selected.reading.humidity)}%
                   </p>
                   <p className="text-xs text-[#576B60]">
                     {selected.reading.deviceName} ·{" "}

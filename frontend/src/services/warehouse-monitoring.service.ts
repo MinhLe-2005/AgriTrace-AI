@@ -10,6 +10,7 @@ import type {
   MonitoringRuleRevision,
   SensorReading,
   TelemetryInput,
+  ManualReadingInput,
   MonitoringStatus,
   NotificationDelivery,
 } from "@/types/warehouse-monitoring";
@@ -44,9 +45,9 @@ export const warehouseMonitoringService = {
       name: string;
       locationId: string | null;
       zoneId?: string | null;
-      simulated: boolean;
+      simulated?: boolean;
     }
-  ) => post<SensorSecret>(path(id) + "/devices", body),
+  ) => post<SensorSecret>(path(id) + "/devices", { ...body, simulated: false }),
   disableDevice: (id: string, deviceId: string) =>
     put<SensorDevice>(path(id) + "/devices/" + deviceId + "/disable", {}),
   rules: (id: string) => get<MonitoringRule[]>(path(id) + "/rules"),
@@ -69,6 +70,8 @@ export const warehouseMonitoringService = {
     post<NotificationDelivery>(
       path(id) + "/deliveries/" + deliveryId + "/retry"
     ),
+  recordManualReading: (id: string, body: ManualReadingInput) =>
+    post<SensorReading>(path(id) + "/readings/manual", body),
   ingest: async (input: TelemetryInput) =>
     unpack(
       (

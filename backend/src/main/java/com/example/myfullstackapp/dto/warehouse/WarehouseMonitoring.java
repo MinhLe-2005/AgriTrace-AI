@@ -172,6 +172,14 @@ public final class WarehouseMonitoring {
                     BigDecimal humidity,
             boolean simulated) {}
 
+    public record ManualReadingInput(
+            @NotNull UUID deviceId,
+            @NotNull @DecimalMin("-100") @DecimalMax("100") @Digits(integer = 3, fraction = 1)
+                    BigDecimal temperature,
+            @NotNull @DecimalMin("0") @DecimalMax("100") @Digits(integer = 3, fraction = 1)
+                    BigDecimal humidity,
+            Instant recordedAt) {}
+
     public record ReadingView(
             UUID id,
             UUID deviceId,
