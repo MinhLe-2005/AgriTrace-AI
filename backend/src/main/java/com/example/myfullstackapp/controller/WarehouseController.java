@@ -3,12 +3,19 @@ package com.example.myfullstackapp.controller;
 import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.warehouse.*;
 import com.example.myfullstackapp.entity.HarvestLot;
+import com.example.myfullstackapp.entity.Shipment;
 import com.example.myfullstackapp.entity.StockBalance;
+import com.example.myfullstackapp.entity.StockReservation;
 import com.example.myfullstackapp.entity.TraceabilityRecord;
+import com.example.myfullstackapp.entity.WarehouseDocument;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
+import com.example.myfullstackapp.repository.OrderRepository;
+import com.example.myfullstackapp.repository.ShipmentRepository;
 import com.example.myfullstackapp.repository.StockBalanceRepository;
+import com.example.myfullstackapp.repository.StockReservationRepository;
 import com.example.myfullstackapp.repository.TraceabilityRecordRepository;
+import com.example.myfullstackapp.repository.WarehouseDocumentRepository;
 import com.example.myfullstackapp.service.FarmerBatchEventStream;
 import com.example.myfullstackapp.service.FarmerMediaStorageService;
 import com.example.myfullstackapp.service.WarehouseAccessService;
@@ -76,6 +83,18 @@ public class WarehouseController {
     @Autowired(required = false)
     private ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private ShipmentRepository shipmentRepository;
+
+    @Autowired(required = false)
+    private WarehouseDocumentRepository warehouseDocumentRepository;
+
+    @Autowired(required = false)
+    private StockReservationRepository stockReservationRepository;
+
+    @Autowired(required = false)
+    private OrderRepository orderRepository;
+
     public record WarehouseDestination(
             UUID id,
             String code,
@@ -106,6 +125,22 @@ public class WarehouseController {
             LocalDateTime defectResolvedAt) {}
 
     public record ResolveDefectRequest(String note) {}
+
+    public record PickupShipmentView(
+            Long id,
+            String shipmentCode,
+            String status,
+            String driverName,
+            String driverPhone,
+            String vehicleNumber,
+            String origin,
+            String destination,
+            String orderCodes,
+            String productSummary,
+            Double temperatureC,
+            boolean handedOver,
+            java.time.Instant estimatedArrival,
+            java.time.Instant createdAt) {}
 
     @GetMapping("/destinations")
     @PreAuthorize("hasAnyRole('FARMER', 'DISTRIBUTOR', 'WAREHOUSE', 'ADMIN')")
@@ -177,6 +212,93 @@ public class WarehouseController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(ApiResponse.error("Không thể lưu ảnh bằng chứng: " + ex.getMessage()));
         }
+    }
+
+    @GetMapping("/{id}/pickup-shipments")
+    @Transactional(readOnly = true)
+    public ApiResponse<List<PickupShipmentView>> listPickupShipments(@PathVariable UUID id) {
+        WarehouseResponse warehouse = warehouseService.getById(id);
+        if (shipmentRepository == null) {
+            return ApiResponse.ok("Pickup shipments", List.of());
+        }
+        String whNameLower =
+                warehouse.name() == null ? "" : warehouse.name().trim().toLowerCase(Locale.ROOT);
+        Set<String> reservedOrderCodes = new java.util.HashSet<>();
+        if (stockReservationRepository != null && orderRepository != null) {
+            List<Long> orderIds =
+                    stockReservationRepository
+                            .findByWarehouseIdOrderByCreatedAtDesc(
+                                    id, org.springframework.data.domain.PageRequest.of(0, 100))
+                            .stream()
+                            .filter(r -> r.getStatus() == StockReservation.Status.ACTIVE)
+                            .map(StockReservation::getOrderId)
+                            .filter(java.util.Objects::nonNull)
+                            .distinct()
+                            .toList();
+            if (!orderIds.isEmpty()) {
+                for (var o : orderRepository.findAllById(orderIds)) {
+                    if (o.getOrderCode() != null && !o.getOrderCode().isBlank()) {
+                        reservedOrderCodes.add(o.getOrderCode().trim().toUpperCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+        List<PickupShipmentView> items =
+                shipmentRepository.findAllByOrderByCreatedAtDesc().stream()
+                        .filter(
+                                s ->
+                                        "PREPARING".equalsIgnoreCase(s.getStatus())
+                                                || "IN_TRANSIT".equalsIgnoreCase(s.getStatus()))
+                        .filter(
+                                s -> {
+                                    if (id.equals(s.getOriginWarehouseId())) return true;
+                                    if (s.getOrigin() != null
+                                            && !whNameLower.isEmpty()
+                                            && s.getOrigin()
+                                                    .trim()
+                                                    .toLowerCase(Locale.ROOT)
+                                                    .contains(whNameLower)) {
+                                        return true;
+                                    }
+                                    if (s.getOrderCodes() != null && !reservedOrderCodes.isEmpty()) {
+                                        for (String part : s.getOrderCodes().split(",")) {
+                                            if (reservedOrderCodes.contains(
+                                                    part.trim().toUpperCase(Locale.ROOT))) {
+                                                return true;
+                                            }
+                                        }
+                                    }
+                                    return false;
+                                })
+                        .map(
+                                s -> {
+                                    boolean handedOver =
+                                            warehouseDocumentRepository != null
+                                                    && warehouseDocumentRepository
+                                                            .existsByHandoverShipmentIdAndTypeAndStatusNot(
+                                                                    s.getId(),
+                                                                    WarehouseDocument.Type.OUTBOUND,
+                                                                    WarehouseDocument.Status
+                                                                            .CANCELLED);
+                                    return new PickupShipmentView(
+                                            s.getId(),
+                                            s.getShipmentCode(),
+                                            s.getStatus(),
+                                            s.getDriverName(),
+                                            s.getDriverPhone(),
+                                            s.getVehicleNumber(),
+                                            s.getOrigin(),
+                                            s.getDestination(),
+                                            s.getOrderCodes(),
+                                            s.getProductSummary(),
+                                            s.getTemperatureC(),
+                                            handedOver,
+                                            s.getEstimatedArrival(),
+                                            s.getCreatedAt());
+                                })
+                        .limit(12)
+                        .toList();
+        return ApiResponse.ok("Pickup shipments retrieved", items);
     }
 
     @GetMapping("/{id}/defect-reports")

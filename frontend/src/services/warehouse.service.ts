@@ -34,6 +34,8 @@ import type {
   WarehouseStaffAssignment,
   WarehouseStaffAssignmentInput,
   DefectReport,
+  PickupShipment,
+  RejectOrderResult,
 } from "@/types/warehouse";
 
 async function get<T>(url: string, params?: object) {
@@ -85,6 +87,12 @@ export const warehouseService = {
     return unpack(res.data);
   },
   defectReports: (id: string) => get<DefectReport[]>(path(id) + "/defect-reports"),
+  pickupShipments: (id: string) => get<PickupShipment[]>(path(id) + "/pickup-shipments"),
+  rejectOrder: (id: string, reservationId: string, reason: string) =>
+    post<RejectOrderResult>(
+      path(id) + "/reservations/" + reservationId + "/reject-order",
+      { reason }
+    ),
   resolveDefectReport: (id: string, lotCode: string, note: string) =>
     post<DefectReport>(
       path(id) + "/defect-reports/" + encodeURIComponent(lotCode) + "/resolve",

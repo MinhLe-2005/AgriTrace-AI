@@ -56,6 +56,32 @@ export interface DefectReport {
   defectResolvedAt?: string | null;
 }
 
+export interface PickupShipment {
+  id: number;
+  shipmentCode: string;
+  status: string;
+  driverName: string;
+  driverPhone?: string | null;
+  vehicleNumber: string;
+  origin: string;
+  destination: string;
+  orderCodes?: string | null;
+  productSummary: string;
+  temperatureC?: number | null;
+  handedOver: boolean;
+  estimatedArrival?: string | null;
+  createdAt?: string | null;
+}
+
+export interface RejectOrderResult {
+  orderId: number;
+  orderCode: string;
+  orderStatus: string;
+  cancelReason: string;
+  warehouseName: string;
+  customerNotifiedEmail?: string | null;
+}
+
 export type WarehouseInput = Pick<
   Warehouse,
   "name" | "location" | "capacityTons" | "tempTargetC" | "humidityTarget"

@@ -1,15 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
   FileClock,
+  MessageCircle,
   MessageSquareWarning,
   PackageCheck,
   RotateCcw,
+  Thermometer,
   Trash2,
   Truck,
 } from "lucide-react";
@@ -26,6 +29,7 @@ import type {
   DefectReport,
   DocumentType,
   LotSummary,
+  PickupShipment,
   Reservation,
   RiskAlert,
   WarehouseDocument,
@@ -41,6 +45,7 @@ interface Props {
   alerts: RiskAlert[];
   incomingLots?: LotSummary[];
   defectReports?: DefectReport[];
+  pickupShipments?: PickupShipment[];
   warehouseNamesById?: Map<string, string>;
   onCreateDocument: (type: DocumentType) => void;
   onReceiveLot?: (lotId: string) => void;
@@ -62,6 +67,7 @@ export function WarehouseOpsQueue({
   alerts,
   incomingLots = [],
   defectReports = [],
+  pickupShipments = [],
   warehouseNamesById,
   onCreateDocument,
   onReceiveLot,
@@ -203,6 +209,73 @@ export function WarehouseOpsQueue({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {pickupShipments.length > 0 && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-sky-950">
+              <Truck size={15} className="text-sky-700" />
+              <span>
+                Chuyến vận chuyển sắp đến lấy hàng tại{" "}
+                <strong>{warehouseName || "kho này"}</strong> ({pickupShipments.length} chuyến)
+              </span>
+            </div>
+            <Link
+              href="/dashboard/distributor/messages"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 hover:underline"
+            >
+              <MessageCircle size={12} />
+              Mở Hộp Thư Điều Phối
+            </Link>
+          </div>
+          <div className="grid gap-2 md:grid-cols-2">
+            {pickupShipments.slice(0, 4).map((s) => (
+              <div
+                key={s.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200/80 bg-white px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono font-bold text-[#16261E]">{s.shipmentCode}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                        s.handedOver
+                          ? "bg-emerald-100 text-emerald-900"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {s.handedOver ? "Đã bàn giao" : "Chờ kho bàn giao"}
+                    </span>
+                    {s.temperatureC != null && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-900">
+                        <Thermometer size={10} />
+                        {s.temperatureC}°C
+                      </span>
+                    )}
+                  </div>
+                  <p className="truncate text-[11px] text-[#45564D]">
+                    Tài xế <strong>{s.driverName}</strong> ({s.vehicleNumber})
+                    {s.orderCodes ? ` · Đơn: ${s.orderCodes}` : ""}
+                  </p>
+                  <p className="truncate text-[11px] text-[#576B60]">
+                    Đích: {s.destination}
+                  </p>
+                </div>
+                {!s.handedOver && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 shrink-0 px-2.5 text-[11px]"
+                    onClick={onJumpOrders}
+                  >
+                    Xuất &amp; Bàn giao
+                  </Button>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}

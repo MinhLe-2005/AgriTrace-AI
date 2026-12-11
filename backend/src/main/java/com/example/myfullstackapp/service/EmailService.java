@@ -341,6 +341,133 @@ public class EmailService {
         }
     }
 
+    public void sendCustomerOrderWarehouseDecisionEmail(
+            String toEmail,
+            String receiverName,
+            String orderCode,
+            String warehouseName,
+            boolean approved,
+            String detailNote,
+            String shipmentCode,
+            String handoverReference,
+            boolean wasPaid
+    ) {
+        String safeName = HtmlUtils.htmlEscape(receiverName != null && !receiverName.isBlank() ? receiverName : "Quý khách");
+        String safeOrder = HtmlUtils.htmlEscape(orderCode != null ? orderCode : "N/A");
+        String safeWarehouse = HtmlUtils.htmlEscape(warehouseName != null && !warehouseName.isBlank() ? warehouseName : "Kho phân phối AgriTrace");
+        String safeDetail = HtmlUtils.htmlEscape(detailNote != null ? detailNote : "");
+        String safeShipment = HtmlUtils.htmlEscape(shipmentCode != null && !shipmentCode.isBlank() ? shipmentCode : "Đang điều phối tài xế");
+        String safeRef = HtmlUtils.htmlEscape(handoverReference != null && !handoverReference.isBlank() ? handoverReference : "—");
+
+        String subject = approved
+                ? String.format("[AgriTrace] Đơn hàng #%s đã xuất kho & bàn giao vận chuyển", orderCode)
+                : String.format("[AgriTrace] Thông báo hủy đơn hàng #%s từ Kho phân phối", orderCode);
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(
+                    message,
+                    MimeMessageHelper.MULTIPART_MODE_MIXED_RELATED,
+                    StandardCharsets.UTF_8.name()
+            );
+            helper.setFrom(fromEmail, "AgriTrace AI - Trung Tâm Kho Lạnh");
+            helper.setTo(toEmail);
+            helper.setSubject(subject);
+
+            String headerBg = approved
+                    ? "linear-gradient(135deg, #166534 0%, #15803d 100%)"
+                    : "linear-gradient(135deg, #991b1b 0%, #dc2626 100%)";
+            String title = approved
+                    ? "Đơn Hàng Đã Xuất Kho &amp; Bàn Giao Vận Chuyển"
+                    : "Thông Báo Hủy Đơn Hàng Từ Kho Phân Phối";
+            String intro = approved
+                    ? "Kho lạnh đã hoàn tất kiểm định FEFO, đóng gói và bàn giao đơn hàng <strong>#" + safeOrder + "</strong> cho đơn vị vận chuyển:"
+                    : "Chúng tôi rất tiếc phải thông báo Kho phân phối không thể tiếp tục xuất giao đơn hàng <strong>#" + safeOrder + "</strong> và đã thực hiện hủy đơn thực tế trên hệ thống:";
+            String extraRows = approved
+                    ? "<tr><td class=\"lbl\">Mã biên bản bàn giao</td><td class=\"val\">" + safeRef + "</td></tr>"
+                      + "<tr><td class=\"lbl\">Mã chuyến vận chuyển</td><td class=\"val\">" + safeShipment + "</td></tr>"
+                    : "";
+            String refundBlock = (!approved && wasPaid)
+                    ? "<div class=\"note\" style=\"background:#eff6ff;border-color:#bfdbfe;border-left-color:#2563eb;color:#1e3a8a;\"><strong>Hoàn tiền thanh toán:</strong> Đơn hàng đã thanh toán trước của quý khách đã được tự động đánh dấu hoàn tiền (<code>REFUND-VIETQR-" + safeOrder + "</code>).</div>"
+                    : "";
+            String noteTitle = approved ? "Ghi chú từ kho xuất hàng:" : "Lý do từ chối / hủy đơn từ Kho:";
+            String noteBg = approved ? "#f0fdf4" : "#fff1f2";
+            String noteBorder = approved ? "#bbf7d0" : "#fecdd3";
+            String noteAccent = approved ? "#15803d" : "#e11d48";
+            String noteColor = approved ? "#14532d" : "#881337";
+
+            String html = """
+                <!DOCTYPE html>
+                <html lang="vi">
+                <head>
+                  <meta charset="UTF-8">
+                  <style>
+                    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f6fbf7; margin: 0; padding: 24px; color: #1f2937; }
+                    .box { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 10px 25px rgba(0,0,0,0.06); }
+                    .hdr { background: {{HDR_BG}}; padding: 24px; color: #ffffff; }
+                    .hdr h1 { margin: 0; font-size: 19px; }
+                    .hdr p { margin: 6px 0 0; font-size: 13px; opacity: 0.9; }
+                    .body { padding: 24px; font-size: 14px; line-height: 1.6; }
+                    .tbl { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px; }
+                    .tbl td { padding: 8px 12px; border-bottom: 1px solid #f1f5f9; }
+                    .lbl { color: #64748b; font-weight: 600; width: 42%; }
+                    .val { color: #0f172a; font-weight: 700; text-align: right; }
+                    .note { background: {{NOTE_BG}}; border: 1px solid {{NOTE_BORDER}}; border-left: 4px solid {{NOTE_ACCENT}}; border-radius: 10px; padding: 13px; margin: 14px 0; font-size: 13px; color: {{NOTE_COLOR}}; }
+                    .ftr { background: #f8fafc; padding: 14px 24px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; }
+                  </style>
+                </head>
+                <body>
+                  <div class="box">
+                    <div class="hdr">
+                      <h1>{{TITLE}}</h1>
+                      <p>Hệ thống quản lý chuỗi lạnh &amp; giao nhận AgriTrace AI</p>
+                    </div>
+                    <div class="body">
+                      <p>Xin chào <strong>{{NAME}}</strong>,</p>
+                      <p>{{INTRO}}</p>
+                      <table class="tbl">
+                        <tr><td class="lbl">Mã đơn hàng</td><td class="val">#{{ORDER}}</td></tr>
+                        <tr><td class="lbl">Kho xử lý</td><td class="val">{{WAREHOUSE}}</td></tr>
+                        <tr><td class="lbl">Trạng thái mới</td><td class="val">{{STATUS_TEXT}}</td></tr>
+                        {{EXTRA_ROWS}}
+                      </table>
+                      <div class="note">
+                        <strong>{{NOTE_TITLE}}</strong><br/>
+                        {{DETAIL}}
+                      </div>
+                      {{REFUND_BLOCK}}
+                    </div>
+                    <div class="ftr">AgriTrace AI · Thông báo tự động từ Trung Tâm Kho Lạnh</div>
+                  </div>
+                </body>
+                </html>
+                """
+                    .replace("{{HDR_BG}}", headerBg)
+                    .replace("{{TITLE}}", title)
+                    .replace("{{NAME}}", safeName)
+                    .replace("{{INTRO}}", intro)
+                    .replace("{{ORDER}}", safeOrder)
+                    .replace("{{WAREHOUSE}}", safeWarehouse)
+                    .replace("{{STATUS_TEXT}}", approved ? "Đang giao hàng (SHIPPING)" : "Đã hủy (CANCELLED)")
+                    .replace("{{EXTRA_ROWS}}", extraRows)
+                    .replace("{{NOTE_BG}}", noteBg)
+                    .replace("{{NOTE_BORDER}}", noteBorder)
+                    .replace("{{NOTE_ACCENT}}", noteAccent)
+                    .replace("{{NOTE_COLOR}}", noteColor)
+                    .replace("{{NOTE_TITLE}}", noteTitle)
+                    .replace("{{DETAIL}}", safeDetail)
+                    .replace("{{REFUND_BLOCK}}", refundBlock);
+
+            helper.setText(html, true);
+            mailSender.send(message);
+            log.info("Sent customer order warehouse decision email ({}) for order #{} to {}",
+                    approved ? "HANDOVER" : "CANCELLED", orderCode, toEmail);
+        } catch (Exception e) {
+            log.error("Failed to send customer order warehouse decision email for order #{} to {}: {}",
+                    orderCode, toEmail, e.getMessage());
+            throw new RuntimeException("Không thể gửi email thông báo đơn hàng: " + e.getMessage(), e);
+        }
+    }
+
     public void sendContactEmail(
             String targetEmail,
             String senderName,

@@ -22,6 +22,9 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class WarehouseDocumentService {
+    @Autowired(required = false)
+    private WarehouseCustomerOrderSyncService customerOrderSync;
+
     private final InventoryService inventory;
     private final FefoAllocationService fefo;
     private final StockReservationService reservationService;
@@ -978,6 +981,18 @@ public class WarehouseDocumentService {
             if (saved.getHandoverShipment() != null) {
                 distributorShipments.recordWarehouseHandover(
                         saved.getHandoverShipment(), warehouseName, saved.getHandoverReference(), lotCodes);
+            }
+            if (customerOrderSync != null
+                    && saved.getType() == Type.OUTBOUND
+                    && saved.getReservationId() != null) {
+                customerOrderSync.onWarehouseOutboundHandedOver(
+                        saved.getWarehouseId(),
+                        warehouseName,
+                        saved.getReservationId(),
+                        saved.getHandoverReference(),
+                        shipmentCode,
+                        lotCodes,
+                        actor);
             }
             if (eventPublisher != null && !lotCodes.isEmpty()) {
                 eventPublisher.publishEvent(new WarehouseLotLifecycleEvent(

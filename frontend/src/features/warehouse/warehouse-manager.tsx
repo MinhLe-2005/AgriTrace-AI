@@ -391,6 +391,17 @@ export function WarehouseManager() {
     enabled: enabled && tab === "Tổng quan",
     retry: false,
   });
+  const pickupShipments = useQuery({
+    queryKey: ["warehouse", id, "pickup-shipments"],
+    queryFn: () => service.pickupShipments(id),
+    enabled: enabled && tab === "Tổng quan",
+    retry: false,
+  });
+  const [rejectOrderTarget, setRejectOrderTarget] = useState<{
+    reservationId: string;
+    orderLabel: string;
+  } | null>(null);
+  const [rejectOrderReason, setRejectOrderReason] = useState("");
   const capacity = useQuery({
     queryKey: ["warehouse", id, "capacity"],
     queryFn: () => service.capacity(id),
@@ -1329,6 +1340,7 @@ export function WarehouseManager() {
                 alerts={alerts.data ?? []}
                 incomingLots={incomingFarmerLots.data ?? []}
                 defectReports={defectReports.data ?? []}
+                pickupShipments={pickupShipments.data ?? []}
                 warehouseNamesById={warehouseNamesById}
                 onCreateDocument={(docType) => {
                   setPreselectedLine(null);
@@ -2026,6 +2038,21 @@ export function WarehouseManager() {
                           >
                             Giải phóng
                           </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy}
+                            className="border-rose-200 text-rose-700 hover:bg-rose-50"
+                            onClick={() => {
+                              setRejectOrderReason("");
+                              setRejectOrderTarget({
+                                reservationId: r.id,
+                                orderLabel: r.orderCode ? "#" + r.orderCode : String(r.orderId),
+                              });
+                            }}
+                          >
+                            Từ chối / Hủy đơn
+                          </Button>
                         </div>
                       )}
                     </td>
@@ -2510,6 +2537,73 @@ export function WarehouseManager() {
               </Button>
             </div>
           </div>
+        </Modal>
+      )}
+      {rejectOrderTarget && (
+        <Modal
+          title={`Từ chối xuất & Hủy đơn ${rejectOrderTarget.orderLabel}`}
+          onClose={() => {
+            if (!busy) setRejectOrderTarget(null);
+          }}
+        >
+          <form
+            className="space-y-4 text-sm"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!rejectOrderReason.trim()) return;
+              const ok = await run(
+                () =>
+                  service.rejectOrder(
+                    id,
+                    rejectOrderTarget.reservationId,
+                    rejectOrderReason.trim()
+                  ),
+                `Đã hủy đơn ${rejectOrderTarget.orderLabel}, giải phóng tồn kho và gửi thông báo/Gmail cho Khách hàng.`
+              );
+              if (ok) {
+                setRejectOrderTarget(null);
+                setRejectOrderReason("");
+              }
+            }}
+          >
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+              <p className="font-bold">Lưu ý tác động thực tế sang Khách hàng:</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                <li>Đơn hàng <strong>{rejectOrderTarget.orderLabel}</strong> sẽ chuyển ngay sang trạng thái <strong>Đã hủy (CANCELLED)</strong>.</li>
+                <li>Toàn bộ lượt giữ hàng FEFO &amp; phiếu nháp liên quan sẽ được giải phóng về tồn kho.</li>
+                <li>Nếu khách đã thanh toán trước, hệ thống tự đánh dấu hoàn tiền và gửi <strong>Gmail + lịch sử đơn</strong> kèm lý do bên dưới cho Khách hàng.</li>
+              </ul>
+            </div>
+            <label className="block space-y-1">
+              <span className="font-medium text-slate-800">
+                Lý do từ chối / hủy xuất đơn gửi Khách hàng *
+              </span>
+              <Input
+                required
+                maxLength={300}
+                value={rejectOrderReason}
+                onChange={(e) => setRejectOrderReason(e.target.value)}
+                placeholder="VD: Lô hàng vừa bị cách ly KCS sau kiểm định chất lượng, kho không đủ hàng đạt chuẩn để giao..."
+              />
+            </label>
+            <div className="flex justify-end gap-2 border-t pt-3">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setRejectOrderTarget(null)}
+              >
+                Đóng
+              </Button>
+              <Button
+                type="submit"
+                disabled={busy || !rejectOrderReason.trim()}
+                className="bg-rose-600 text-white hover:bg-rose-700"
+              >
+                Xác nhận hủy đơn &amp; báo Khách hàng
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
       {printingDoc && (
