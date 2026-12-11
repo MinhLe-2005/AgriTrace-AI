@@ -28,7 +28,8 @@ public class StockReservationService {
     private final FarmerWarehouseInventoryService farmerInventory;
     private final ApplicationEventPublisher events;
 
-    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:true}")
+    // Mặc định không cho đặt đơn nếu sản phẩm chưa có tồn đã xác nhận trong Warehouse
+    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:false}")
     private boolean fallbackFarmStock = false;
 
     void setFallbackFarmStock(boolean fallbackFarmStock) {
