@@ -160,9 +160,40 @@ class WarehouseSchemaTest {
                                 Path.of("../docs/warehouse/P13_legacy_schema_alignment.sql")));
                 statement.execute(
                         Files.readString(
+                                Path.of("../docs/warehouse/P15_multi_warehouse_logistics.sql")));
+                statement.execute(
+                        Files.readString(
+                                Path.of("../docs/warehouse/P16_multi_warehouse_zones.sql")));
+                statement.execute(
+                        Files.readString(
                                 Path.of(
                                         "src/main/resources/db/migration/V6__restore_core_lookup_indexes.sql")));
             }
+            // Verify P16 multi-warehouse zones + expanded risk alert types
+            UUID zoneId = UUID.randomUUID();
+            statement.execute(
+                    "INSERT INTO wh_zones(id,warehouse_id,code,name,zone_type,temp_min_c,temp_max_c,humidity_min,humidity_max)"
+                            + " VALUES('"
+                            + zoneId
+                            + "','"
+                            + warehouse
+                            + "','KHU-MAT','Khu rau lá mát','CHILLED',2.0,6.0,75.0,90.0)");
+            statement.execute(
+                    "UPDATE storage_locations SET zone_id='"
+                            + zoneId
+                            + "' WHERE id='"
+                            + location
+                            + "'");
+            statement.execute(
+                    "INSERT INTO wh_risk_alerts(id,warehouse_id,fingerprint,type,severity,message,status)"
+                            + " VALUES(gen_random_uuid(),'"
+                            + warehouse
+                            + "','EOD_LEDGER_MISMATCH:TEST','LEDGER_MISMATCH','CRITICAL','Test mismatch','OPEN')");
+            statement.execute(
+                    "INSERT INTO wh_risk_alerts(id,warehouse_id,fingerprint,type,severity,message,status)"
+                            + " VALUES(gen_random_uuid(),'"
+                            + warehouse
+                            + "','EOD_LOGISTICS:TEST','LOGISTICS_DISCREPANCY','MEDIUM','Test logistics','OPEN')");
             try (var rows =
                     statement.executeQuery(
                             "select dispatched_kg from wh_reservation_lines where reservation_id='"
@@ -441,7 +472,10 @@ DROP INDEX idx_refresh_tokens_user_id;
                         "P10_partial_reservations.sql",
                         "P11_transfer_receiving.sql",
                         "P12_inventory_indexes.sql",
-                        "P13_legacy_schema_alignment.sql", "P14_outbound_shipment.sql")) {
+                        "P13_legacy_schema_alignment.sql",
+                        "P14_outbound_shipment.sql",
+                        "P15_multi_warehouse_logistics.sql",
+                        "P16_multi_warehouse_zones.sql")) {
             statement.execute(Files.readString(Path.of("../docs/warehouse/" + file)));
         }
         statement.execute(

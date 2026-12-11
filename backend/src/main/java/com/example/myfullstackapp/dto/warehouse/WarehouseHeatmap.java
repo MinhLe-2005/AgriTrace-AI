@@ -21,6 +21,11 @@ public final class WarehouseHeatmap {
 
     public record Cell(
             UUID locationId,
+            UUID zoneId,
+            String zoneCode,
+            String zoneName,
+            String zoneType,
+            String zoneColorHex,
             String code,
             String name,
             boolean active,

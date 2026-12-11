@@ -42,8 +42,11 @@ public class WarehouseDashboardService {
                 stock.stream()
                         .map(BalanceView::availableKg)
                         .reduce(BigDecimal.ZERO, BigDecimal::add),
-                movements.sumDelta(id, "INBOUND", start, end),
-                movements.sumDelta(id, "OUTBOUND", start, end).abs(),
+                movements.sumDelta(id, "INBOUND", start, end)
+                        .add(movements.sumDelta(id, "TRANSFER_IN", start, end)),
+                movements.sumDelta(id, "OUTBOUND", start, end)
+                        .add(movements.sumDelta(id, "TRANSFER_OUT", start, end))
+                        .abs(),
                 warehouse.getCapacityTons().multiply(new BigDecimal("1000")),
                 stock.stream().filter(b -> b.held() && b.quantityKg().signum() > 0).count(),
                 stock.stream()
@@ -56,8 +59,7 @@ public class WarehouseDashboardService {
                                                                         .plusDays(
                                                                                 expiryWarningDays)))
                         .count(),
-                alerts.findByWarehouseIdOrderByUpdatedAtDesc(id).stream()
-                        .filter(a -> !"RESOLVED".equals(a.getStatus()))
+                alerts.findByWarehouseIdAndStatusNotOrderByUpdatedAtDesc(id, "RESOLVED").stream()
                         .filter(a -> a.getMessage() == null || !a.getMessage().startsWith("[GIẢ LẬP] "))
                         .count(),
                 documents.countByWarehouseIdAndStatus(id, WarehouseDocument.Status.DRAFT),

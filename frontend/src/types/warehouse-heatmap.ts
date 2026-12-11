@@ -12,6 +12,11 @@ export interface LocationCoordinates {
 }
 export interface HeatmapCell {
   locationId: string;
+  zoneId?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  zoneType?: string | null;
+  zoneColorHex?: string | null;
   code: string;
   name: string;
   active: boolean;

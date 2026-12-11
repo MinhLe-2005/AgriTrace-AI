@@ -82,7 +82,9 @@ export default function DistributorShipmentsPage() {
   const [form, setForm] = useState<CreateShipmentInput>(initialShipmentForm);
   const [prefilledOrder, setPrefilledOrder] = useState<ApiOrder | null>(null);
   const [approvedLots, setApprovedLots] = useState<ApiHarvestLot[]>([]);
-  const [destinations, setDestinations] = useState<Pick<Warehouse, "id" | "name" | "location">[]>([]);
+  const [destinations, setDestinations] = useState<
+    Pick<Warehouse, "id" | "code" | "name" | "region" | "location">[]
+  >([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const createInFlightRef = useRef(false);
   const selectedHarvestLot = prefilledOrder ? undefined : approvedLots.find(
@@ -478,15 +480,39 @@ export default function DistributorShipmentsPage() {
                 />
               </Field>
             </div>
-            <Field label="Điểm xuất phát *">
-              <input
-                required
-                value={form.origin}
-                onChange={(event) => updateForm("origin", event.target.value)}
-                placeholder="Tên kho / địa điểm xuất phát"
+            <Field label="Kho xuất phát (nếu lấy từ kho)">
+              <select
+                value={form.originWarehouseId ?? ""}
+                onChange={(event) => {
+                  const warehouse = destinations.find((item) => item.id === event.target.value);
+                  setForm((current) => ({
+                    ...current,
+                    originWarehouseId: warehouse?.id,
+                    origin: warehouse ? warehouse.name : current.origin,
+                  }));
+                }}
                 className="field"
-              />
+              >
+                <option value="">Chọn kho xuất (hoặc nhập điểm lấy hàng tại nông trại bên dưới)</option>
+                {destinations.map((warehouse) => (
+                  <option key={warehouse.id} value={warehouse.id}>
+                    {warehouse.code ? `[${warehouse.code}] ` : ""}
+                    {warehouse.name} · {warehouse.location}
+                  </option>
+                ))}
+              </select>
             </Field>
+            {!form.originWarehouseId && (
+              <Field label="Điểm xuất phát *">
+                <input
+                  required
+                  value={form.origin}
+                  onChange={(event) => updateForm("origin", event.target.value)}
+                  placeholder="Tên nông trại / địa điểm xuất phát"
+                  className="field"
+                />
+              </Field>
+            )}
             {!prefilledOrder && (
               <Field label="Kho đích">
                 <select
@@ -505,6 +531,7 @@ export default function DistributorShipmentsPage() {
                   <option value="">Chọn kho trong danh mục</option>
                   {destinations.map((warehouse) => (
                     <option key={warehouse.id} value={warehouse.id}>
+                      {warehouse.code ? `[${warehouse.code}] ` : ""}
                       {warehouse.name} · {warehouse.location}
                     </option>
                   ))}

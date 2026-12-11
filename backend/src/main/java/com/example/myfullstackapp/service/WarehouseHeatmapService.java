@@ -186,12 +186,23 @@ public class WarehouseHeatmapService {
                                                             && r.locationId()
                                                                     .equals(device.locationId())))
                             .toList();
+            WarehouseZone zone = location.getZone();
             String policy =
-                    tempRules.isEmpty()
-                            ? "Mục tiêu "
-                                    + location.getTempTargetC().stripTrailingZeros().toPlainString()
-                                    + " °C ± 2 °C"
-                            : "Theo " + tempRules.size() + " quy tắc nhiệt độ đang bật";
+                    !tempRules.isEmpty()
+                            ? "Theo " + tempRules.size() + " quy tắc nhiệt độ đang bật"
+                            : zone != null
+                                    ? "Khu "
+                                            + zone.getCode()
+                                            + " ("
+                                            + zone.getTempMinC().stripTrailingZeros().toPlainString()
+                                            + "–"
+                                            + zone.getTempMaxC().stripTrailingZeros().toPlainString()
+                                            + " °C)"
+                                    : "Mục tiêu "
+                                            + location.getTempTargetC()
+                                                    .stripTrailingZeros()
+                                                    .toPlainString()
+                                            + " °C ± 2 °C";
             Signal temp;
             if (reading == null)
                 temp =
@@ -218,6 +229,16 @@ public class WarehouseHeatmapService {
                                 ? new Signal(
                                         "WARNING", "Vượt ngưỡng; đang theo dõi thời gian duy trì")
                                 : new Signal("GOOD", "Trong ngưỡng quy tắc");
+            } else if (zone != null) {
+                boolean outOfZoneRange =
+                        reading.temperature().compareTo(zone.getTempMinC()) < 0
+                                || reading.temperature().compareTo(zone.getTempMaxC()) > 0;
+                temp =
+                        outOfZoneRange
+                                ? new Signal(
+                                        "DANGER",
+                                        "Ngoài dải nhiệt độ khu " + zone.getCode())
+                                : new Signal("GOOD", "Trong ngưỡng khu " + zone.getCode());
             } else
                 temp =
                         reading.temperature()
@@ -249,6 +270,11 @@ public class WarehouseHeatmapService {
             cells.add(
                     new Cell(
                             location.getId(),
+                            zone == null ? null : zone.getId(),
+                            zone == null ? null : zone.getCode(),
+                            zone == null ? null : zone.getName(),
+                            zone == null ? null : zone.getZoneType(),
+                            zone == null ? null : zone.getColorHex(),
                             location.getCode(),
                             location.getName(),
                             warehouse.isActive() && location.isActive(),

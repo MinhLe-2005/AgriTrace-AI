@@ -57,7 +57,9 @@ public class WarehouseDocumentService {
         document.setReservationId(input.reservationId());
         document.setNote(input.note());
         document.setCreatedBy(actor);
-        if (type == Type.TRANSFER && Boolean.TRUE.equals(input.inTransit())) {
+        if (type == Type.TRANSFER
+                && Boolean.TRUE.equals(input.inTransit())
+                && !warehouseId.equals(input.targetWarehouseId())) {
             document.setInTransit(true);
         }
         if (input.shipmentCode() != null && !input.shipmentCode().isBlank()) {

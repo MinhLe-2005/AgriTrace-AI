@@ -2,7 +2,15 @@ import { api, unpack } from "@/lib/api";
 import type { ApiResponse } from "@/types/api";
 import type {
   Warehouse,
+  WarehouseDestination,
   WarehouseInput,
+  WarehouseCapacity,
+  WarehouseZone,
+  WarehouseZoneInput,
+  ManagerOption,
+  NetworkOverview,
+  NetworkStockItem,
+  ReconcileReport,
   StorageLocation,
   LocationInput,
   Balance,
@@ -37,7 +45,27 @@ const path = (id: string) => "/warehouses/" + id;
 
 export const warehouseService = {
   all: () => get<Warehouse[]>("/warehouses"),
-  destinations: () => get<Pick<Warehouse, "id" | "name" | "location">[]>("/warehouses/destinations"),
+  destinations: () => get<WarehouseDestination[]>("/warehouses/destinations"),
+  networkOverview: (region?: string) =>
+    get<NetworkOverview>(
+      "/warehouses/network/overview",
+      region ? { region } : undefined
+    ),
+  networkInventory: (params?: {
+    q?: string;
+    region?: string;
+    warehouseId?: string;
+    zoneType?: string;
+  }) => get<NetworkStockItem[]>("/warehouses/network/inventory", params),
+  managers: () => get<ManagerOption[]>("/warehouses/network/managers"),
+  capacity: (id: string) => get<WarehouseCapacity>(path(id) + "/capacity"),
+  zones: (id: string) => get<WarehouseZone[]>(path(id) + "/zones"),
+  saveZone: (id: string, input: WarehouseZoneInput, zoneId?: string) =>
+    zoneId
+      ? put<WarehouseZone>(path(id) + "/zones/" + zoneId, input)
+      : post<WarehouseZone>(path(id) + "/zones", input),
+  zoneStatus: (id: string, zoneId: string, active: boolean) =>
+    put<WarehouseZone>(path(id) + "/zones/" + zoneId + "/status", { active }),
   save: (input: WarehouseInput, id?: string) =>
     id
       ? put<Warehouse>(path(id), input)
@@ -161,15 +189,7 @@ export const warehouseService = {
       path(id) + "/reservations/" + reservationId + "/reconcile"
     ),
   reconcileEndOfDay: (id: string) =>
-    post<{
-      warehouseId: string;
-      ledgerKg: number;
-      balanceKg: number;
-      diffKg: number;
-      staleDrafts: number;
-      staleReservations: number;
-      expiredReservations: number;
-    }>(path(id) + "/reconcile"),
+    post<ReconcileReport>(path(id) + "/reconcile"),
   inspect: (id: string, balanceId: string, held: boolean, note: string) =>
     post<Inspection>(path(id) + "/inspections", { balanceId, held, note }),
   inspections: (id: string, page = 0) =>

@@ -103,7 +103,9 @@ public class WarehouseRiskService {
                                         : ": còn " + days + " ngày đến hạn")
                                 + ", tồn "
                                 + kilograms(b.quantityKg())
-                                + " kg");
+                                + " kg",
+                        b.locationId(),
+                        b.lotId());
             if (b.receivedAt().isBefore(staleCutoff))
                 stageUpsert(
                         warehouseId,
@@ -116,7 +118,9 @@ public class WarehouseRiskService {
                         "STALE:" + b.id(),
                         "STALE",
                         "MEDIUM",
-                        b.lotCode() + ": tồn tại vị trí từ " + b.receivedAt());
+                        b.lotCode() + ": tồn tại vị trí từ " + b.receivedAt(),
+                        b.locationId(),
+                        b.lotId());
             if (b.held())
                 stageUpsert(
                         warehouseId,
@@ -129,7 +133,9 @@ public class WarehouseRiskService {
                         "HOLD:" + b.id(),
                         "QUALITY_HOLD",
                         "HIGH",
-                        b.lotCode() + ": hàng đang bị giữ để kiểm tra chất lượng");
+                        b.lotCode() + ": hàng đang bị giữ để kiểm tra chất lượng",
+                        b.locationId(),
+                        b.lotId());
         }
         // Low-stock is scoped per known product, including zero balances so stock-outs remain
         // visible.
@@ -153,7 +159,9 @@ public class WarehouseRiskService {
                         product.getKey()
                                 + ": còn "
                                 + kilograms(product.getValue())
-                                + " kg khả dụng");
+                                + " kg khả dụng",
+                        null,
+                        null);
         for (var alert : existing) {
             if (Set.of("EXPIRY", "STALE", "QUALITY_HOLD", "LOW_STOCK").contains(alert.getType())
                     && !live.contains(alert.getFingerprint())
@@ -169,12 +177,14 @@ public class WarehouseRiskService {
                 newActions.add(action);
             }
         }
-        if (!dirtyAlerts.isEmpty()) alerts.saveAllAndFlush(dirtyAlerts);
-        if (!newActions.isEmpty()) actions.saveAll(newActions);
-        for (var opened : openedEvents) events.publishEvent(opened);
-        events.publishEvent(
-                new com.example.myfullstackapp.dto.warehouse.WarehouseMonitoring.Changed(
-                        warehouseId, "ALERTS"));
+        if (!dirtyAlerts.isEmpty()) {
+            alerts.saveAllAndFlush(dirtyAlerts);
+            if (!newActions.isEmpty()) actions.saveAll(newActions);
+            for (var opened : openedEvents) events.publishEvent(opened);
+            events.publishEvent(
+                    new com.example.myfullstackapp.dto.warehouse.WarehouseMonitoring.Changed(
+                            warehouseId, "ALERTS"));
+        }
         return list(warehouseId);
     }
 
@@ -194,7 +204,9 @@ public class WarehouseRiskService {
             String fingerprint,
             String type,
             String severity,
-            String message) {
+            String message,
+            UUID locationId,
+            String lotId) {
         live.add(fingerprint);
         var alert = byFingerprint.get(fingerprint);
         boolean fresh = alert == null;
@@ -203,11 +215,21 @@ public class WarehouseRiskService {
             byFingerprint.put(fingerprint, alert);
         }
         boolean reopen = "RESOLVED".equals(alert.getStatus());
+        boolean changed =
+                fresh
+                        || reopen
+                        || !Objects.equals(alert.getSeverity(), severity)
+                        || !Objects.equals(alert.getMessage(), message)
+                        || !Objects.equals(alert.getLocationId(), locationId)
+                        || !Objects.equals(alert.getLotId(), lotId);
+        if (!changed) return;
         alert.setWarehouseId(warehouseId);
         alert.setFingerprint(fingerprint);
         alert.setType(type);
         alert.setSeverity(severity);
         alert.setMessage(message);
+        alert.setLocationId(locationId);
+        alert.setLotId(lotId);
         alert.setUpdatedAt(now);
         if (reopen) alert.setStatus("OPEN");
         dirtyAlerts.add(alert);

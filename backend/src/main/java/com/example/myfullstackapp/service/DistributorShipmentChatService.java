@@ -208,9 +208,12 @@ public class DistributorShipmentChatService {
 
     private List<String> recipientEmails(Shipment shipment, boolean senderIsAdmin) {
         if (senderIsAdmin) return List.of(normalize(shipment.getDistributorEmail()));
-        Set<String> adminEmails = new LinkedHashSet<>();
-        userRepository.findActiveUsersWithRoleForUpdate(RoleName.ADMIN).forEach(admin -> adminEmails.add(normalize(admin.getEmail())));
-        return List.copyOf(adminEmails);
+        Set<String> staffEmails = new LinkedHashSet<>();
+        userRepository.findActiveUsersWithRoleForUpdate(RoleName.ADMIN)
+                .forEach(admin -> staffEmails.add(normalize(admin.getEmail())));
+        userRepository.findActiveUsersWithRoleForUpdate(RoleName.WAREHOUSE)
+                .forEach(wh -> staffEmails.add(normalize(wh.getEmail())));
+        return List.copyOf(staffEmails);
     }
 
     private Set<UUID> markIncomingMessagesRead(List<DistributorShipmentMessage> messages, String actor,

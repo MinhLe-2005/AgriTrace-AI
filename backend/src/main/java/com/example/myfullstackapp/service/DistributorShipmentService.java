@@ -89,16 +89,57 @@ public class DistributorShipmentService {
     public void recordPlannedWarehouseReceipt(Shipment shipment, String warehouseName, BigDecimal quantity, UUID receiptId) {
         var received = shipment.getReceivedQuantityKg().add(quantity);
         shipment.setReceivedQuantityKg(received);
+        var planned = shipment.getPlannedQuantityKg();
         String note = "Kho đã nhận " + received.stripTrailingZeros().toPlainString() + "/"
-                + shipment.getPlannedQuantityKg().stripTrailingZeros().toPlainString()
+                + planned.stripTrailingZeros().toPlainString()
                 + " kg theo phiếu " + receiptId + ".";
-        if (received.compareTo(shipment.getPlannedQuantityKg()) == 0) {
+        if (received.compareTo(planned) == 0) {
             recordWarehouseReceipt(shipment, warehouseName, note);
         } else {
+            BigDecimal shortage = planned.subtract(received);
+            String shortageNote = note + " Còn thiếu " + shortage.stripTrailingZeros().toPlainString() + " kg so với kế hoạch.";
             recordEvent(shipment, warehouseName, shipment.getTemperatureC(), null, null, null, null,
-                    shipment.getStatus(), note, Instant.now());
+                    shipment.getStatus(), shortageNote, Instant.now());
+            notifyDistributorShipmentUpdated(shipment, shortageNote);
             publishChange(shipment);
         }
+    }
+
+    @Transactional
+    public ShipmentResponse reconcileShortage(String shipmentCode, String reason, String actorEmail, boolean canAccessAll) {
+        Shipment shipment = shipmentRepository.findByCodeForUpdate(shipmentCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến vận chuyển"));
+        requireShipmentAccess(shipment, actorEmail, canAccessAll);
+        if (shipment.getPlannedQuantityKg() == null || shipment.getReceivedQuantityKg() == null) {
+            throw new ConflictException("Chuyến hàng này không theo dõi khối lượng kế hoạch.");
+        }
+        if ("RECEIVED".equals(shipment.getStatus()) || "CANCELLED".equals(shipment.getStatus())) {
+            throw new ConflictException("Chuyến hàng đã đóng ở trạng thái " + shipment.getStatus() + ".");
+        }
+        if (shipment.getReceivedQuantityKg().compareTo(shipment.getPlannedQuantityKg()) >= 0) {
+            throw new ConflictException("Chuyến hàng đã nhận đủ khối lượng kế hoạch.");
+        }
+        BigDecimal shortage = shipment.getPlannedQuantityKg().subtract(shipment.getReceivedQuantityKg());
+        String cleanReason = optionalText(reason);
+        if (cleanReason == null) {
+            throw new IllegalArgumentException("Vui lòng nhập lý do đối soát hao hụt/thiếu hàng.");
+        }
+        Instant now = Instant.now();
+        shipment.setPlannedQuantityKg(shipment.getReceivedQuantityKg().signum() > 0
+                ? shipment.getReceivedQuantityKg() : shipment.getPlannedQuantityKg());
+        shipment.setStatus(shipment.getReceivedQuantityKg().signum() > 0 ? "RECEIVED" : "CANCELLED");
+        if (shipment.getActualArrival() == null) shipment.setActualArrival(now);
+        Shipment saved = shipmentRepository.save(shipment);
+        String note = "Đối soát đóng chuyến thiếu " + shortage.stripTrailingZeros().toPlainString()
+                + " kg (thực nhận " + saved.getReceivedQuantityKg().stripTrailingZeros().toPlainString()
+                + " kg). Lý do: " + cleanReason + " — xác nhận bởi " + actorEmail + ".";
+        recordEvent(saved, saved.getDestination(), saved.getTemperatureC(), null, null, null, null,
+                saved.getStatus(), note, now);
+        notifyDistributorShipmentUpdated(saved, note);
+        publishLotSync(saved, saved.getStatus(), saved.getDestination(), saved.getTemperatureC(),
+                null, note, actorEmail);
+        publishChange(saved);
+        return toResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -186,6 +227,11 @@ public class DistributorShipmentService {
         assigneeEmail = assigneeEmail.toLowerCase(Locale.ROOT);
         List<String> orderCodes = splitCodes(joinCodes(request.orderCodes()));
         String lotCode = optionalText(request.lotCode());
+        Warehouse originWarehouse = request.originWarehouseId() == null ? null
+                : warehouses.findById(request.originWarehouseId()).filter(Warehouse::isActive)
+                        .orElseThrow(() -> new ConflictException("Kho xuất không tồn tại hoặc đã ngừng hoạt động."));
+        String origin = originWarehouse != null ? originWarehouse.getName() : optionalText(request.origin());
+        if (origin == null) throw new IllegalArgumentException("Điểm xuất phát không được để trống.");
         Warehouse destinationWarehouse = request.destinationWarehouseId() == null ? null
                 : warehouses.findById(request.destinationWarehouseId()).filter(Warehouse::isActive)
                         .orElseThrow(() -> new ConflictException("Kho đích không tồn tại hoặc đã ngừng hoạt động."));
@@ -207,8 +253,9 @@ public class DistributorShipmentService {
                 .driverName(request.driverName().trim())
                 .driverPhone(optionalText(request.driverPhone()))
                 .vehicleNumber(request.vehicleNumber().trim())
-                .origin(request.origin().trim())
+                .origin(origin)
                 .destination(destination)
+                .originWarehouseId(request.originWarehouseId())
                 .destinationWarehouseId(request.destinationWarehouseId())
                 .plannedQuantityKg(request.plannedQuantityKg())
                 .receivedQuantityKg(request.plannedQuantityKg() == null ? null : BigDecimal.ZERO)
@@ -665,7 +712,7 @@ public class DistributorShipmentService {
                 shipment.getVehicleNumber(), shipment.getOrigin(), shipment.getDestination(), shipment.getProductSummary(), shipment.getLotCode(),
                 shipment.getTemperatureC(), shipment.getStatus(), shipment.getDispatchTime(), shipment.getEstimatedArrival(), shipment.getActualArrival(),
                 shipment.getCreatedAt(), trackingEvents, receipt, shipmentPreparation,
-                shipment.getDestinationWarehouseId(), shipment.getPlannedQuantityKg(), shipment.getReceivedQuantityKg()
+                shipment.getOriginWarehouseId(), shipment.getDestinationWarehouseId(), shipment.getPlannedQuantityKg(), shipment.getReceivedQuantityKg()
         );
     }
 

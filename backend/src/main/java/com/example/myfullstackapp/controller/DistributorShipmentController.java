@@ -33,11 +33,13 @@ public class DistributorShipmentController {
 
     /** Authenticated server-sent stream for dashboard and shipment screens. */
     @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ResponseEntity<SseEmitter> stream(Authentication authentication) {
+        boolean canViewAll = isAdmin(authentication) || hasRole(authentication, "ROLE_WAREHOUSE");
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header("X-Accel-Buffering", "no")
-                .body(shipmentStream.subscribe(actor(authentication), isAdmin(authentication)));
+                .body(shipmentStream.subscribe(actor(authentication), canViewAll));
     }
 
     @GetMapping("/shipments")
@@ -56,8 +58,10 @@ public class DistributorShipmentController {
     }
 
     @GetMapping("/shipments/{shipmentCode}")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<ShipmentResponse> getShipment(@PathVariable String shipmentCode, Authentication authentication) {
-        return ApiResponse.ok("Shipment retrieved", distributorShipmentService.get(shipmentCode, actor(authentication), isAdmin(authentication)));
+        boolean canViewAll = isAdmin(authentication) || hasRole(authentication, "ROLE_WAREHOUSE");
+        return ApiResponse.ok("Shipment retrieved", distributorShipmentService.get(shipmentCode, actor(authentication), canViewAll));
     }
 
     @PostMapping("/shipments")
@@ -116,11 +120,27 @@ public class DistributorShipmentController {
     }
 
     @GetMapping("/shipments/{shipmentCode}/tracking")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<List<TrackingEventResponse>> tracking(
             @PathVariable String shipmentCode,
             Authentication authentication
     ) {
-        return ApiResponse.ok("Shipment tracking retrieved", distributorShipmentService.tracking(shipmentCode, actor(authentication), isAdmin(authentication)));
+        boolean canViewAll = isAdmin(authentication) || hasRole(authentication, "ROLE_WAREHOUSE");
+        return ApiResponse.ok("Shipment tracking retrieved", distributorShipmentService.tracking(shipmentCode, actor(authentication), canViewAll));
+    }
+
+    public record ReconcileShortageRequest(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 500) String reason) {}
+
+    @PostMapping("/shipments/{shipmentCode}/reconcile-shortage")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
+    public ApiResponse<ShipmentResponse> reconcileShortage(
+            @PathVariable String shipmentCode,
+            @Valid @RequestBody ReconcileShortageRequest request,
+            Authentication authentication
+    ) {
+        boolean canAccessAll = isAdmin(authentication) || hasRole(authentication, "ROLE_WAREHOUSE");
+        return ApiResponse.ok("Shipment shortage reconciled",
+                distributorShipmentService.reconcileShortage(shipmentCode, request.reason(), actor(authentication), canAccessAll));
     }
 
     @PostMapping("/shipments/{shipmentCode}/receive")

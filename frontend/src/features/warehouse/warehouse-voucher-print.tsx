@@ -20,6 +20,7 @@ interface LotMeta {
 interface Props {
   document: WarehouseDocument;
   warehouse?: Warehouse;
+  targetWarehouse?: Warehouse;
   locationLabel: (locationId: string) => string;
   getLotMeta: (lotId: string) => LotMeta | undefined;
   onClose: () => void;
@@ -28,6 +29,7 @@ interface Props {
 export function WarehouseVoucherPrintModal({
   document: doc,
   warehouse,
+  targetWarehouse,
   locationLabel,
   getLotMeta,
   onClose,
@@ -77,6 +79,16 @@ export function WarehouseVoucherPrintModal({
                 Kho thực hiện: <strong>{warehouse?.name ?? "—"}</strong>
                 {warehouse?.location ? ` · ${warehouse.location}` : ""}
               </p>
+              {doc.type === "TRANSFER" && targetWarehouse && (
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Kho nhận đích:{" "}
+                  <strong>
+                    {targetWarehouse.code ? `[${targetWarehouse.code}] ` : ""}
+                    {targetWarehouse.name}
+                  </strong>
+                  {targetWarehouse.location ? ` · ${targetWarehouse.location}` : ""}
+                </p>
+              )}
             </div>
             <div className="space-y-0.5 text-right text-xs text-slate-600">
               <p>

@@ -13,7 +13,9 @@ import org.springframework.data.repository.query.Param;
 import java.util.*;
 
 public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocument, UUID> {
-    @Query("select d from WarehouseDocument d left join fetch d.handoverShipment where d.warehouseId=:warehouseId and d.type=:type order by d.createdAt desc")
+    @Query(
+            "select d from WarehouseDocument d left join fetch d.handoverShipment where"
+                    + " d.warehouseId=:warehouseId and d.type=:type order by d.createdAt desc")
     List<WarehouseDocument> findByWarehouseIdAndTypeOrderByCreatedAtDesc(
             UUID warehouseId, WarehouseDocument.Type type, Pageable page);
 
@@ -52,7 +54,9 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
         String getKind();
     }
 
-    @Query(value = """
+    @Query(
+            value =
+                    """
             select 'TRANSFER_NO_SHIPMENT' as kind, cast(d.id as text) as reference
             from wh_documents d
             where d.warehouse_id=:warehouseId and d.type='TRANSFER' and d.status='IN_TRANSIT'
@@ -69,6 +73,7 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
               and exists (
                   select 1 from agri_orders o join wh_reservations r on r.order_id=o.id
                   where o.shipment_code=s.shipment_code and r.warehouse_id=:warehouseId
+                    and r.status in ('ACTIVE', 'CONSUMED')
                     and not exists (
                         select 1 from wh_reservations related join wh_documents d on d.reservation_id=related.id
                         where related.order_id=o.id and d.warehouse_id=r.warehouse_id
@@ -89,7 +94,8 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
               and w.id=:warehouseId
               and (s.destination_warehouse_id<>w.id
                    or (s.destination_warehouse_id is null and lower(trim(s.destination))<>lower(trim(w.name))))
-            """, nativeQuery = true)
+            """,
+            nativeQuery = true)
     List<LogisticsDiscrepancy> logisticsDiscrepancies(
             @Param("warehouseId") UUID warehouseId, @Param("cutoff") java.time.Instant cutoff);
 
@@ -113,6 +119,9 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
     List<WarehouseDocument> findByWarehouseIdOrderByCreatedAtDesc(UUID warehouseId, Pageable page);
 
     long countByWarehouseIdAndStatus(UUID warehouseId, WarehouseDocument.Status status);
+
+    long countByTargetWarehouseIdAndTypeAndStatus(
+            UUID targetWarehouseId, WarehouseDocument.Type type, WarehouseDocument.Status status);
 
     long countByWarehouseIdAndStatusAndCreatedAtBefore(
             UUID warehouseId, WarehouseDocument.Status status, java.time.Instant cutoff);

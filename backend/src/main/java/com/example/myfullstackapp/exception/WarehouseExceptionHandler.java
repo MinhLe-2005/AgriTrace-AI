@@ -1,15 +1,20 @@
 package com.example.myfullstackapp.exception;
 
 import com.example.myfullstackapp.controller.InboundReceiptController;
+import com.example.myfullstackapp.controller.InventoryController;
 import com.example.myfullstackapp.controller.OutboundReceiptController;
+import com.example.myfullstackapp.controller.StockMovementController;
 import com.example.myfullstackapp.controller.StockReservationController;
 import com.example.myfullstackapp.controller.StorageLocationController;
 import com.example.myfullstackapp.controller.WarehouseController;
+import com.example.myfullstackapp.controller.WarehouseDashboardController;
 import com.example.myfullstackapp.controller.WarehouseHeatmapController;
 import com.example.myfullstackapp.controller.WarehouseMonitoringController;
+import com.example.myfullstackapp.controller.WarehouseNetworkController;
 import com.example.myfullstackapp.controller.WarehouseQualityController;
 import com.example.myfullstackapp.controller.WarehouseRiskController;
 import com.example.myfullstackapp.controller.WarehouseTelemetryController;
+import com.example.myfullstackapp.controller.WarehouseZoneController;
 import com.example.myfullstackapp.dto.ApiError;
 
 import org.springframework.core.Ordered;
@@ -26,8 +31,13 @@ import java.util.List;
 @RestControllerAdvice(
         assignableTypes = {
             WarehouseController.class,
+            WarehouseNetworkController.class,
+            WarehouseZoneController.class,
+            WarehouseDashboardController.class,
             WarehouseHeatmapController.class,
             StorageLocationController.class,
+            InventoryController.class,
+            StockMovementController.class,
             InboundReceiptController.class,
             OutboundReceiptController.class,
             StockReservationController.class,

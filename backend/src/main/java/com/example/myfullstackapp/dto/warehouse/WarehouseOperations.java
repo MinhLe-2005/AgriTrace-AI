@@ -157,8 +157,23 @@ public final class WarehouseOperations {
     }
 
     public record ReservationView(
-            UUID id, Long orderId, String status, Instant expiresAt, List<AllocationView> lines,
-            String orderCode) {}
+            UUID id,
+            Long orderId,
+            String status,
+            Instant expiresAt,
+            List<AllocationView> lines,
+            String orderCode,
+            String orderStatus) {
+        public ReservationView(
+                UUID id,
+                Long orderId,
+                String status,
+                Instant expiresAt,
+                List<AllocationView> lines,
+                String orderCode) {
+            this(id, orderId, status, expiresAt, lines, orderCode, null);
+        }
+    }
 
     public record FefoInput(
             @NotNull String productId,

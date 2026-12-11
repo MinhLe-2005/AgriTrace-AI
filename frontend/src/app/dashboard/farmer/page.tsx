@@ -39,6 +39,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { farmerService, parseFarmDocUrls, serializeFarmDocUrls, LotTimelineEvent, BatchChangeEvent, ApiHarvestLot, ApiForecastProductItem, ApiFarmerWarehouseInventory } from "@/services/farmer.service";
+import { warehouseService } from "@/services/warehouse.service";
+import type { WarehouseDestination } from "@/types/warehouse";
 import { QrLabelModal, QrLabelLot } from "@/components/farmer/qr-label-modal";
 import { DemandForecastPanel } from "@/components/farmer/demand-forecast-panel";
 import { CropSeasonsPanel } from "@/components/farmer/crop-seasons-panel";
@@ -905,6 +907,21 @@ function FarmerPortalContent() {
   const [formCert, setFormCert] = useState("VietGAP");
   const [formCultivation, setFormCultivation] = useState("Quy trình an toàn VietGAP");
   const [formTransportDest, setFormTransportDest] = useState("Kho Tổng Logistics TP.HCM");
+  const [warehouseDestinations, setWarehouseDestinations] = useState<WarehouseDestination[]>([]);
+
+  useEffect(() => {
+    warehouseService
+      .destinations()
+      .then((list) => {
+        setWarehouseDestinations(list);
+        if (list.length > 0) {
+          setFormTransportDest((prev) =>
+            prev === "Kho Tổng Logistics TP.HCM" || !prev ? list[0].name : prev
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   // =========================================================================
   // 2.1. DỮ LIỆU NHẬT KÝ VÒNG ĐỜI LÔ THU HOẠCH (POST-HARVEST LIFECYCLE)
@@ -1726,7 +1743,7 @@ function FarmerPortalContent() {
         ? "Quy trình an toàn GlobalGAP"
         : "Quy trình an toàn VietGAP"
     );
-    setFormTransportDest("Kho Tổng Logistics TP.HCM");
+    setFormTransportDest(warehouseDestinations[0]?.name || "Kho Tổng Logistics TP.HCM");
     setIsBatchModalOpen(true);
   };
 
@@ -3803,7 +3820,7 @@ function FarmerPortalContent() {
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Nhập Kho / Đã Bán</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Tổng Tồn Thực Tế Trong Kho</div>
               <div className="mt-1 flex items-baseline justify-between">
                 <span className="text-2xl font-black text-gray-900">
                   {(warehouseInventory?.summary.totalQuantityKg ?? 0).toLocaleString("vi-VN")} kg
@@ -3905,7 +3922,9 @@ function FarmerPortalContent() {
                             {item.totalReservedKg.toLocaleString("vi-VN")} kg
                           </td>
                           <td className="py-3 px-4 text-right font-mono text-gray-700">
-                            {item.storefrontStockLeft != null ? `${item.storefrontStockLeft.toLocaleString("vi-VN")} ${item.unit || "kg"}` : "—"}
+                            {item.storefrontStockLeft != null
+                              ? `${item.storefrontStockLeft.toLocaleString("vi-VN")} × ${item.unit || "kg"}`
+                              : "—"}
                           </td>
                           <td className="py-3 px-4 text-center font-bold">{item.lotCount}</td>
                           <td className="py-3 px-4 font-mono text-gray-600">
@@ -5961,10 +5980,26 @@ function FarmerPortalContent() {
                   onChange={(e) => setFormTransportDest(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white font-medium"
                 >
-                  <option value="Kho Tổng Logistics TP.HCM">Kho Tổng Logistics TP.HCM</option>
-                  <option value="Kho Lạnh Phân Phối Hà Nội">Kho Lạnh Phân Phối Hà Nội</option>
-                  <option value="Kho Phân Phối Đà Nẵng">Kho Phân Phối Đà Nẵng</option>
-                  <option value="Lưu tại kho bảo quản nông trại">Lưu tại kho bảo quản nông trại</option>
+                  {warehouseDestinations.length > 0 ? (
+                    <>
+                      {warehouseDestinations.map((w) => (
+                        <option key={w.id} value={w.name}>
+                          {w.code ? `[${w.code}] ` : ""}
+                          {w.name} — {w.location}
+                        </option>
+                      ))}
+                      <option value="Lưu tại kho bảo quản nông trại">
+                        Lưu tại kho bảo quản nông trại
+                      </option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="Kho Tổng Logistics TP.HCM">Kho Tổng Logistics TP.HCM</option>
+                      <option value="Kho Lạnh Phân Phối Hà Nội">Kho Lạnh Phân Phối Hà Nội</option>
+                      <option value="Kho Phân Phối Đà Nẵng">Kho Phân Phối Đà Nẵng</option>
+                      <option value="Lưu tại kho bảo quản nông trại">Lưu tại kho bảo quản nông trại</option>
+                    </>
+                  )}
                 </select>
               </div>
 

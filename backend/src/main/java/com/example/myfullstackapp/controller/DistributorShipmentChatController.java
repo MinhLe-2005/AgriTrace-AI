@@ -28,7 +28,7 @@ import java.util.List;
 /** REST history/fallback plus the STOMP send endpoint for shipment chat. */
 @RestController
 @RequestMapping("/api/v1/distributor/shipments/{shipmentCode}/messages")
-@PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN')")
+@PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
 @RequiredArgsConstructor
 @Slf4j
 public class DistributorShipmentChatController {
@@ -36,7 +36,7 @@ public class DistributorShipmentChatController {
 
     @GetMapping
     public ApiResponse<List<DistributorChatMessageResponse>> history(@PathVariable String shipmentCode, Authentication authentication) {
-        return ApiResponse.ok("Shipment messages retrieved", chatService.history(shipmentCode, actor(authentication), isAdmin(authentication)));
+        return ApiResponse.ok("Shipment messages retrieved", chatService.history(shipmentCode, actor(authentication), isStaffAllAccess(authentication)));
     }
 
     @PostMapping
@@ -51,7 +51,7 @@ public class DistributorShipmentChatController {
                                       @RequestBody(required = false) MarkDistributorChatMessagesReadRequest request,
                                       Authentication authentication) {
         return ApiResponse.ok("Shipment messages marked as read",
-                chatService.markRead(shipmentCode, request, actor(authentication), isAdmin(authentication)));
+                chatService.markRead(shipmentCode, request, actor(authentication), isStaffAllAccess(authentication)));
     }
 
     @MessageMapping("/distributor/shipments/{shipmentCode}/chat")
@@ -61,9 +61,9 @@ public class DistributorShipmentChatController {
             log.warn("distributor_chat_send_rejected transport=stomp reason=unauthenticated");
             throw new AccessDeniedException("WebSocket chưa được xác thực");
         }
-        if (!isAdmin(authentication) && !isDistributor(authentication)) {
+        if (!isStaffAllAccess(authentication) && !isDistributor(authentication)) {
             log.warn("distributor_chat_send_rejected transport=stomp actor={} reason=invalid_role", authentication.getName());
-            throw new AccessDeniedException("Chỉ Admin hoặc Distributor có thể trao đổi chuyến hàng");
+            throw new AccessDeniedException("Chỉ Admin, Thủ kho hoặc Distributor có thể trao đổi chuyến hàng");
         }
         send(shipmentCode, request, authentication, "stomp");
     }
@@ -71,12 +71,13 @@ public class DistributorShipmentChatController {
     private DistributorChatMessageResponse send(String shipmentCode, CreateDistributorChatMessageRequest request,
                                                 Authentication authentication, String transport) {
         String actor = actor(authentication);
+        boolean allAccess = isStaffAllAccess(authentication);
         try {
-            return chatService.send(shipmentCode, request, actor, isAdmin(authentication));
+            return chatService.send(shipmentCode, request, actor, allAccess);
         } catch (DataIntegrityViolationException exception) {
             if (request.clientMessageId() == null) throw exception;
             DistributorChatMessageResponse existing = chatService.findExistingByClientMessageId(
-                    shipmentCode, request.clientMessageId(), actor, isAdmin(authentication));
+                    shipmentCode, request.clientMessageId(), actor, allAccess);
             if (existing != null) return existing;
             throw exception;
         } catch (RuntimeException exception) {
@@ -105,9 +106,10 @@ public class DistributorShipmentChatController {
         return authentication.getName();
     }
 
-    private boolean isAdmin(Authentication authentication) {
+    private boolean isStaffAllAccess(Authentication authentication) {
         return authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority())
+                        || "ROLE_WAREHOUSE".equals(authority.getAuthority()));
     }
 
     private boolean isDistributor(Authentication authentication) {

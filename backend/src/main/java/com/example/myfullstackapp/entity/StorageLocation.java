@@ -38,6 +38,10 @@ public class StorageLocation {
     @JoinColumn(name = "warehouse_id", nullable = false)
     private Warehouse warehouse;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "zone_id")
+    private WarehouseZone zone;
+
     @Column(nullable = false, length = 50)
     private String code;
 

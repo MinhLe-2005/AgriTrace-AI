@@ -24,15 +24,33 @@ import java.util.UUID;
 public class WarehouseController {
     private final WarehouseService warehouseService;
 
-    public record WarehouseDestination(UUID id, String name, String location) {}
+    public record WarehouseDestination(
+            UUID id,
+            String code,
+            String name,
+            String region,
+            String province,
+            String warehouseType,
+            String location) {}
 
     @GetMapping("/destinations")
-    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'WAREHOUSE', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('FARMER', 'DISTRIBUTOR', 'WAREHOUSE', 'ADMIN')")
     public ApiResponse<List<WarehouseDestination>> destinations() {
-        return ApiResponse.ok("Active warehouse destinations", warehouseService.getAll().stream()
-                .filter(WarehouseResponse::active)
-                .map(warehouse -> new WarehouseDestination(warehouse.id(), warehouse.name(), warehouse.location()))
-                .toList());
+        return ApiResponse.ok(
+                "Active warehouse destinations",
+                warehouseService.getAll().stream()
+                        .filter(WarehouseResponse::active)
+                        .map(
+                                warehouse ->
+                                        new WarehouseDestination(
+                                                warehouse.id(),
+                                                warehouse.code(),
+                                                warehouse.name(),
+                                                warehouse.region(),
+                                                warehouse.province(),
+                                                warehouse.warehouseType(),
+                                                warehouse.location()))
+                        .toList());
     }
 
     @GetMapping

@@ -19,6 +19,8 @@ public interface StorageLocationRepository extends JpaRepository<StorageLocation
 
     List<StorageLocation> findByWarehouseIdOrderByCodeAsc(UUID warehouseId);
 
+    List<StorageLocation> findByWarehouseIdAndZoneIdOrderByCodeAsc(UUID warehouseId, UUID zoneId);
+
     Optional<StorageLocation> findByIdAndWarehouseId(UUID id, UUID warehouseId);
 
     boolean existsByWarehouseIdAndCode(UUID warehouseId, String code);
@@ -29,4 +31,10 @@ public interface StorageLocationRepository extends JpaRepository<StorageLocation
             "select coalesce(sum(s.capacityTons), 0) from StorageLocation s where s.warehouse.id ="
                     + " :warehouseId")
     BigDecimal sumCapacityTonsByWarehouseId(@Param("warehouseId") UUID warehouseId);
+
+    @Query(
+            "select coalesce(sum(s.capacityTons), 0) from StorageLocation s where s.warehouse.id ="
+                    + " :warehouseId and s.zone.id = :zoneId")
+    BigDecimal sumCapacityTonsByWarehouseIdAndZoneId(
+            @Param("warehouseId") UUID warehouseId, @Param("zoneId") UUID zoneId);
 }

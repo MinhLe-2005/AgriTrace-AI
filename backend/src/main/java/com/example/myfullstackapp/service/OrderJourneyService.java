@@ -176,14 +176,22 @@ public class OrderJourneyService {
                     from wh_reservations r
                     join warehouses w on w.id = r.warehouse_id
                     where r.order_id = ?
+                      and r.status in ('ACTIVE', 'CONSUMED')
                     order by w.name
-                    limit 1
                     """, order.getId());
             if (!whRows.isEmpty()) {
+                warehouseName = whRows.stream()
+                        .map(row -> Objects.toString(row.get("wh_name"), "").trim())
+                        .filter(s -> !s.isBlank())
+                        .distinct()
+                        .collect(java.util.stream.Collectors.joining(" · "));
+                warehouseLocation = whRows.stream()
+                        .map(row -> Objects.toString(row.get("wh_location"), "").trim())
+                        .filter(s -> !s.isBlank())
+                        .distinct()
+                        .collect(java.util.stream.Collectors.joining(" · "));
                 Map<String, Object> wh = whRows.get(0);
                 UUID whId = (UUID) wh.get("wh_id");
-                warehouseName = Objects.toString(wh.get("wh_name"), null);
-                warehouseLocation = Objects.toString(wh.get("wh_location"), null);
                 if (wh.get("temp_target_c") instanceof BigDecimal dec) {
                     targetTemp = dec;
                 }
@@ -286,6 +294,7 @@ public class OrderJourneyService {
         String cleanCode = order.getOrderCode() != null ? order.getOrderCode().trim().toUpperCase(Locale.ROOT) : "";
         if (!cleanCode.isBlank()) {
             for (Shipment s : shipmentRepository.findAllByOrderByCreatedAtDesc()) {
+                if ("CANCELLED".equalsIgnoreCase(s.getStatus())) continue;
                 if (s.getOrderCodes() == null) continue;
                 boolean matched = Arrays.stream(s.getOrderCodes().split(","))
                         .map(c -> c.replace("#", "").trim().toUpperCase(Locale.ROOT))

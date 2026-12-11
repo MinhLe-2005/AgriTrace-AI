@@ -39,6 +39,66 @@ public class StockReservationService {
         return orderId != null && !reservations.findByOrderId(orderId).isEmpty();
     }
 
+    @Transactional(readOnly = true)
+    public Set<String> reservedProductKeys(Long orderId) {
+        if (orderId == null) return Set.of();
+        var list = reservations.findByOrderId(orderId);
+        if (list.isEmpty()) return Set.of();
+        Set<UUID> balanceIds = new HashSet<>();
+        for (var r : list) {
+            for (var line : r.getLines()) {
+                if (line.getBalanceId() != null) balanceIds.add(line.getBalanceId());
+            }
+        }
+        if (balanceIds.isEmpty()) return Set.of();
+        Set<String> keys = new HashSet<>();
+        for (var b : balances.findAllById(balanceIds)) {
+            if (b.getProductId() != null && !b.getProductId().isBlank()) {
+                keys.add(b.getProductId());
+            }
+        }
+        return keys;
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasDispatchedStock(Long orderId) {
+        if (orderId == null) return false;
+        return reservations.findByOrderId(orderId).stream()
+                .anyMatch(
+                        r ->
+                                r.getLines().stream()
+                                        .anyMatch(
+                                                l ->
+                                                        l.getDispatchedKg() != null
+                                                                && l.getDispatchedKg().signum()
+                                                                        > 0));
+    }
+
+    @Transactional
+    public void extendExpiryOnPayment(Long orderId) {
+        if (orderId == null) return;
+        var active =
+                reservations.findByOrderId(orderId).stream()
+                        .filter(r -> r.getStatus() == StockReservation.Status.ACTIVE)
+                        .toList();
+        if (active.isEmpty()) return;
+        var warehouseIds =
+                active.stream().map(StockReservation::getWarehouseId).distinct().sorted().toList();
+        inventory.lockWarehouses(warehouseIds);
+        Instant extended = Instant.now().plusSeconds(24 * 60 * 60);
+        boolean changed = false;
+        for (var r : active) {
+            if (r.getExpiresAt() == null || r.getExpiresAt().isBefore(extended)) {
+                r.setExpiresAt(extended);
+                changed = true;
+            }
+        }
+        if (changed) {
+            reservations.saveAllAndFlush(active);
+            warehouseIds.forEach(id -> events.publishEvent(new Changed(id, "RESERVATION_EXTENDED")));
+        }
+    }
+
     @Transactional
     public Optional<String> reserveNewOrder(Order order) {
         var products = orders.products(order.getId());
@@ -128,11 +188,12 @@ public class StockReservationService {
                 .filter(reservation -> reservation.getStatus() == StockReservation.Status.ACTIVE)
                 .toList();
         if (active.isEmpty()) return;
+        var warehouseIds = active.stream().map(StockReservation::getWarehouseId).distinct().sorted().toList();
+        inventory.lockWarehouses(warehouseIds);
         active.forEach(reservation -> reservation.setStatus(StockReservation.Status.RELEASED));
         reservations.saveAllAndFlush(active);
         farmerInventory.syncHarvestLotsForReservations(active);
-        active.stream().map(StockReservation::getWarehouseId).distinct()
-                .forEach(id -> events.publishEvent(new Changed(id, "RESERVATION_RELEASED")));
+        warehouseIds.forEach(id -> events.publishEvent(new Changed(id, "RESERVATION_RELEASED")));
     }
 
     @Transactional(readOnly = true,
@@ -413,7 +474,7 @@ public class StockReservationService {
         if (reservation.getStatus() != StockReservation.Status.ACTIVE
                 || !reservation.getExpiresAt().isAfter(Instant.now()))
             throw new ConflictException("Reservation is expired or no longer active");
-        orders.lockOpen(reservation.getOrderId());
+        orders.lockReadyForDispatch(reservation.getOrderId());
         var lineBalanceIds = reservation.getLines().stream()
                 .map(StockReservation.Allocation::getBalanceId)
                 .toList();
@@ -439,7 +500,9 @@ public class StockReservationService {
         inventory.requireWarehouse(warehouseId);
         var rows = reservations.findByWarehouseIdOrderByCreatedAtDesc(warehouseId, PageRequest.of(page, 100));
         if (rows.isEmpty()) return List.of();
-        var codes = orders.codes(rows.stream().map(StockReservation::getOrderId).distinct().toList());
+        var orderIds = rows.stream().map(StockReservation::getOrderId).distinct().toList();
+        var codes = orders.codes(orderIds);
+        var statuses = orders.statuses(orderIds);
         var balanceIds = rows.stream()
                 .flatMap(r -> r.getLines().stream())
                 .map(StockReservation.Allocation::getBalanceId)
@@ -447,7 +510,7 @@ public class StockReservationService {
         var balanceMap = inventory.balancesById(warehouseId, balanceIds);
         return rows
                 .stream()
-                .map(row -> view(row, codes.get(row.getOrderId()), balanceMap))
+                .map(row -> view(row, codes.get(row.getOrderId()), statuses.get(row.getOrderId()), balanceMap))
                 .toList();
     }
 
@@ -456,15 +519,18 @@ public class StockReservationService {
                 .map(StockReservation.Allocation::getBalanceId)
                 .toList();
         var balanceMap = inventory.balancesById(reservation.getWarehouseId(), balanceIds);
+        var orderIdList = List.of(reservation.getOrderId());
         return view(
                 reservation,
-                orders.codes(List.of(reservation.getOrderId())).get(reservation.getOrderId()),
+                orders.codes(orderIdList).get(reservation.getOrderId()),
+                orders.statuses(orderIdList).get(reservation.getOrderId()),
                 balanceMap);
     }
 
     private ReservationView view(
             StockReservation reservation,
             String orderCode,
+            String orderStatus,
             Map<UUID, StockBalance> balanceMap) {
         var lines =
                 reservation.getLines().stream()
@@ -502,6 +568,7 @@ public class StockReservationService {
                 status,
                 reservation.getExpiresAt(),
                 lines,
-                orderCode);
+                orderCode,
+                orderStatus);
     }
 }

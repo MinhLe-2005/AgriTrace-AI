@@ -1,21 +1,215 @@
+export type WarehouseType = "COLD_HUB" | "REGIONAL_DEPOT" | "TRANSIT" | "AMBIENT";
+export type ZoneType =
+  | "FROZEN"
+  | "CHILLED"
+  | "AMBIENT"
+  | "QUARANTINE"
+  | "RECEIVING"
+  | "DISPATCH";
+
 export interface Warehouse {
   id: string;
+  code?: string | null;
   name: string;
+  region?: string | null;
+  province?: string | null;
+  warehouseType?: WarehouseType | string | null;
+  contactPhone?: string | null;
   location: string;
-  managerId?: string;
-  managerName?: string;
+  managerId?: string | null;
+  managerName?: string | null;
   capacityTons: number;
   tempTargetC: number;
   humidityTarget: number;
   active: boolean;
+  createdAt?: string;
 }
+
+export interface WarehouseDestination {
+  id: string;
+  code?: string | null;
+  name: string;
+  region?: string | null;
+  province?: string | null;
+  warehouseType?: string | null;
+  location: string;
+}
+
 export type WarehouseInput = Pick<
   Warehouse,
   "name" | "location" | "capacityTons" | "tempTargetC" | "humidityTarget"
-> & { managerId?: string | null };
+> & {
+  managerId?: string | null;
+  code?: string | null;
+  region?: string | null;
+  province?: string | null;
+  warehouseType?: string | null;
+  contactPhone?: string | null;
+};
+
+export interface WarehouseCapacity {
+  warehouseId: string;
+  capacityTons: number;
+  allocatedCapacityTons: number;
+  unallocatedCapacityTons: number;
+}
+
+export interface WarehouseZone {
+  id: string;
+  warehouseId: string;
+  code: string;
+  name: string;
+  zoneType: ZoneType | string;
+  capacityTons?: number | null;
+  tempMinC: number;
+  tempMaxC: number;
+  humidityMin: number;
+  humidityMax: number;
+  colorHex: string;
+  description?: string | null;
+  active: boolean;
+  locationCount: number;
+  activeLocationCount: number;
+  allocatedCapacityTons: number;
+  onHandKg: number;
+  reservedKg: number;
+  availableKg: number;
+  occupancyPercent: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WarehouseZoneInput {
+  code: string;
+  name: string;
+  zoneType: ZoneType | string;
+  capacityTons?: number | null;
+  tempMinC: number;
+  tempMaxC: number;
+  humidityMin: number;
+  humidityMax: number;
+  colorHex?: string;
+  description?: string | null;
+}
+
+export interface ManagerOption {
+  id: string;
+  fullName: string;
+  email: string;
+  roles: string[];
+}
+
+export interface RegionSummary {
+  region: string;
+  warehouseCount: number;
+  activeWarehouseCount: number;
+  capacityKg: number;
+  onHandKg: number;
+  reservedKg: number;
+  availableKg: number;
+  occupancyPercent: number;
+  openAlerts: number;
+  expiringLots: number;
+}
+
+export interface WarehouseSummary {
+  id: string;
+  code?: string | null;
+  name: string;
+  region: string;
+  province?: string | null;
+  warehouseType: string;
+  location: string;
+  contactPhone?: string | null;
+  managerId?: string | null;
+  managerName?: string | null;
+  active: boolean;
+  capacityTons: number;
+  capacityKg: number;
+  allocatedCapacityTons: number;
+  tempTargetC: number;
+  humidityTarget: number;
+  onHandKg: number;
+  reservedKg: number;
+  availableKg: number;
+  occupancyPercent: number;
+  zoneCount: number;
+  locationCount: number;
+  activeLocationCount: number;
+  expiringLotCount: number;
+  heldLotCount: number;
+  openAlertCount: number;
+  criticalAlertCount: number;
+  pendingDraftCount: number;
+  inTransitIncomingCount: number;
+  latestTempC?: number | null;
+  latestHumidity?: number | null;
+  sensorOnlineCount: number;
+  sensorTotalCount: number;
+}
+
+export interface NetworkOverview {
+  generatedAt: string;
+  totalWarehouses: number;
+  activeWarehouses: number;
+  totalZones: number;
+  totalLocations: number;
+  totalCapacityKg: number;
+  totalOnHandKg: number;
+  totalReservedKg: number;
+  totalAvailableKg: number;
+  networkOccupancyPercent: number;
+  totalExpiringLots: number;
+  totalHeldLots: number;
+  totalOpenAlerts: number;
+  totalCriticalAlerts: number;
+  totalInTransitTransfers: number;
+  regions: RegionSummary[];
+  warehouses: WarehouseSummary[];
+}
+
+export interface NetworkStockItem {
+  balanceId: string;
+  warehouseId: string;
+  warehouseCode?: string | null;
+  warehouseName: string;
+  region: string;
+  zoneId?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  zoneType?: string | null;
+  locationId: string;
+  locationCode: string;
+  locationName: string;
+  lotId: string;
+  lotCode: string;
+  productId: string;
+  expiryDate: string;
+  quantityKg: number;
+  reservedKg: number;
+  availableKg: number;
+  held: boolean;
+  receivedAt: string;
+}
+
+export interface ReconcileReport {
+  warehouseId: string;
+  ledgerKg: number;
+  balanceKg: number;
+  diffKg: number;
+  staleDrafts: number;
+  staleReservations: number;
+  expiredReservations: number;
+}
+
 export interface StorageLocation {
   id: string;
   warehouseId: string;
+  zoneId?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  zoneType?: string | null;
+  zoneColorHex?: string | null;
   code: string;
   name: string;
   capacityTons: number;
@@ -26,7 +220,7 @@ export interface StorageLocation {
 export type LocationInput = Pick<
   StorageLocation,
   "code" | "name" | "capacityTons" | "tempTargetC" | "humidityTarget"
->;
+> & { zoneId?: string | null };
 export interface LotSummary {
   id: string;
   productId: string;
@@ -114,6 +308,7 @@ export interface Allocation {
 }
 export interface Reservation {
   orderCode?: string;
+  orderStatus?: string | null;
   id: string;
   orderId: number;
   status: string;

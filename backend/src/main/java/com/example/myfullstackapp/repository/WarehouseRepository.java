@@ -16,4 +16,8 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select w from Warehouse w where w.id = :id")
     Optional<Warehouse> findByIdForUpdate(@Param("id") UUID id);
+
+    boolean existsByCode(String code);
+
+    boolean existsByCodeAndIdNot(String code, UUID id);
 }

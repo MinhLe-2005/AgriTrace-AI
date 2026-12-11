@@ -19,6 +19,7 @@ import type { DocumentType, WarehouseDocument } from "@/types/warehouse";
 interface Props {
   warehouseId: string;
   warehouseName?: string;
+  warehouseActive?: boolean;
   documents: WarehouseDocument[];
   error: unknown;
   busy: boolean;
@@ -40,6 +41,7 @@ interface Props {
 export function WarehouseDocumentsTab({
   warehouseId,
   warehouseName,
+  warehouseActive = true,
   documents,
   error,
   busy,
@@ -103,6 +105,7 @@ export function WarehouseDocumentsTab({
               key={t}
               size="sm"
               variant="secondary"
+              disabled={!warehouseActive}
               className="h-8 whitespace-nowrap px-3 text-xs"
               onClick={() => onCreateDocument(t)}
             >

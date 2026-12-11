@@ -198,15 +198,25 @@ function Shelf({
         )}
       >
         <div className="flex items-start justify-between gap-1.5">
-          <div className="flex items-center gap-1">
-            <GripVertical
-              size={13}
-              className="opacity-35 transition-opacity group-hover:opacity-80"
-              aria-hidden="true"
-            />
-            <span className="font-mono text-sm font-bold tracking-tight">
-              {cell.code}
-            </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <GripVertical
+                size={13}
+                className="opacity-35 transition-opacity group-hover:opacity-80 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="font-mono text-sm font-bold tracking-tight truncate">
+                {cell.code}
+              </span>
+            </div>
+            {cell.zoneCode && (
+              <span
+                className="mt-0.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold text-white"
+                style={{ backgroundColor: cell.zoneColorHex || "#0f766e" }}
+              >
+                {cell.zoneCode}
+              </span>
+            )}
           </div>
           <span
             className={cn(
@@ -324,6 +334,7 @@ export function WarehouseHeatmapPanel({
   const [viewMode, setViewMode] = useState<ViewMode>("2d");
   const [level, setLevel] = useState(1);
   const [search, setSearch] = useState("");
+  const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const debouncedSearch = useDebouncedValue(search, 200);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draggedLocationId, setDraggedLocationId] = useState<string | null>(null);
@@ -357,6 +368,21 @@ export function WarehouseHeatmapPanel({
   });
 
   const cells = map.data?.cells ?? [];
+  const uniqueZones = Array.from(
+    new Map(
+      cells
+        .filter((c) => c.zoneId && c.zoneCode)
+        .map((c) => [
+          c.zoneId!,
+          {
+            id: c.zoneId!,
+            code: c.zoneCode!,
+            name: c.zoneName ?? c.zoneCode!,
+            colorHex: c.zoneColorHex ?? "#0f766e",
+          },
+        ])
+    ).values()
+  );
   const selected = cells.find((c) => c.locationId === selectedId);
   const placed = cells.filter((c) => c.layout?.level === level);
   const unplaced = cells.filter((c) => !c.layout);
@@ -367,12 +393,19 @@ export function WarehouseHeatmapPanel({
   );
 
   const searchTerm = debouncedSearch.trim().toLocaleLowerCase("vi");
+  const matchesZone = (c: HeatmapCell) =>
+    zoneFilter === "ALL"
+      ? true
+      : zoneFilter === "UNASSIGNED"
+        ? !c.zoneId
+        : c.zoneId === zoneFilter;
   const matches = (c: HeatmapCell) =>
-    !searchTerm ||
-    [c.code, c.name, ...c.lots.flatMap((l) => [l.lotCode, l.productId])]
-      .join(" ")
-      .toLocaleLowerCase("vi")
-      .includes(searchTerm);
+    matchesZone(c) &&
+    (!searchTerm ||
+      [c.code, c.name, c.zoneCode ?? "", c.zoneName ?? "", ...c.lots.flatMap((l) => [l.lotCode, l.productId])]
+        .join(" ")
+        .toLocaleLowerCase("vi")
+        .includes(searchTerm));
 
   async function mutate(operation: () => Promise<unknown>, message: string) {
     setBusy(true);
@@ -581,7 +614,7 @@ export function WarehouseHeatmapPanel({
               </Select>
             </label>
             <label className="min-w-52 flex-1 space-y-1 text-xs font-medium text-[#576B60]">
-              <span>Tìm nhanh kệ, mã lô hoặc nông sản</span>
+              <span>Tìm nhanh kệ, khu vực, mã lô hoặc nông sản</span>
               <div className="relative">
                 <Search
                   size={14}
@@ -591,13 +624,65 @@ export function WarehouseHeatmapPanel({
                 <Input
                   aria-label="Tìm kệ hoặc lô"
                   className="pl-9"
-                  placeholder="VD: K01, XL-131126, Xà Lách…"
+                  placeholder="VD: K01, KHU-MAT, XL-131126, Xà Lách…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </div>
             </label>
           </div>
+
+          {uniqueZones.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-[#576B60] mr-1">Lọc khu vực (Zone):</span>
+              <button
+                type="button"
+                onClick={() => setZoneFilter("ALL")}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-xs font-semibold transition",
+                  zoneFilter === "ALL"
+                    ? "border-[#166534] bg-[#166534] text-white"
+                    : "border-[#E4DFD5] bg-white text-[#45564D] hover:bg-[#F4F1EA]"
+                )}
+              >
+                Tất cả ({cells.length})
+              </button>
+              {uniqueZones.map((z) => (
+                <button
+                  key={z.id}
+                  type="button"
+                  onClick={() => setZoneFilter(zoneFilter === z.id ? "ALL" : z.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition",
+                    zoneFilter === z.id
+                      ? "border-transparent text-white shadow-2xs"
+                      : "border-[#E4DFD5] bg-white text-[#45564D] hover:bg-[#F4F1EA]"
+                  )}
+                  style={zoneFilter === z.id ? { backgroundColor: z.colorHex } : undefined}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: zoneFilter === z.id ? "#ffffff" : z.colorHex }}
+                  />
+                  {z.code} · {z.name}
+                </button>
+              ))}
+              {cells.some((c) => !c.zoneId) && (
+                <button
+                  type="button"
+                  onClick={() => setZoneFilter(zoneFilter === "UNASSIGNED" ? "ALL" : "UNASSIGNED")}
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-xs font-semibold transition",
+                    zoneFilter === "UNASSIGNED"
+                      ? "border-stone-700 bg-stone-700 text-white"
+                      : "border-[#E4DFD5] bg-white text-[#45564D] hover:bg-[#F4F1EA]"
+                  )}
+                >
+                  Chưa phân khu
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-2" aria-label="Chú giải">
@@ -667,8 +752,8 @@ export function WarehouseHeatmapPanel({
                             cell={cell}
                             layer={layer}
                             viewMode={viewMode}
-                            highlighted={!!searchTerm && isMatch}
-                            dimmed={!!searchTerm && !isMatch}
+                            highlighted={(!!searchTerm || zoneFilter !== "ALL") && isMatch}
+                            dimmed={(!!searchTerm || zoneFilter !== "ALL") && !isMatch}
                             busy={busy}
                             onDragStart={() => setDraggedLocationId(cell.locationId)}
                             open={() => setSelectedId(cell.locationId)}

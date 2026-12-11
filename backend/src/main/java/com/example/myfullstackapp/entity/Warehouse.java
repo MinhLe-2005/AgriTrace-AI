@@ -6,6 +6,7 @@ import lombok.*;
 
 import org.hibernate.annotations.Check;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -28,8 +29,24 @@ public class Warehouse {
     @Builder.Default
     private UUID id = UUID.randomUUID();
 
+    @Column(length = 40, unique = true)
+    private String code;
+
     @Column(nullable = false, length = 150)
     private String name;
+
+    @Column(length = 60)
+    private String region;
+
+    @Column(length = 100)
+    private String province;
+
+    @Builder.Default
+    @Column(name = "warehouse_type", length = 30)
+    private String warehouseType = "COLD_HUB";
+
+    @Column(name = "contact_phone", length = 30)
+    private String contactPhone;
 
     @Column(nullable = false, length = 200)
     private String location;
@@ -55,4 +72,8 @@ public class Warehouse {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
+
+    @UpdateTimestamp
+    @Column(name = "updated_at")
+    private Instant updatedAt;
 }

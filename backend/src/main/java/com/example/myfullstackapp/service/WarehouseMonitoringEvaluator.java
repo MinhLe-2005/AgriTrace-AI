@@ -238,10 +238,14 @@ public class WarehouseMonitoringEvaluator {
                             entry.getKey());
                     continue;
                 }
-                if (days <= 0) {
+                if (days < 0) {
                     near = true;
                     remaining = "0% (ĐÃ HẾT HẠN) (" + days + " ngày)";
                     severity = "CRITICAL";
+                } else if (days == 0) {
+                    near = true;
+                    remaining = "0% (HẾT HẠN HÔM NAY)";
+                    severity = "HIGH";
                 } else {
                     var remainingTimes100 = BigDecimal.valueOf(days).multiply(new BigDecimal("100"));
                     near =
@@ -258,7 +262,7 @@ public class WarehouseMonitoringEvaluator {
                                     + days
                                     + " ngày)";
                 }
-            } else if (days <= 0) {
+            } else if (days < 0) {
                 severity = "CRITICAL";
             }
             if (near) {

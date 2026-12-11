@@ -329,14 +329,18 @@ export function WarehouseDocumentEditor({
     const inboundShipmentCode = type === "INBOUND" && inboundIds.size === 1
       ? shipmentCode.trim() || inboundLots.find((lot) => inboundIds.has(lot.id))?.shipmentCode
       : undefined;
+    const isSameWarehouseTransfer = type === "TRANSFER" && target === warehouseId;
     if (
       await run(
         () =>
           service.createDocument(warehouseId, type, {
             note,
             targetWarehouseId: type === "TRANSFER" ? target : null,
-            inTransit: type === "TRANSFER",
-            shipmentCode: type === "TRANSFER" ? shipmentCode.trim() || undefined : inboundShipmentCode,
+            inTransit: type === "TRANSFER" && !isSameWarehouseTransfer,
+            shipmentCode:
+              type === "TRANSFER" && !isSameWarehouseTransfer
+                ? shipmentCode.trim() || undefined
+                : inboundShipmentCode,
             lines: lines.map((l) => ({ ...l, lotId: l.lotId.trim() })),
           }),
         "Đã lưu phiếu nháp. Xác nhận trong Chứng từ để ghi nhận tồn kho."
@@ -448,12 +452,14 @@ export function WarehouseDocumentEditor({
                 setFormError(null);
               }}
             >
-              <option value="">Chọn kho nhận</option>
+              <option value="">Chọn kho nhận (hoặc chọn cùng kho để đổi khu/kệ)</option>
               {warehouses
-                .filter((w) => w.active && w.id !== warehouseId)
+                .filter((w) => w.active)
                 .map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.name}
+                    {w.id === warehouseId
+                      ? `${w.code ? `[${w.code}] ` : ""}${w.name} (Chuyển khu / đổi kệ nội bộ)`
+                      : `${w.code ? `[${w.code}] ` : ""}${w.name}`}
                   </option>
                 ))}
             </Select>

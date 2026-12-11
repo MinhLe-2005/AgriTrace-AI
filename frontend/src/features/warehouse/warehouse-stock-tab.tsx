@@ -11,7 +11,7 @@ import {
   formatTime,
   quantity,
 } from "./warehouse-utils";
-import type { Balance, Inspection } from "@/types/warehouse";
+import type { Balance, Inspection, StorageLocation, WarehouseZone } from "@/types/warehouse";
 
 export type StockFilterMode = "ALL" | "EXPIRING" | "HELD";
 
@@ -31,6 +31,8 @@ interface Props {
   onFilterModeChange: (mode: StockFilterMode) => void;
   todayIso: string;
   expiryCutoffIso: string;
+  zones?: WarehouseZone[];
+  locations?: StorageLocation[];
   locationLabel: (locationId: string) => string;
   inspectionLotCode: (balanceId: string) => string;
   onInspect: (balance: Balance) => void;
@@ -52,10 +54,18 @@ export function WarehouseStockTab({
   onFilterModeChange,
   todayIso,
   expiryCutoffIso,
+  zones = [],
+  locations = [],
   locationLabel,
   inspectionLotCode,
   onInspect,
 }: Props) {
+  const [zoneFilter, setZoneFilter] = useState<string>("ALL");
+  const [locationFilter, setLocationFilter] = useState<string>("ALL");
+  const locationById = useMemo(
+    () => new Map(locations.map((l) => [l.id, l])),
+    [locations]
+  );
   const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" }>({
     key: "expiryDate",
     dir: "asc",
@@ -74,14 +84,23 @@ export function WarehouseStockTab({
         : filterMode === "EXPIRING"
           ? rows.filter((b) => b.quantityKg > 0 && b.expiryDate <= expiryCutoffIso)
           : rows;
-    const copy = [...base];
+    const scoped = base.filter((b) => {
+      if (locationFilter !== "ALL" && b.locationId !== locationFilter) return false;
+      if (zoneFilter !== "ALL") {
+        const loc = locationById.get(b.locationId);
+        if (zoneFilter === "UNASSIGNED") return !loc?.zoneId;
+        return loc?.zoneId === zoneFilter;
+      }
+      return true;
+    });
+    const copy = [...scoped];
     copy.sort((a, b) => {
       const mul = sort.dir === "asc" ? 1 : -1;
       if (sort.key === "availableKg") return (a.availableKg - b.availableKg) * mul;
       return a.expiryDate.localeCompare(b.expiryDate) * mul;
     });
     return copy;
-  }, [rows, filterMode, expiryCutoffIso, sort]);
+  }, [rows, filterMode, expiryCutoffIso, sort, zoneFilter, locationFilter, locationById]);
 
   function handleExportCsv() {
     downloadCsv(
@@ -125,6 +144,46 @@ export function WarehouseStockTab({
           />
         </label>
         <div className="flex flex-wrap items-center gap-1.5">
+          {zones.length > 0 && (
+            <select
+              value={zoneFilter}
+              onChange={(e) => {
+                setZoneFilter(e.target.value);
+                setLocationFilter("ALL");
+              }}
+              className="h-8 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 text-xs font-medium text-[#45564D]"
+            >
+              <option value="ALL">Tất cả khu vực</option>
+              {zones.map((z) => (
+                <option key={z.id} value={z.id}>
+                  Khu {z.code} · {z.name}
+                </option>
+              ))}
+              <option value="UNASSIGNED">Chưa phân khu</option>
+            </select>
+          )}
+          {locations.length > 0 && (
+            <select
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value)}
+              className="h-8 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 text-xs font-medium text-[#45564D]"
+            >
+              <option value="ALL">Tất cả kệ</option>
+              {locations
+                .filter((l) =>
+                  zoneFilter === "ALL"
+                    ? true
+                    : zoneFilter === "UNASSIGNED"
+                      ? !l.zoneId
+                      : l.zoneId === zoneFilter
+                )
+                .map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.code} · {l.name}
+                  </option>
+                ))}
+            </select>
+          )}
           {(
             [
               ["ALL", "Tất cả"],

@@ -172,6 +172,57 @@ public class WarehouseReconciliationService {
                 expiredReservations);
     }
 
+    /**
+     * Fast periodic check for arrived-but-short inbound shipments and transfer/handover mismatches
+     * so warehouse operators receive alerts within minutes instead of waiting for 23:30 EOD.
+     */
+    @Transactional
+    public void refreshLogisticsAlerts(UUID warehouseId) {
+        inventory.lock(warehouseId, null);
+        Instant now = clock.instant();
+        Instant fastCutoff = now.minus(30, ChronoUnit.MINUTES);
+        List<RiskAlert> dirtyAlerts = new ArrayList<>();
+        List<AlertAction> newActions = new ArrayList<>();
+        List<AlertOpened> openedEvents = new ArrayList<>();
+
+        Map<String, String> discrepancies = new TreeMap<>();
+        for (var issue : documents.logisticsDiscrepancies(warehouseId, fastCutoff)) {
+            String reference = issue.getReference();
+            String message = switch (issue.getKind()) {
+                case "TRANSFER_NO_SHIPMENT" -> "Phiếu chuyển kho " + reference + " đang đi nhưng thiếu mã chuyến.";
+                case "TRANSFER_OVERDUE" -> "Phiếu chuyển kho " + reference + " chưa nhận đủ sau 30 phút.";
+                case "SHIPMENT_NO_HANDOVER" -> "Chuyến giao khách " + reference + " thiếu bàn giao từ kho.";
+                case "INBOUND_RECEIPT_OVERDUE" -> "Chuyến nhập " + reference + " đã đến kho nhưng vẫn còn thiếu hàng so với kế hoạch.";
+                case "WAREHOUSE_DESTINATION_MISMATCH" -> "Điểm đến chuyến " + reference + " khác kho nhận trên chứng từ.";
+                default -> throw new IllegalStateException("Unknown logistics discrepancy " + issue.getKind());
+            };
+            discrepancies.put(LOGISTICS_PREFIX + issue.getKind() + ":" + reference, message);
+        }
+        for (var entry : discrepancies.entrySet()) {
+            String type = entry.getKey().contains("INBOUND_RECEIPT_OVERDUE")
+                    ? "SHORTAGE_ALERT"
+                    : "LOGISTICS_DISCREPANCY";
+            String severity = "SHORTAGE_ALERT".equals(type) ? "HIGH" : "MEDIUM";
+            syncAlert(warehouseId, entry.getKey(), type, severity, true,
+                    entry.getValue(), now, dirtyAlerts, newActions, openedEvents);
+        }
+        for (var alert : alerts.findByWarehouseIdAndFingerprintStartingWithAndStatusNot(
+                warehouseId, LOGISTICS_PREFIX, "RESOLVED")) {
+            if (!discrepancies.containsKey(alert.getFingerprint())) {
+                alert.setStatus("RESOLVED");
+                alert.setUpdatedAt(now);
+                dirtyAlerts.add(alert);
+                newActions.add(action(alert.getId(), "RESOLVED", "Chứng từ và vận chuyển đã khớp."));
+            }
+        }
+        if (!dirtyAlerts.isEmpty()) {
+            alerts.saveAllAndFlush(dirtyAlerts);
+            if (!newActions.isEmpty()) actions.saveAll(newActions);
+            for (var opened : openedEvents) events.publishEvent(opened);
+            events.publishEvent(new Changed(warehouseId, "ALERTS"));
+        }
+    }
+
     private void syncAlert(
             UUID warehouseId,
             String fingerprint,
