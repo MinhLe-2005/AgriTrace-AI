@@ -118,7 +118,7 @@ export function DeliveryCustomerChatPanel({
               <p className="text-[11px] text-gray-500">
                 {isAdminChannel
                   ? `Riêng tư Giao hàng & Admin · Đơn #${orderCode}`
-                  : `Kênh 2 người Giao hàng & Khách · Đơn #${orderCode}`} · {connected ? "Trực tuyến" : "Đang kết nối"}
+                  : `Trao đổi trực tiếp với Khách hàng · Đơn #${orderCode}`} · {connected ? "Trực tuyến" : "Đang kết nối"}
               </p>
             </div>
           </div>

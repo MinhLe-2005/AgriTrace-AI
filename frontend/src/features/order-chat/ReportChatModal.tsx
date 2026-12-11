@@ -251,7 +251,7 @@ export function ReportChatModal({
         <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-900">
           <ShieldAlert size={14} className="shrink-0 mt-0.5 text-amber-700" />
           <span>
-            Cuộc chat gốc vẫn giữ riêng tư <strong>chỉ 2 người</strong>. Admin chỉ xem được đoạn trích dẫn khi bạn chủ động gửi báo cáo này.
+            Nội dung cuộc trò chuyện gốc vẫn được giữ <strong>riêng tư</strong> giữa hai bên. Admin chỉ xem được đoạn trích dẫn khi bạn chủ động gửi báo cáo này.
           </span>
         </div>
 
