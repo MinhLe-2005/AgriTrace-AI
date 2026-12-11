@@ -53,6 +53,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { QuickBuyModal } from "@/components/cart/quick-buy-modal";
+import { StockOverflowModal, type StockOverflowPrompt } from "@/components/cart/stock-overflow-modal";
 import { FarmProfileModal } from "@/components/farm/farm-profile-modal";
 import { useEffect, useState, useMemo, Suspense } from "react";
 import {
@@ -137,7 +138,8 @@ function ProductsContent() {
   const detailParam = searchParams.get("detail") || searchParams.get("product") || searchParams.get("batch") || "";
   const triggerParam = searchParams.get("t") || "";
 
-  const { addItem } = useCartStore();
+  const { items: cartItems, addItem } = useCartStore();
+  const [stockOverflowPrompt, setStockOverflowPrompt] = useState<StockOverflowPrompt | null>(null);
   const { user } = useAuthStore();
   const { items: wishlistItems, syncUser: syncWishlistUser, toggleFavorite } = useWishlistStore();
   // Đăng ký theo `campaigns` để danh sách giá được tính lại khi sự kiện tải xong
@@ -563,6 +565,41 @@ function ProductsContent() {
       toast.error("Sản phẩm hiện đã hết hàng trong kho!");
       return;
     }
+    const inCartQty = cartItems.find((item) => item.id === p.id)?.qty ?? 0;
+    const remainingToAdd = Math.max(0, p.stockLeft - inCartQty);
+    if (inCartQty + qty > p.stockLeft) {
+      setStockOverflowPrompt({
+        productName: p.name,
+        unit: p.unit || "kg",
+        requestedQty: inCartQty + qty,
+        availableQty: remainingToAdd,
+        onBuyRemaining: () => {
+          if (remainingToAdd > 0) {
+            addItem(
+              {
+                id: p.id,
+                name: p.name,
+                price: p.price,
+                unit: p.unit,
+                farm: p.farm || p.origin,
+                cert: p.cert,
+                batchCode: p.batchCode,
+                image: p.image,
+              },
+              remainingToAdd
+            );
+            toast.success(`Đã thêm toàn bộ ${remainingToAdd} ${p.unit || "kg"} còn lại của "${p.name}" vào giỏ hàng!`);
+          }
+          setStockOverflowPrompt(null);
+          setSelectedProduct(null);
+        },
+        onCancelSwitch: () => {
+          setStockOverflowPrompt(null);
+          setSelectedProduct(null);
+        },
+      });
+      return;
+    }
     addItem(
       {
         id: p.id,
@@ -582,6 +619,25 @@ function ProductsContent() {
   function handleBuyNow(p: ApiProduct, qty = 1) {
     if (p.stockLeft <= 0) {
       toast.error("Sản phẩm hiện đã hết hàng trong kho!");
+      return;
+    }
+    if (qty > p.stockLeft) {
+      setStockOverflowPrompt({
+        productName: p.name,
+        unit: p.unit || "kg",
+        requestedQty: qty,
+        availableQty: p.stockLeft,
+        onBuyRemaining: () => {
+          setStockOverflowPrompt(null);
+          setQuickBuyProduct(p);
+          setQuickBuyQty(p.stockLeft);
+          setSelectedProduct(null);
+        },
+        onCancelSwitch: () => {
+          setStockOverflowPrompt(null);
+          setSelectedProduct(null);
+        },
+      });
       return;
     }
     setQuickBuyProduct(p);
@@ -1613,7 +1669,27 @@ function ProductsContent() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => setModalQty(modalQty + 1)}
+                          onClick={() => {
+                            const nextQty = modalQty + 1;
+                            if (selectedProduct.stockLeft > 0 && nextQty > selectedProduct.stockLeft) {
+                              setStockOverflowPrompt({
+                                productName: selectedProduct.name,
+                                unit: selectedProduct.unit || "kg",
+                                requestedQty: nextQty,
+                                availableQty: selectedProduct.stockLeft,
+                                onBuyRemaining: () => {
+                                  setModalQty(selectedProduct.stockLeft);
+                                  setStockOverflowPrompt(null);
+                                },
+                                onCancelSwitch: () => {
+                                  setStockOverflowPrompt(null);
+                                  setSelectedProduct(null);
+                                },
+                              });
+                              return;
+                            }
+                            setModalQty(nextQty);
+                          }}
                           className="w-9 h-9 flex items-center justify-center hover:bg-gray-100 text-gray-700 font-bold transition-colors cursor-pointer"
                         >
                           +
@@ -2293,6 +2369,11 @@ function ProductsContent() {
       <FarmProfileModal
         farmName={selectedFarmName}
         onClose={() => setSelectedFarmName(null)}
+      />
+
+      <StockOverflowModal
+        prompt={stockOverflowPrompt}
+        onClose={() => setStockOverflowPrompt(null)}
       />
     </div>
   );

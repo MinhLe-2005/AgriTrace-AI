@@ -41,6 +41,7 @@ import {
   PAYMENT_HOLD_SECONDS,
 } from "@/lib/payment-hold";
 import { catalogService } from "@/services/catalog.service";
+import { StockOverflowModal, type StockOverflowPrompt } from "@/components/cart/stock-overflow-modal";
 import { loyaltyService } from "@/services/loyalty.service";
 import { calculateAgriClubPoints } from "@/lib/loyalty-points";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
@@ -91,9 +92,21 @@ function CartContent() {
   const { addresses, syncUser: syncAddressBook, addAddress } = useAddressBookStore();
   const { addNotification } = useNotificationStore();
   const [hasMounted, setHasMounted] = useState(false);
+  const [stockById, setStockById] = useState<Record<string, number>>({});
+  const [stockOverflowPrompt, setStockOverflowPrompt] = useState<StockOverflowPrompt | null>(null);
 
   useEffect(() => {
     setHasMounted(true);
+    catalogService
+      .getProducts()
+      .then((list) => {
+        const map: Record<string, number> = {};
+        for (const p of list || []) {
+          map[p.id] = p.stockLeft ?? 0;
+        }
+        setStockById(map);
+      })
+      .catch(() => {});
   }, []);
 
   // Sync isolated cart & address book whenever logged in user changes or logs out
@@ -393,6 +406,43 @@ function CartContent() {
   }
 
   async function handleFinalSubmitOrder() {
+    // Kiểm tra tồn kho thực tế trước khi tạo đơn hàng
+    try {
+      const freshList = await catalogService.getProducts();
+      const freshMap: Record<string, number> = {};
+      for (const p of freshList || []) {
+        freshMap[p.id] = p.stockLeft ?? 0;
+      }
+      setStockById(freshMap);
+      const overflowItem = items.find((it) => freshMap[it.id] !== undefined && it.qty > freshMap[it.id]);
+      if (overflowItem) {
+        const available = Math.max(0, freshMap[overflowItem.id] ?? 0);
+        setStockOverflowPrompt({
+          productName: overflowItem.name,
+          unit: overflowItem.unit || "kg",
+          requestedQty: overflowItem.qty,
+          availableQty: available,
+          onBuyRemaining: () => {
+            if (available > 0) {
+              updateQty(overflowItem.id, available - overflowItem.qty);
+            } else {
+              removeItem(overflowItem.id);
+            }
+            setStockOverflowPrompt(null);
+            setCurrentStep(1);
+          },
+          onCancelSwitch: () => {
+            removeItem(overflowItem.id);
+            setStockOverflowPrompt(null);
+            router.push("/products");
+          },
+        });
+        return;
+      }
+    } catch {
+      // Nếu không tải được danh sách tồn kho mới, backend vẫn kiểm tra lần cuối khi tạo đơn
+    }
+
     try {
       const appliedVouchers = [
         selectedDiscountVoucher ? `${selectedDiscountVoucher.code} (-${selectedDiscountVoucher.discount.toLocaleString("vi-VN")}đ)` : null,
@@ -733,7 +783,33 @@ function CartContent() {
                               {it.qty}
                             </span>
                             <button
-                              onClick={() => updateQty(it.id, 1)}
+                              onClick={() => {
+                                const liveStock = stockById[it.id];
+                                if (liveStock !== undefined && it.qty + 1 > liveStock) {
+                                  const available = Math.max(0, liveStock);
+                                  setStockOverflowPrompt({
+                                    productName: it.name,
+                                    unit: it.unit || "kg",
+                                    requestedQty: it.qty + 1,
+                                    availableQty: available,
+                                    onBuyRemaining: () => {
+                                      if (available > 0) {
+                                        updateQty(it.id, available - it.qty);
+                                      } else {
+                                        removeItem(it.id);
+                                      }
+                                      setStockOverflowPrompt(null);
+                                    },
+                                    onCancelSwitch: () => {
+                                      removeItem(it.id);
+                                      setStockOverflowPrompt(null);
+                                      router.push("/products");
+                                    },
+                                  });
+                                  return;
+                                }
+                                updateQty(it.id, 1);
+                              }}
                               className="w-7 h-7 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-gray-600 hover:text-emerald-700 transition-colors"
                             >
                               <Plus size={13} />
@@ -1549,6 +1625,11 @@ function CartContent() {
           </div>
         )}
       </div>
+
+      <StockOverflowModal
+        prompt={stockOverflowPrompt}
+        onClose={() => setStockOverflowPrompt(null)}
+      />
     </div>
   );
 }
