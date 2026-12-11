@@ -17,6 +17,7 @@ export type StockFilterMode = "ALL" | "EXPIRING" | "HELD";
 
 interface Props {
   warehouseName?: string;
+  canOperate?: boolean;
   rows: Balance[];
   hasNext?: boolean;
   stockLoaded: boolean;
@@ -40,6 +41,7 @@ interface Props {
 
 export function WarehouseStockTab({
   warehouseName,
+  canOperate = true,
   rows,
   hasNext,
   stockLoaded,
@@ -267,14 +269,16 @@ export function WarehouseStockTab({
             </td>
             <td>
               <span>{b.held ? "Cách ly" : "Chưa cách ly"}</span>
-              <Button
-                className="ml-2 whitespace-nowrap"
-                size="sm"
-                variant="secondary"
-                onClick={() => onInspect(b)}
-              >
-                {b.held ? "Giải phóng" : "Cách ly"}
-              </Button>
+              {canOperate && (
+                <Button
+                  className="ml-2 whitespace-nowrap"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => onInspect(b)}
+                >
+                  {b.held ? "Giải phóng" : "Cách ly"}
+                </Button>
+              )}
             </td>
           </tr>
         ))}

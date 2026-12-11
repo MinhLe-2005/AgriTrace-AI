@@ -264,4 +264,63 @@ class WarehouseAccessRbacTest {
         mvc.perform(get("/api/v1/warehouses/" + WH_B + "/locations").with(admin))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void warehouseListIsFilteredToAssignedScopeAndUnassignedStaffAreStrictlyDenied()
+            throws Exception {
+        WarehouseResponse respA =
+                new WarehouseResponse(
+                        WH_A,
+                        "Kho A",
+                        "HCM",
+                        null,
+                        new BigDecimal("10.00"),
+                        new BigDecimal("4.0"),
+                        new BigDecimal("85.0"),
+                        true,
+                        Instant.now());
+        WarehouseResponse respB =
+                new WarehouseResponse(
+                        WH_B,
+                        "Kho B",
+                        "HN",
+                        null,
+                        new BigDecimal("10.00"),
+                        new BigDecimal("4.0"),
+                        new BigDecimal("85.0"),
+                        true,
+                        Instant.now());
+        when(warehouseService.getAll()).thenReturn(List.of(respA, respB));
+
+        // Scoped operator only sees WH_A in GET /api/v1/warehouses
+        mvc.perform(get("/api/v1/warehouses").with(user("op-a@agritrace.vn").roles("WAREHOUSE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].id").value(WH_A.toString()));
+
+        // Admin sees all warehouses
+        mvc.perform(get("/api/v1/warehouses").with(user("admin@agritrace.vn").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+
+        // Unassigned staff member sees empty list and is denied 403 on any warehouse
+        User unassigned =
+                User.builder()
+                        .id(UUID.randomUUID())
+                        .email("new-staff@agritrace.vn")
+                        .fullName("Nhân viên mới")
+                        .active(true)
+                        .roles(Set.of(Role.builder().name(RoleName.WAREHOUSE).build()))
+                        .build();
+        when(users.findByEmailIgnoreCase("new-staff@agritrace.vn"))
+                .thenReturn(Optional.of(unassigned));
+        when(assignments.findByUserId(unassigned.getId())).thenReturn(List.of());
+
+        var newStaff = user("new-staff@agritrace.vn").roles("WAREHOUSE");
+        mvc.perform(get("/api/v1/warehouses").with(newStaff))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get("/api/v1/warehouses/" + WH_A + "/locations").with(newStaff))
+                .andExpect(status().isForbidden());
+    }
 }

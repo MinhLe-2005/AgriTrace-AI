@@ -2,19 +2,23 @@ package com.example.myfullstackapp.controller;
 
 import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.warehouse.*;
+import com.example.myfullstackapp.service.WarehouseAccessService;
 import com.example.myfullstackapp.service.WarehouseService;
 
 import jakarta.validation.Valid;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -23,6 +27,9 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('WAREHOUSE', 'ADMIN')")
 public class WarehouseController {
     private final WarehouseService warehouseService;
+
+    @Autowired(required = false)
+    private WarehouseAccessService accessService;
 
     public record WarehouseDestination(
             UUID id,
@@ -54,8 +61,15 @@ public class WarehouseController {
     }
 
     @GetMapping
-    public ApiResponse<List<WarehouseResponse>> getAll() {
-        return ApiResponse.ok("Warehouses retrieved", warehouseService.getAll());
+    public ApiResponse<List<WarehouseResponse>> getAll(Authentication auth) {
+        List<WarehouseResponse> list = warehouseService.getAll();
+        if (accessService != null && auth != null) {
+            Set<UUID> allowed = accessService.scopedWarehouseIds(auth).orElse(null);
+            if (allowed != null) {
+                list = list.stream().filter(w -> allowed.contains(w.id())).toList();
+            }
+        }
+        return ApiResponse.ok("Warehouses retrieved", list);
     }
 
     @GetMapping("/{id}")

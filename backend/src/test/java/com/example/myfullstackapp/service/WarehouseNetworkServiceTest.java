@@ -113,6 +113,10 @@ class WarehouseNetworkServiceTest {
         assertEquals(1, filtered.totalWarehouses());
         assertEquals("KHO-HCM01", filtered.warehouses().getFirst().code());
         assertEquals(0, new BigDecimal("25.0").compareTo(filtered.networkOccupancyPercent()));
+
+        var scoped = service.overview(null, Set.of(highland.getId()));
+        assertEquals(1, scoped.totalWarehouses());
+        assertEquals("KHO-DL01", scoped.warehouses().getFirst().code());
     }
 
     @Test

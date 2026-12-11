@@ -42,6 +42,8 @@ interface WarehouseZonesSectionProps {
   zones: WarehouseZone[];
   locations: StorageLocation[];
   heatmapCells: HeatmapCell[];
+  canOperate?: boolean;
+  canManage?: boolean;
   onEditWarehouse: () => void;
   onToggleWarehouseStatus: () => void;
   onCreateZone: () => void;
@@ -58,6 +60,8 @@ export function WarehouseZonesSection({
   zones,
   locations,
   heatmapCells,
+  canOperate = true,
+  canManage = true,
   onEditWarehouse,
   onToggleWarehouseStatus,
   onCreateZone,
@@ -122,25 +126,27 @@ export function WarehouseZonesSection({
                 </span>
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="secondary" onClick={onEditWarehouse} className="rounded-xl">
-                <Edit3 size={14} className="mr-1.5" />
-                Sửa kho
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={onToggleWarehouseStatus}
-                className={`rounded-xl ${
-                  warehouse.active
-                    ? "text-rose-700 border-rose-200 hover:bg-rose-50"
-                    : "text-emerald-700 border-emerald-200 hover:bg-emerald-50"
-                }`}
-              >
-                <Power size={14} className="mr-1.5" />
-                {warehouse.active ? "Ngừng hoạt động" : "Kích hoạt lại"}
-              </Button>
-            </div>
+            {canManage && (
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={onEditWarehouse} className="rounded-xl">
+                  <Edit3 size={14} className="mr-1.5" />
+                  Sửa kho
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={onToggleWarehouseStatus}
+                  className={`rounded-xl ${
+                    warehouse.active
+                      ? "text-rose-700 border-rose-200 hover:bg-rose-50"
+                      : "text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                  }`}
+                >
+                  <Power size={14} className="mr-1.5" />
+                  {warehouse.active ? "Ngừng hoạt động" : "Kích hoạt lại"}
+                </Button>
+              </div>
+            )}
           </div>
 
           {capacity && (
@@ -182,15 +188,17 @@ export function WarehouseZonesSection({
               Phân chia kho thành nhiều khu vực nhiệt độ / chức năng riêng (Khu Đông sâu, Khu Mát, KCS, Cách ly...) để quản lý kệ và giám sát chính xác.
             </p>
           </div>
-          <Button
-            size="sm"
-            onClick={onCreateZone}
-            disabled={!warehouse?.active}
-            className="bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl"
-          >
-            <Plus size={14} className="mr-1.5" />
-            Thêm khu vực (Zone)
-          </Button>
+          {canOperate && (
+            <Button
+              size="sm"
+              onClick={onCreateZone}
+              disabled={!warehouse?.active}
+              className="bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl"
+            >
+              <Plus size={14} className="mr-1.5" />
+              Thêm khu vực (Zone)
+            </Button>
+          )}
         </div>
 
         {zones.length === 0 ? (
@@ -202,14 +210,16 @@ export function WarehouseZonesSection({
             <p className="mt-1 text-xs text-stone-500 max-w-md mx-auto">
               Tạo các khu vực như Khu Mát Rau Lá (2–6°C), Khu Đông Sâu (-18°C), Khu Tiếp Nhận KCS để gom nhóm các kệ và áp ngưỡng nhiệt độ riêng cho từng khu.
             </p>
-            <Button
-              size="sm"
-              onClick={onCreateZone}
-              disabled={!warehouse?.active}
-              className="mt-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl"
-            >
-              <Plus size={14} className="mr-1" /> Tạo khu vực đầu tiên
-            </Button>
+            {canOperate && (
+              <Button
+                size="sm"
+                onClick={onCreateZone}
+                disabled={!warehouse?.active}
+                className="mt-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl"
+              >
+                <Plus size={14} className="mr-1" /> Tạo khu vực đầu tiên
+              </Button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -287,34 +297,36 @@ export function WarehouseZonesSection({
                   >
                     {selectedZoneFilter === z.id ? "Hiện tất cả kệ" : `Lọc ${z.locationCount} kệ`}
                   </button>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!warehouse?.active || !z.active}
-                      onClick={() => onCreateLocation(z.id)}
-                      className="h-7 px-2 text-[11px] rounded-lg"
-                    >
-                      + Kệ
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!warehouse?.active}
-                      onClick={() => onEditZone(z)}
-                      className="h-7 px-2 text-[11px] rounded-lg"
-                    >
-                      Sửa
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => onToggleZoneStatus(z)}
-                      className="h-7 px-2 text-[11px] rounded-lg"
-                    >
-                      {z.active ? "Ngừng" : "Bật"}
-                    </Button>
-                  </div>
+                  {canOperate && (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!warehouse?.active || !z.active}
+                        onClick={() => onCreateLocation(z.id)}
+                        className="h-7 px-2 text-[11px] rounded-lg"
+                      >
+                        + Kệ
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!warehouse?.active}
+                        onClick={() => onEditZone(z)}
+                        className="h-7 px-2 text-[11px] rounded-lg"
+                      >
+                        Sửa
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => onToggleZoneStatus(z)}
+                        className="h-7 px-2 text-[11px] rounded-lg"
+                      >
+                        {z.active ? "Ngừng" : "Bật"}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -343,21 +355,23 @@ export function WarehouseZonesSection({
               <option value="UNASSIGNED">Chưa gắn khu vực</option>
             </select>
           </div>
-          <Button
-            size="sm"
-            onClick={() =>
-              onCreateLocation(
-                selectedZoneFilter !== "ALL" && selectedZoneFilter !== "UNASSIGNED"
-                  ? selectedZoneFilter
-                  : undefined
-              )
-            }
-            disabled={!warehouse?.active}
-            className="bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl"
-          >
-            <Plus size={14} className="mr-1.5" />
-            Thêm vị trí / kệ
-          </Button>
+          {canOperate && (
+            <Button
+              size="sm"
+              onClick={() =>
+                onCreateLocation(
+                  selectedZoneFilter !== "ALL" && selectedZoneFilter !== "UNASSIGNED"
+                    ? selectedZoneFilter
+                    : undefined
+                )
+              }
+              disabled={!warehouse?.active}
+              className="bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl"
+            >
+              <Plus size={14} className="mr-1.5" />
+              Thêm vị trí / kệ
+            </Button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -432,25 +446,29 @@ export function WarehouseZonesSection({
                       </span>
                     </td>
                     <td className="py-2.5 pl-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={!warehouse?.active}
-                          onClick={() => onEditLocation(loc)}
-                          className="h-7 px-2.5 text-xs rounded-lg"
-                        >
-                          Sửa
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => onToggleLocationStatus(loc)}
-                          className="h-7 px-2.5 text-xs rounded-lg"
-                        >
-                          {loc.active ? "Ngừng" : "Bật"}
-                        </Button>
-                      </div>
+                      {canOperate ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={!warehouse?.active}
+                            onClick={() => onEditLocation(loc)}
+                            className="h-7 px-2.5 text-xs rounded-lg"
+                          >
+                            Sửa
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onToggleLocationStatus(loc)}
+                            className="h-7 px-2.5 text-xs rounded-lg"
+                          >
+                            {loc.active ? "Ngừng" : "Bật"}
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-stone-400">Chỉ xem</span>
+                      )}
                     </td>
                   </tr>
                 );

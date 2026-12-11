@@ -30,8 +30,8 @@ public class WarehouseAccessService {
     private final WarehouseRepository warehouses;
     private final UserRepository users;
 
-    @Value("${warehouse.rbac.strict-unassigned-deny:false}")
-    private boolean strictUnassignedDeny = false;
+    @Value("${warehouse.rbac.strict-unassigned-deny:true}")
+    private boolean strictUnassignedDeny = true;
 
     void setStrictUnassignedDeny(boolean strictUnassignedDeny) {
         this.strictUnassignedDeny = strictUnassignedDeny;
@@ -43,6 +43,27 @@ public class WarehouseAccessService {
 
     public boolean isWarehouseStaff(Authentication auth) {
         return hasAuthority(auth, "ROLE_WAREHOUSE");
+    }
+
+    /**
+     * Returns {@link Optional#empty()} when the caller has unrestricted network visibility
+     * (e.g. ADMIN or legacy fallback mode), or a bounded set of permitted warehouse IDs when
+     * warehouse-scoped RBAC applies.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Set<UUID>> scopedWarehouseIds(Authentication auth) {
+        if (auth == null || isAdmin(auth)) {
+            return Optional.empty();
+        }
+        User user = resolveUser(auth).orElse(null);
+        if (user == null) {
+            return strictUnassignedDeny ? Optional.of(Set.of()) : Optional.empty();
+        }
+        Map<UUID, AccessRole> effective = effectiveGrants(user);
+        if (effective.isEmpty()) {
+            return strictUnassignedDeny ? Optional.of(Set.of()) : Optional.empty();
+        }
+        return Optional.of(Collections.unmodifiableSet(effective.keySet()));
     }
 
     @Transactional(readOnly = true)

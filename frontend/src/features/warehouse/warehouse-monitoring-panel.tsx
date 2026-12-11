@@ -458,11 +458,13 @@ export function WarehouseMonitoringPanel({
   zones = [],
   locations,
   liveStatus,
+  canOperate = true,
 }: {
   warehouseId: string;
   zones?: WarehouseZone[];
   locations: StorageLocation[];
   liveStatus: WarehouseLiveStatus;
+  canOperate?: boolean;
 }) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false),
@@ -581,38 +583,45 @@ export function WarehouseMonitoringPanel({
         </div>
         <WarehouseLiveBadge status={liveStatus} />
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          disabled={busy}
-          onClick={() =>
-            run(
-              () => service.evaluate(warehouseId),
-              "Đã đánh giá quy tắc giám sát."
-            )
-          }
-        >
-          Đánh giá ngay
-        </Button>
-        <Button variant="secondary" onClick={() => setModal("device")}>
-          Thêm cảm biến
-        </Button>
-        <Button
-          variant="secondary"
-          onClick={() => {
-            setEditingRule(undefined);
-            setModal("rule");
-          }}
-        >
-          Thêm quy tắc
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={!settings.data}
-          onClick={() => setModal("settings")}
-        >
-          Tín hiệu & thông báo
-        </Button>
-      </div>
+      {canOperate ? (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            disabled={busy}
+            onClick={() =>
+              run(
+                () => service.evaluate(warehouseId),
+                "Đã đánh giá quy tắc giám sát."
+              )
+            }
+          >
+            Đánh giá ngay
+          </Button>
+          <Button variant="secondary" onClick={() => setModal("device")}>
+            Thêm cảm biến
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setEditingRule(undefined);
+              setModal("rule");
+            }}
+          >
+            Thêm quy tắc
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!settings.data}
+            onClick={() => setModal("settings")}
+          >
+            Tín hiệu & thông báo
+          </Button>
+        </div>
+      ) : (
+        <p className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
+          Chế độ chỉ xem (VIEWER): bạn có thể theo dõi số đo, biểu đồ và lịch sử
+          cảnh báo nhưng không thể chỉnh sửa cảm biến hay quy tắc.
+        </p>
+      )}
       <ErrorNotice error={settings.error} />
       <ErrorNotice error={devices.error} />
       <ErrorNotice error={latest.error} />
@@ -663,9 +672,9 @@ export function WarehouseMonitoringPanel({
                         : "border-emerald-200 bg-emerald-50/70")
                 }
               >
-                <div className="flex justify-between gap-2">
-                  <h3 className="font-semibold">{device.name}</h3>
-                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-[#166534]">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="min-w-0 font-semibold">{device.name}</h3>
+                  <span className="shrink-0 whitespace-nowrap rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-[#166534]">
                     Thiết bị đăng ký
                   </span>
                 </div>
@@ -691,22 +700,24 @@ export function WarehouseMonitoringPanel({
                   <br />
                   Nhận: {formatTime(reading?.receivedAt)}
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setSample(device)}
-                  >
-                    Ghi nhận số đo
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setDisable(device)}
-                  >
-                    Ngừng thiết bị
-                  </Button>
-                </div>
+                {canOperate && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setSample(device)}
+                    >
+                      Ghi nhận số đo
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setDisable(device)}
+                    >
+                      Ngừng thiết bị
+                    </Button>
+                  </div>
+                )}
               </article>
             );
           })}
@@ -765,16 +776,18 @@ export function WarehouseMonitoringPanel({
               >
                 Lịch sử
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setEditingRule(rule);
-                  setModal("rule");
-                }}
-              >
-                Sửa quy tắc
-              </Button>
+              {canOperate && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setEditingRule(rule);
+                    setModal("rule");
+                  }}
+                >
+                  Sửa quy tắc
+                </Button>
+              )}
             </div>
           </article>
         ))}

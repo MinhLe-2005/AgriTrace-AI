@@ -35,6 +35,19 @@ public class BatchWarehouseTraceQuery {
                         min(occurred_at) FILTER (WHERE type IN ('INBOUND','TRANSFER_IN')) AS first_receipt,
                         max(occurred_at) AS last_change
                     FROM wh_stock_movements WHERE lot_id IN (SELECT id FROM lot_ids) GROUP BY warehouse_id
+                ), lot_locations AS (
+                    SELECT DISTINCT warehouse_id, location_id
+                    FROM wh_stock_movements
+                    WHERE lot_id IN (SELECT id FROM lot_ids) AND location_id IS NOT NULL
+                    UNION
+                    SELECT DISTINCT warehouse_id, location_id
+                    FROM wh_stock_balances
+                    WHERE lot_id IN (SELECT id FROM lot_ids) AND location_id IS NOT NULL
+                ), lot_zones AS (
+                    SELECT DISTINCT sl.warehouse_id, sl.zone_id
+                    FROM lot_locations ll
+                    JOIN storage_locations sl ON sl.id = ll.location_id
+                    WHERE sl.zone_id IS NOT NULL
                 )
                 SELECT w.id, w.name, w.location, w.temp_target_c::double precision AS temp_target_c, s.first_receipt,
                        coalesce(b.on_hand, 0) AS quantity, r.temperature, r.humidity, r.recorded_at, r.simulated
@@ -43,10 +56,24 @@ public class BatchWarehouseTraceQuery {
                 LEFT JOIN LATERAL (
                     SELECT sr.temperature, sr.humidity, sr.recorded_at, false AS simulated
                     FROM wh_sensor_readings sr JOIN wh_sensor_devices dev ON dev.id = sr.device_id
-                    WHERE sr.warehouse_id = w.id AND sr.location_id IS NULL
+                    WHERE sr.warehouse_id = w.id
                       AND sr.recorded_at >= s.first_receipt
                       AND sr.recorded_at <= CASE WHEN coalesce(b.on_hand, 0) > 0 THEN now() ELSE s.last_change END
-                    ORDER BY sr.recorded_at DESC, sr.received_at DESC, sr.id LIMIT 1
+                      AND (
+                          sr.location_id IN (SELECT location_id FROM lot_locations WHERE warehouse_id = w.id)
+                          OR (sr.location_id IS NULL AND coalesce(sr.zone_id, dev.zone_id) IN (SELECT zone_id FROM lot_zones WHERE warehouse_id = w.id))
+                          OR (sr.location_id IS NULL AND coalesce(sr.zone_id, dev.zone_id) IS NULL)
+                      )
+                    ORDER BY
+                        CASE
+                            WHEN sr.location_id IS NOT NULL THEN 1
+                            WHEN coalesce(sr.zone_id, dev.zone_id) IS NOT NULL THEN 2
+                            ELSE 3
+                        END,
+                        sr.recorded_at DESC,
+                        sr.received_at DESC,
+                        sr.id
+                    LIMIT 1
                 ) r ON true
                 WHERE s.first_receipt IS NOT NULL ORDER BY s.first_receipt, w.id
                 """, Map.of("code", code), (rs, row) -> {

@@ -982,21 +982,17 @@ export function WarehouseManager() {
             <RefreshCw size={14} className={enabled && activeQuery.isFetching ? "animate-spin" : ""} />
             Tải lại
           </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!canCreateWarehouse}
-            title={
-              !canCreateWarehouse
-                ? "Chỉ ADMIN hoặc MANAGER mới có quyền tạo kho mới"
-                : undefined
-            }
-            className="border-0 bg-white text-[#16261E] shadow-xs hover:bg-amber-50 disabled:opacity-50"
-            onClick={() => editWarehouse()}
-          >
-            <Plus size={14} />
-            Tạo kho
-          </Button>
+          {canCreateWarehouse && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="border-0 bg-white text-[#16261E] shadow-xs hover:bg-amber-50"
+              onClick={() => editWarehouse()}
+            >
+              <Plus size={14} />
+              Tạo kho
+            </Button>
+          )}
         </div>
       </header>
       <ErrorNotice error={warehouses.error} />
@@ -1281,6 +1277,7 @@ export function WarehouseManager() {
                   zones={zones.data ?? []}
                   locations={locations.data ?? []}
                   liveStatus={liveStatus}
+                  canOperate={canOperateWarehouse}
                 />
               )}
             </div>
@@ -1421,6 +1418,8 @@ export function WarehouseManager() {
                 zones={zones.data ?? []}
                 locations={locations.data ?? []}
                 heatmapCells={heatmapSummary.data?.cells ?? []}
+                canOperate={canOperateWarehouse}
+                canManage={canManageWarehouse}
                 onEditWarehouse={() => warehouse && editWarehouse(warehouse)}
                 onToggleWarehouseStatus={() =>
                   warehouse && requestToggleWarehouseStatus(warehouse)
@@ -1436,36 +1435,38 @@ export function WarehouseManager() {
               />
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
                 <h2 className="font-semibold">Quy đổi trọng lượng sản phẩm</h2>
-                <Button
-                  variant="secondary"
-                  onClick={() =>
-                    setAction({
-                      title: "Khai báo trọng lượng đo thực tế",
-                      fields: [
-                        {
-                          name: "productId",
-                          label: "Tên sản phẩm đúng theo đơn hàng",
-                        },
-                        { name: "unit", label: "Đơn vị đóng gói (bó, hộp…)" },
-                        {
-                          name: "kgPerUnit",
-                          label: "Kg trên mỗi đơn vị",
-                          type: "number",
-                          min: 0.000001,
-                          step: 0.000001,
-                        },
-                      ],
-                      submit: (data) =>
-                        service.saveConversion(id, {
-                          productId: str(data, "productId"),
-                          unit: str(data, "unit"),
-                          kgPerUnit: num(data, "kgPerUnit"),
-                        }),
-                    })
-                  }
-                >
-                  Khai báo quy đổi
-                </Button>
+                {canOperateWarehouse && (
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      setAction({
+                        title: "Khai báo trọng lượng đo thực tế",
+                        fields: [
+                          {
+                            name: "productId",
+                            label: "Tên sản phẩm đúng theo đơn hàng",
+                          },
+                          { name: "unit", label: "Đơn vị đóng gói (bó, hộp…)" },
+                          {
+                            name: "kgPerUnit",
+                            label: "Kg trên mỗi đơn vị",
+                            type: "number",
+                            min: 0.000001,
+                            step: 0.000001,
+                          },
+                        ],
+                        submit: (data) =>
+                          service.saveConversion(id, {
+                            productId: str(data, "productId"),
+                            unit: str(data, "unit"),
+                            kgPerUnit: num(data, "kgPerUnit"),
+                          }),
+                      })
+                    }
+                  >
+                    Khai báo quy đổi
+                  </Button>
+                )}
               </div>
               <p className="text-sm text-slate-500">
                 Kg, g và tấn được quy đổi sẵn. Với bó/hộp, nhập trọng lượng đã
@@ -1497,6 +1498,7 @@ export function WarehouseManager() {
           {tab === "Tồn kho & Kiểm định" && (
             <WarehouseStockTab
               warehouseName={warehouse?.name}
+              canOperate={canOperateWarehouse}
               rows={stock.data?.rows ?? []}
               hasNext={stock.data?.hasNext}
               stockLoaded={stock.isSuccess}

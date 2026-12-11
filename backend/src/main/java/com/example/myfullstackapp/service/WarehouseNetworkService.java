@@ -49,6 +49,12 @@ public class WarehouseNetworkService {
 
     @Transactional(readOnly = true)
     public NetworkOverviewResponse overview(String regionFilter) {
+        return overview(regionFilter, null);
+    }
+
+    @Transactional(readOnly = true)
+    public NetworkOverviewResponse overview(
+            String regionFilter, Set<UUID> allowedWarehouseIds) {
         var allWarehouses = warehouses.findAll(Sort.by("region", "name", "id"));
         LocalDate today = InventoryService.today();
         Instant now = Instant.now();
@@ -57,6 +63,9 @@ public class WarehouseNetworkService {
 
         List<Warehouse> filteredWarehouses = new ArrayList<>();
         for (var w : allWarehouses) {
+            if (allowedWarehouseIds != null && !allowedWarehouseIds.contains(w.getId())) {
+                continue;
+            }
             String region =
                     w.getRegion() == null || w.getRegion().isBlank()
                             ? "CHUA_PHAN_VUNG"
@@ -287,6 +296,16 @@ public class WarehouseNetworkService {
     @Transactional(readOnly = true)
     public List<NetworkStockItem> searchNetworkInventory(
             String query, String regionFilter, UUID warehouseId, String zoneTypeFilter) {
+        return searchNetworkInventory(query, regionFilter, warehouseId, zoneTypeFilter, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<NetworkStockItem> searchNetworkInventory(
+            String query,
+            String regionFilter,
+            UUID warehouseId,
+            String zoneTypeFilter,
+            Set<UUID> allowedWarehouseIds) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         String regionNorm =
                 regionFilter == null || regionFilter.isBlank() ? null : regionFilter.trim();
@@ -302,6 +321,9 @@ public class WarehouseNetworkService {
 
         List<Warehouse> matchedWarehouses = new ArrayList<>();
         for (var w : allWarehouses) {
+            if (allowedWarehouseIds != null && !allowedWarehouseIds.contains(w.getId())) {
+                continue;
+            }
             String region =
                     w.getRegion() == null || w.getRegion().isBlank()
                             ? "CHUA_PHAN_VUNG"
