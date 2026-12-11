@@ -37,7 +37,8 @@ public class ReviewController {
 
     @GetMapping("/product/{productName}")
     public ApiResponse<List<Review>> getProductReviews(@PathVariable String productName) {
-        return ApiResponse.ok("Lấy danh sách đánh giá thành công", reviewRepository.findByProductNameOrderByCreatedAtDesc(productName));
+        String clean = productName != null ? productName.trim() : "";
+        return ApiResponse.ok("Lấy danh sách đánh giá thành công", reviewRepository.findByProductNameIgnoreCaseOrderByCreatedAtDesc(clean));
     }
 
     @GetMapping("/all")
@@ -117,14 +118,14 @@ public class ReviewController {
         }
 
         List<Product> products = productRepository.findAll();
+        List<Review> allReviews = reviewRepository.findByProductNameIgnoreCaseOrderByCreatedAtDesc(cleanProductName);
+        double avg = allReviews.stream().mapToInt(Review::getRating).average().orElse(5.0);
+        double roundedAvg = Math.round(avg * 10.0) / 10.0;
         for (Product product : products) {
-            if (product.getName() != null && product.getName().equalsIgnoreCase(cleanProductName)) {
-                List<Review> allReviews = reviewRepository.findByProductNameOrderByCreatedAtDesc(product.getName());
-                double avg = allReviews.stream().mapToInt(Review::getRating).average().orElse(5.0);
-                product.setRating(Math.round(avg * 10.0) / 10.0);
+            if (product.getName() != null && product.getName().trim().equalsIgnoreCase(cleanProductName)) {
+                product.setRating(roundedAvg);
                 product.setReviews(allReviews.size());
                 productRepository.save(product);
-                break;
             }
         }
 
@@ -254,15 +255,16 @@ public class ReviewController {
         reviewRepository.delete(review);
 
         // Recalculate product rating & reviews
+        String cleanProdName = prodName != null ? prodName.trim() : "";
         List<Product> products = productRepository.findAll();
+        List<Review> remaining = reviewRepository.findByProductNameIgnoreCaseOrderByCreatedAtDesc(cleanProdName);
+        double avg = remaining.stream().mapToInt(Review::getRating).average().orElse(5.0);
+        double roundedAvg = Math.round(avg * 10.0) / 10.0;
         for (Product product : products) {
-            if (product.getName() != null && product.getName().equalsIgnoreCase(prodName)) {
-                List<Review> remaining = reviewRepository.findByProductNameOrderByCreatedAtDesc(prodName);
-                double avg = remaining.stream().mapToInt(Review::getRating).average().orElse(5.0);
-                product.setRating(Math.round(avg * 10.0) / 10.0);
+            if (product.getName() != null && product.getName().trim().equalsIgnoreCase(cleanProdName)) {
+                product.setRating(roundedAvg);
                 product.setReviews(remaining.size());
                 productRepository.save(product);
-                break;
             }
         }
 
