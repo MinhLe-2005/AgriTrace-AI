@@ -2,11 +2,10 @@ package com.example.myfullstackapp.dto.distributor;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-
-import jakarta.validation.constraints.Digits;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -18,7 +17,7 @@ public record CreateShipmentRequest(
         @NotBlank @Size(max = 128) String driverName,
         @Size(max = 32) String driverPhone,
         @NotBlank @Size(max = 64) String vehicleNumber,
-        @NotBlank @Size(max = 255) String origin,
+        @Size(max = 255) String origin,
         @Size(max = 255) String destination,
         @NotBlank @Size(max = 500) String productSummary,
         @Size(max = 64) String lotCode,
@@ -28,12 +27,22 @@ public record CreateShipmentRequest(
         @ValidShipmentTimestamp String estimatedArrival,
         @Email @Size(max = 254) String distributorEmail,
         UUID destinationWarehouseId,
-        @DecimalMin("0.001") @Digits(integer = 13, fraction = 3) BigDecimal plannedQuantityKg
+        @DecimalMin("0.001") @Digits(integer = 13, fraction = 3) BigDecimal plannedQuantityKg,
+        UUID originWarehouseId
 ) {
     public CreateShipmentRequest(String shipmentCode, List<String> orderCodes, String driverName,
             String driverPhone, String vehicleNumber, String origin, String destination, String productSummary,
             String lotCode, Double temperatureC, String dispatchTime, String estimatedArrival, String distributorEmail) {
         this(shipmentCode, orderCodes, driverName, driverPhone, vehicleNumber, origin, destination, productSummary,
-                lotCode, temperatureC, dispatchTime, estimatedArrival, distributorEmail, null, null);
+                lotCode, temperatureC, dispatchTime, estimatedArrival, distributorEmail, null, null, null);
+    }
+
+    public CreateShipmentRequest(String shipmentCode, List<String> orderCodes, String driverName,
+            String driverPhone, String vehicleNumber, String origin, String destination, String productSummary,
+            String lotCode, Double temperatureC, String dispatchTime, String estimatedArrival, String distributorEmail,
+            UUID destinationWarehouseId, BigDecimal plannedQuantityKg) {
+        this(shipmentCode, orderCodes, driverName, driverPhone, vehicleNumber, origin, destination, productSummary,
+                lotCode, temperatureC, dispatchTime, estimatedArrival, distributorEmail,
+                destinationWarehouseId, plannedQuantityKg, null);
     }
 }

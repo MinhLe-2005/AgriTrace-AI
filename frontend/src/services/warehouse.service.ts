@@ -2,10 +2,19 @@ import { api, unpack } from "@/lib/api";
 import type { ApiResponse } from "@/types/api";
 import type {
   Warehouse,
+  WarehouseDestination,
   WarehouseInput,
+  WarehouseCapacity,
+  WarehouseZone,
+  WarehouseZoneInput,
+  ManagerOption,
+  NetworkOverview,
+  NetworkStockItem,
+  ReconcileReport,
   StorageLocation,
   LocationInput,
   Balance,
+  ProductOption,
   LotSummary,
   DocumentType,
   WarehouseDocument,
@@ -21,6 +30,12 @@ import type {
   Movement,
   WarehouseDashboard,
   UnitConversion,
+  MyWarehouseAccess,
+  WarehouseStaffAssignment,
+  WarehouseStaffAssignmentInput,
+  DefectReport,
+  PickupShipment,
+  RejectOrderResult,
 } from "@/types/warehouse";
 
 async function get<T>(url: string, params?: object) {
@@ -32,12 +47,64 @@ async function post<T>(url: string, body?: object) {
 async function put<T>(url: string, body?: object) {
   return unpack((await api.put<ApiResponse<T>>(url, body)).data);
 }
+async function del(url: string) {
+  await api.delete(url);
+}
 
 const path = (id: string) => "/warehouses/" + id;
 
 export const warehouseService = {
   all: () => get<Warehouse[]>("/warehouses"),
-  destinations: () => get<Pick<Warehouse, "id" | "name" | "location">[]>("/warehouses/destinations"),
+  destinations: () => get<WarehouseDestination[]>("/warehouses/destinations"),
+  networkOverview: (region?: string) =>
+    get<NetworkOverview>(
+      "/warehouses/network/overview",
+      region ? { region } : undefined
+    ),
+  networkInventory: (params?: {
+    q?: string;
+    region?: string;
+    warehouseId?: string;
+    zoneType?: string;
+  }) => get<NetworkStockItem[]>("/warehouses/network/inventory", params),
+  managers: () => get<ManagerOption[]>("/warehouses/network/managers"),
+  myAccess: () => get<MyWarehouseAccess>("/warehouses/my-access"),
+  assignments: (id: string) =>
+    get<WarehouseStaffAssignment[]>(path(id) + "/assignments"),
+  upsertAssignment: (id: string, input: WarehouseStaffAssignmentInput) =>
+    put<WarehouseStaffAssignment>(path(id) + "/assignments", input),
+  removeAssignment: (id: string, userId: string) =>
+    del(path(id) + "/assignments/" + userId),
+  capacity: (id: string) => get<WarehouseCapacity>(path(id) + "/capacity"),
+  uploadDefectEvidence: async (id: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await api.post<
+      ApiResponse<{ id?: string; url: string; fileName: string; contentType: string; sizeBytes: number }>
+    >(path(id) + "/evidence-uploads", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    return unpack(res.data);
+  },
+  defectReports: (id: string) => get<DefectReport[]>(path(id) + "/defect-reports"),
+  pickupShipments: (id: string) => get<PickupShipment[]>(path(id) + "/pickup-shipments"),
+  rejectOrder: (id: string, reservationId: string, reason: string) =>
+    post<RejectOrderResult>(
+      path(id) + "/reservations/" + reservationId + "/reject-order",
+      { reason }
+    ),
+  resolveDefectReport: (id: string, lotCode: string, note: string) =>
+    post<DefectReport>(
+      path(id) + "/defect-reports/" + encodeURIComponent(lotCode) + "/resolve",
+      { note }
+    ),
+  zones: (id: string) => get<WarehouseZone[]>(path(id) + "/zones"),
+  saveZone: (id: string, input: WarehouseZoneInput, zoneId?: string) =>
+    zoneId
+      ? put<WarehouseZone>(path(id) + "/zones/" + zoneId, input)
+      : post<WarehouseZone>(path(id) + "/zones", input),
+  zoneStatus: (id: string, zoneId: string, active: boolean) =>
+    put<WarehouseZone>(path(id) + "/zones/" + zoneId + "/status", { active }),
   save: (input: WarehouseInput, id?: string) =>
     id
       ? put<Warehouse>(path(id), input)
@@ -81,11 +148,18 @@ export const warehouseService = {
       size,
     }),
   stockProducts: (id: string) => get<string[]>(path(id) + "/inventory/products"),
+  stockProductOptions: (id: string) =>
+    get<ProductOption[]>(path(id) + "/inventory/product-options"),
   stockLabels: (id: string, balanceIds: string[], lotIds: string[]) =>
-    post<{ balanceId: string; lotId: string; lotCode: string; productId: string }[]>(
-      path(id) + "/inventory/labels",
-      { balanceIds, lotIds }
-    ),
+    post<
+      {
+        balanceId: string;
+        lotId: string;
+        lotCode: string;
+        productId: string;
+        productName?: string;
+      }[]
+    >(path(id) + "/inventory/labels", { balanceIds, lotIds }),
   conversions: (id: string) =>
     get<UnitConversion[]>(path(id) + "/unit-conversions"),
   saveConversion: (
@@ -161,15 +235,7 @@ export const warehouseService = {
       path(id) + "/reservations/" + reservationId + "/reconcile"
     ),
   reconcileEndOfDay: (id: string) =>
-    post<{
-      warehouseId: string;
-      ledgerKg: number;
-      balanceKg: number;
-      diffKg: number;
-      staleDrafts: number;
-      staleReservations: number;
-      expiredReservations: number;
-    }>(path(id) + "/reconcile"),
+    post<ReconcileReport>(path(id) + "/reconcile"),
   inspect: (id: string, balanceId: string, held: boolean, note: string) =>
     post<Inspection>(path(id) + "/inspections", { balanceId, held, note }),
   inspections: (id: string, page = 0) =>

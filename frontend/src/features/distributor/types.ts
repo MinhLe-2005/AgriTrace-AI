@@ -6,6 +6,13 @@ export type OrderWarehousePreparation = {
   shipmentCodes: string[];
   totalWarehouses?: number;
   handedOverWarehouses?: number;
+  warehouses?: {
+    id: string;
+    code?: string | null;
+    name: string;
+    location: string;
+    handedOver: boolean;
+  }[];
 };
 
 const preparationLabels: Record<OrderWarehousePreparation["status"], string> = {
@@ -21,7 +28,11 @@ export function warehousePreparationLabel(preparation?: OrderWarehousePreparatio
     (preparation.totalWarehouses ?? 0) > 1
       ? ` (${preparation.handedOverWarehouses ?? 0}/${preparation.totalWarehouses} kho)`
       : "";
-  const label = preparationLabels[preparation.status] + multiWhSuffix;
+  const whNames =
+    preparation.warehouses && preparation.warehouses.length > 0
+      ? " [" + preparation.warehouses.map((w) => w.name).join(", ") + "]"
+      : "";
+  const label = preparationLabels[preparation.status] + multiWhSuffix + whNames;
   return preparation.shipmentCodes.length
     ? label + " · " + preparation.shipmentCodes.join(", ")
     : label;
@@ -60,6 +71,7 @@ export type DistributorShipment = {
   vehicleNumber: string;
   origin: string;
   destination: string;
+  originWarehouseId?: string;
   destinationWarehouseId?: string;
   plannedQuantityKg?: number;
   receivedQuantityKg?: number;
@@ -85,6 +97,7 @@ export type CreateShipmentInput = Pick<
   | "vehicleNumber"
   | "origin"
   | "destination"
+  | "originWarehouseId"
   | "destinationWarehouseId"
   | "plannedQuantityKg"
   | "productSummary"

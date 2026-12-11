@@ -40,6 +40,17 @@ export type ApiHarvestLot = {
   farmCode?: string;
   ownerId?: string;
   transportDestination?: string;
+  targetWarehouseId?: string | null;
+  receivedGoodKg?: number | null;
+  damagedKg?: number | null;
+  defectNote?: string | null;
+  defectEvidenceUrl?: string | null;
+  defectAckStatus?: string | null;
+  defectAckNote?: string | null;
+  defectAckAt?: string | null;
+  defectResolutionNote?: string | null;
+  defectResolvedBy?: string | null;
+  defectResolvedAt?: string | null;
   transportStatus?: string;
   createdAt?: string;
 };
@@ -59,11 +70,16 @@ export type BatchChangeEvent = {
   statusColor?: string;
   transportStatus?: string;
   transportDestination?: string;
+  targetWarehouseId?: string | null;
+  receivedGoodKg?: number | null;
+  damagedKg?: number | null;
+  defectNote?: string | null;
   actionType:
     | "ADMIN_APPROVED"
     | "ADMIN_REJECTED"
     | "DRIVER_PICKUP"
     | "WAREHOUSE_INBOUND"
+    | "WAREHOUSE_INBOUND_DEFECT"
     | "WAREHOUSE_ORDER_DEDUCT"
     | "WAREHOUSE_ORDER_RESTORE"
     | "WAREHOUSE_OUTBOUND"
@@ -127,6 +143,9 @@ export type ApiWarehouseInventorySummary = {
   totalExpiredOrHeldKg?: number;
   lowStockProductsCount: number;
   expiringSoonCount: number;
+  totalDeclaredKg?: number;
+  totalDamagedKg?: number;
+  defectiveLotsCount?: number;
 };
 
 export type ApiWarehouseProductInventoryItem = {
@@ -162,6 +181,16 @@ export type ApiWarehouseLotInventoryItem = {
   held: boolean;
   receivedAt: string | null;
   status: string;
+  declaredKg?: number;
+  damagedKg?: number;
+  defectNote?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  defectEvidenceUrl?: string | null;
+  defectAckStatus?: string | null;
+  defectAckNote?: string | null;
+  defectResolutionNote?: string | null;
+  defectResolvedBy?: string | null;
 };
 
 export type ApiWarehouseMovementItem = {
@@ -587,6 +616,21 @@ export const farmerService = {
     }>("/farmer/warehouse-inventory", { params });
     if (!res.data?.success || !res.data?.data) {
       throw new Error(res.data?.message || "Không thể tải dữ liệu tồn kho nông sản");
+    }
+    return res.data.data;
+  },
+
+  async acknowledgeOrDisputeDefect(
+    lotCode: string,
+    payload: { action: "CONFIRM" | "DISPUTE"; note?: string }
+  ): Promise<ApiHarvestLot> {
+    const res = await api.post<{
+      success: boolean;
+      message?: string;
+      data?: ApiHarvestLot;
+    }>(`/farmer/batches/${encodeURIComponent(lotCode)}/defect-ack`, payload);
+    if (!res.data?.success || !res.data?.data) {
+      throw new Error(res.data?.message || "Không thể gửi phản hồi biên bản hàng lỗi");
     }
     return res.data.data;
   },

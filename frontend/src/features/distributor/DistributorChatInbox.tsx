@@ -165,7 +165,7 @@ export function DistributorChatInbox({
             <input
               value={queryInput}
               onChange={(event) => setQueryInput(event.target.value)}
-              placeholder="Tìm mã chuyến hoặc mã đơn..."
+              placeholder="Tìm mã chuyến, mã đơn, mã lô hoặc kho..."
               className="h-10 w-full rounded-xl border border-gray-200 bg-gray-50 pl-9 pr-3 text-sm outline-none transition focus:border-amber-500 focus:bg-white focus:ring-2 focus:ring-amber-100"
             />
           </label>

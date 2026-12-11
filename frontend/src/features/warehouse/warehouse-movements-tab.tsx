@@ -17,6 +17,7 @@ import type { Movement } from "@/types/warehouse";
 
 interface LotMeta {
   productId?: string;
+  productName?: string;
   lotCode?: string;
 }
 
@@ -68,6 +69,7 @@ export function WarehouseMovementsTab({
       const meta = getLotMeta(m.lotId);
       const haystack = [
         meta?.lotCode ?? m.lotId,
+        meta?.productName ?? "",
         meta?.productId ?? "",
         locationLabel(m.locationId),
         m.actor,
@@ -106,7 +108,7 @@ export function WarehouseMovementsTab({
           warehouseName ?? "",
           formatTime(m.occurredAt),
           meta?.lotCode ?? m.lotId.slice(0, 8),
-          meta?.productId ?? "",
+          meta?.productName || meta?.productId || "",
           locationLabel(m.locationId),
           MOVEMENT_LABELS[m.type]?.label ?? m.type,
           m.deltaKg,
@@ -190,6 +192,11 @@ export function WarehouseMovementsTab({
                 {getLotMeta(m.lotId)?.lotCode ?? m.lotId.slice(0, 8)}
               </span>{" "}
               / {locationLabel(m.locationId)}
+              {(getLotMeta(m.lotId)?.productName || getLotMeta(m.lotId)?.productId) && (
+                <span className="block text-[11px] text-slate-500">
+                  {getLotMeta(m.lotId)?.productName || getLotMeta(m.lotId)?.productId}
+                </span>
+              )}
             </td>
             <td>
               <span

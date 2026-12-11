@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  Activity,
   Award,
   BarChart3,
   BookOpen,
+  Building2,
   CalendarRange,
   ClipboardList,
   Crown,
@@ -11,6 +13,7 @@ import {
   Gift,
   History,
   Home,
+  Layers,
   Leaf,
   LogOut,
   Menu,
@@ -71,8 +74,15 @@ const farmerNavigation: NavItem[] = [
 ];
 
 const warehouseNavigation: NavItem[] = [
-  { href: "/dashboard/warehouse", label: "Quản Lý Kho Lạnh & FEFO", icon: Warehouse },
-  { href: "/dashboard/warehouse?action=inbound", label: "Quét Mã Nhập Kho", icon: QrCode },
+  { href: "/dashboard/warehouse?tab=network", label: "Trung Tâm Đa Kho", icon: Building2, group: "Toàn mạng lưới" },
+  { href: "/dashboard/distributor/messages", label: "Hộp Thư Điều Phối", icon: MessageSquare, badge: "distributor-chat", group: "Toàn mạng lưới" },
+  { href: "/dashboard/warehouse?tab=overview", label: "Bàn Điều Hành Hôm Nay", icon: Warehouse, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=map", label: "Sơ Đồ Khu Vực & Kệ", icon: Layers, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=stock", label: "Tồn Kho & Kiểm Định", icon: PackageCheck, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=documents", label: "Phiếu Kho & FEFO", icon: ClipboardList, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=monitoring", label: "Chuỗi Lạnh IoT & Cảnh Báo", icon: Activity, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=movements", label: "Nhân Sự, Quyền & Nhật Ký", icon: History, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?action=inbound", label: "Quét Mã Nhập Kho", icon: QrCode, group: "Thao tác nhanh" },
 ];
 
 const distributorNavigation: NavItem[] = [
@@ -94,6 +104,7 @@ const adminNavigation: NavItem[] = [
   { href: "/dashboard/admin?tab=batches", label: "Duyệt Lô Xuất Kho", icon: PackageCheck, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=certs", label: "Duyệt Chứng Nhận Nông Trại", icon: Award, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=orders", label: "Quản Lý Đơn Hàng Hệ Thống", icon: ClipboardList, group: "Vận hành & Khách hàng" },
+  { href: "/dashboard/warehouse?tab=network", label: "Mạng Lưới Kho & Khu Vực", icon: Warehouse, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=messages", label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=transport-messages", label: "Trao Đổi Vận Chuyển", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=loyalty", label: "Quản Lý Hội Viên AgriClub", icon: Crown, group: "Vận hành & Khách hàng" },
@@ -132,20 +143,33 @@ function SidebarNavItems({
 }) {
   const searchParams = useSearchParams();
   const currentTab = searchParams.get("tab");
+  const currentAction = searchParams.get("action");
 
   return (
     <>
       {navItems.map((item, index) => {
         const [itemPath, itemQuery] = item.href.split("?");
-        const itemTab = itemQuery ? new URLSearchParams(itemQuery).get("tab") : null;
+        const itemParams = itemQuery ? new URLSearchParams(itemQuery) : null;
+        const itemTab = itemParams ? itemParams.get("tab") : null;
+        const itemAction = itemParams ? itemParams.get("action") : null;
         const effectiveCurrentTab =
-          pathname === "/dashboard/admin" && !currentTab ? "verifications" : currentTab;
-        const active = itemTab
-          ? pathname === itemPath && effectiveCurrentTab === itemTab
-          : pathname === item.href &&
-            (!currentTab ||
-              (pathname !== "/dashboard/admin" &&
-                !(pathname === "/dashboard/farmer" && ["messages", "reviews"].includes(currentTab))));
+          pathname === "/dashboard/admin" && !currentTab
+            ? "verifications"
+            : pathname === "/dashboard/warehouse" && !currentTab && !currentAction
+              ? "network"
+              : currentTab;
+        const matchesPrefix = Boolean(
+          item.matchPrefixes?.some((prefix) => pathname.startsWith(prefix))
+        );
+        const active = itemAction
+          ? pathname === itemPath && currentAction === itemAction
+          : itemTab
+            ? pathname === itemPath && effectiveCurrentTab === itemTab
+            : (pathname === item.href || matchesPrefix) &&
+              (!currentTab ||
+                (pathname !== "/dashboard/admin" &&
+                  pathname !== "/dashboard/warehouse" &&
+                  !(pathname === "/dashboard/farmer" && ["messages", "reviews"].includes(currentTab))));
         const Icon = item.icon;
         const showGroup = item.group && item.group !== navItems[index - 1]?.group;
         return (
@@ -209,14 +233,18 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const isAdminRoute = pathname.startsWith("/dashboard/admin") || pathname.startsWith("/dashboard/users");
   const isFarmerRoute = pathname.startsWith("/dashboard/farmer");
   const isWarehouseRoute = pathname.startsWith("/dashboard/warehouse");
+  const isDistributorMessagesRoute =
+    pathname.startsWith("/dashboard/distributor/messages") ||
+    pathname.startsWith("/dashboard/distributor/shipments/");
   const isDistributorRoute = pathname.startsWith("/dashboard/distributor");
 
   const forbidden =
     Boolean(user) &&
     ((isAdminRoute && !isAdmin) ||
       (isFarmerRoute && !isFarmer) ||
-      (isWarehouseRoute && !isWarehouse) ||
-      (isDistributorRoute && !isDistributor));
+      (isWarehouseRoute && !(isWarehouse || isAdmin)) ||
+      (isDistributorMessagesRoute && !(isDistributor || isAdmin || isWarehouse)) ||
+      (isDistributorRoute && !isDistributorMessagesRoute && !(isDistributor || isAdmin)));
 
   useEffect(() => {
     if (hasHydrated && !user) router.replace("/login");

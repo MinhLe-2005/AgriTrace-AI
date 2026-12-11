@@ -11,7 +11,9 @@ import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
 import type { DistributorShipment, ShipmentReceipt } from "@/features/distributor/types";
 import { getApiErrorMessage } from "@/lib/api";
 import { distributorService } from "@/services/distributor.service";
+import { warehouseService } from "@/services/warehouse.service";
 import { farmerService, ApiHarvestLot } from "@/services/farmer.service";
+import type { WarehouseDestination } from "@/types/warehouse";
 import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 
@@ -50,6 +52,8 @@ export default function DistributorReceivePage() {
   const [farmerBatches, setFarmerBatches] = useState<ApiHarvestLot[]>([]);
   const [selectedBatchCode, setSelectedBatchCode] = useState<string>("");
   const [isPickingUpBatch, setIsPickingUpBatch] = useState(false);
+  const [warehouseDestinations, setWarehouseDestinations] = useState<WarehouseDestination[]>([]);
+  const [pickupWarehouseId, setPickupWarehouseId] = useState<string>("");
 
   useEffect(() => {
     const requestedShipment = searchParams.get("shipment");
@@ -59,6 +63,13 @@ export default function DistributorReceivePage() {
   useEffect(() => {
     const refresh = () => {
       distributorService.getShipments().then(setShipments).catch(() => undefined);
+      warehouseService
+        .destinations()
+        .then((list) => {
+          setWarehouseDestinations(list);
+          setPickupWarehouseId((prev) => prev || list[0]?.id || "");
+        })
+        .catch(() => undefined);
       farmerService
         .getBatches()
         .then((lots) => {
@@ -98,7 +109,36 @@ export default function DistributorReceivePage() {
       const existingShipment = shipmentByLotCode.get(lot.code.toUpperCase());
       if (!existingShipment) {
         const origin = lot.farmName || lot.farmCode || "Nông trại nguồn gốc";
-        const destination = lot.transportDestination || "Kho phân phối";
+        const matchedWh =
+          warehouseDestinations.find((w) => w.id === pickupWarehouseId) ??
+          warehouseDestinations.find(
+            (w) =>
+              lot.transportDestination &&
+              w.name.trim().toLowerCase() === lot.transportDestination.trim().toLowerCase()
+          ) ??
+          warehouseDestinations[0];
+        const destination = matchedWh?.name || lot.transportDestination || "Kho phân phối";
+        const rawQty = Number(String(lot.qty ?? "").replace(",", "."));
+        const rawUnit = (lot.unit || "kg").trim().toLowerCase();
+        let effectiveQty = rawQty;
+        let unitLower = rawUnit;
+        const packagedMatch = rawUnit.match(
+          /^(?:[\p{L}]+\s+)?(\d+(?:[.,]\d+)?)\s*(kg|g|gam|t|ton|tonne|tấn)$/iu
+        );
+        if (packagedMatch) {
+          effectiveQty = rawQty * Number(packagedMatch[1].replace(",", "."));
+          unitLower = packagedMatch[2].toLowerCase();
+        }
+        const plannedQuantityKg =
+          matchedWh && Number.isFinite(effectiveQty) && effectiveQty > 0
+            ? unitLower === "g" || unitLower === "gam"
+              ? Math.round((effectiveQty / 1000) * 1000) / 1000
+              : unitLower === "tấn" || unitLower === "tan" || unitLower === "t" || unitLower === "ton" || unitLower === "tonne"
+                ? Math.round(effectiveQty * 1000 * 1000) / 1000
+                : unitLower === "kg"
+                  ? Math.round(effectiveQty * 1000) / 1000
+                  : undefined
+            : undefined;
         const created = await distributorService.createShipment({
           shipmentCode: `SHIP-${lot.code.replace(/[^A-Za-z0-9-]/g, "").slice(-12)}-${String(Date.now()).slice(-4)}`,
           orderCodes: [],
@@ -107,6 +147,8 @@ export default function DistributorReceivePage() {
           vehicleNumber: "XE-LANH-01",
           origin,
           destination,
+          destinationWarehouseId: matchedWh?.id,
+          plannedQuantityKg,
           productSummary: `${lot.qty} ${lot.unit || "kg"} ${lot.product}`,
           lotCode: lot.code,
           temperatureC: 4.5,
@@ -266,7 +308,7 @@ export default function DistributorReceivePage() {
         <section className="xl:col-span-3 bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
           <div className="p-5 border-b border-gray-100"><h2 className="font-bold text-sm text-gray-900">Xác nhận tiếp nhận</h2><p className="text-xs text-gray-500 mt-1">Kiểm tra chuyến, điều kiện bảo quản và người nhận trước khi xác nhận.</p></div>
           <form onSubmit={receiveShipment} className="p-5 space-y-4">
-            <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">Chuyến hàng *</span><select value={selectedShipmentCode} onChange={(event) => setSelectedShipmentCode(event.target.value)} className="field"><option value="">Chọn chuyến hàng</option>{shipments.filter((shipment) => shipment.status !== "CANCELLED").map((shipment) => <option key={shipment.shipmentCode} value={shipment.shipmentCode}>{shipment.shipmentCode} — {shipment.destination}</option>)}</select></label>
+            <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">Chuyến hàng *</span><select value={selectedShipmentCode} onChange={(event) => setSelectedShipmentCode(event.target.value)} className="field"><option value="">Chọn chuyến hàng giao khách</option>{shipments.filter((shipment) => shipment.status !== "CANCELLED" && !shipment.destinationWarehouseId).map((shipment) => <option key={shipment.shipmentCode} value={shipment.shipmentCode}>{shipment.shipmentCode} — {shipment.destination}</option>)}</select></label>
             {selectedShipment ? <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 text-xs"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-mono font-bold text-amber-900">{selectedShipment.shipmentCode}</p><p className="font-semibold text-gray-900 mt-1">{selectedShipment.productSummary}</p></div><ShipmentStatusBadge status={selectedShipment.status} /></div><div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-gray-600"><p>Điểm giao: <strong className="text-gray-800">{selectedShipment.destination}</strong></p><p>Tài xế: <strong className="text-gray-800">{selectedShipment.driverName}</strong></p><p>Lô: <strong className="font-mono text-gray-800">{selectedShipment.lotCode || "—"}</strong></p><p>Nhiệt độ hiện tại: <strong className="text-blue-700">{shipmentTemperature(selectedShipment)}</strong></p></div><Link href={`/dashboard/distributor/shipments/${encodeURIComponent(selectedShipment.shipmentCode)}`} className="inline-block mt-3 text-[11px] font-bold text-amber-700 hover:underline">Xem hành trình trước khi nhận →</Link></div> : <div className="rounded-xl border border-dashed border-gray-200 p-5 text-center text-xs text-gray-500">Chưa có chuyến nào được chọn.</div>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><Input label="Người tiếp nhận *" value={receiverName} onChange={setReceiverName} placeholder="Họ và tên người nhận" required /><Input label="Số điện thoại *" value={receiverPhone} onChange={setReceiverPhone} placeholder="09xx xxx xxx" required type="tel" /></div>
             <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">Ghi chú biên nhận</span><textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} placeholder="Ví dụ: Nhận đủ hàng, bao bì nguyên vẹn, nhiệt độ đạt yêu cầu." className="field h-auto py-2 resize-y" /></label>
@@ -291,9 +333,28 @@ export default function DistributorReceivePage() {
               Tiếp Nhận Lô Thu Hoạch Tại Vườn Bằng Quét Mã QR (Lô Đã Duyệt Xuất Kho)
             </h2>
           </div>
-          <span className="text-xs text-gray-500">
-            Tài xế đến vườn quét mã QR ➔ Hệ thống tự động kích hoạt trạng thái &quot;Đang vận chuyển&quot;
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {warehouseDestinations.length > 0 && (
+              <label className="flex items-center gap-2 text-xs font-semibold text-gray-700">
+                <span>Kho đích nhận hàng:</span>
+                <select
+                  value={pickupWarehouseId}
+                  onChange={(e) => setPickupWarehouseId(e.target.value)}
+                  className="h-8 rounded-xl border border-amber-300 bg-amber-50/40 px-2.5 text-xs font-medium text-gray-800"
+                >
+                  {warehouseDestinations.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code ? `[${w.code}] ` : ""}
+                      {w.name} — {w.location}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <span className="text-xs text-gray-500">
+              Tài xế đến vườn quét mã QR ➔ Tự động gán kho đích &amp; kích hoạt &quot;Đang vận chuyển&quot;
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

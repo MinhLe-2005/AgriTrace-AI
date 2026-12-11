@@ -76,7 +76,7 @@ const layers = {
 } as const;
 
 type Layer = keyof typeof layers;
-type ViewMode = "2d" | "2.5d";
+type ViewMode = "zones" | "2d" | "2.5d";
 
 function Signal({ signal }: { signal: HeatmapSignal }) {
   const Icon = icons[signal.state];
@@ -198,15 +198,25 @@ function Shelf({
         )}
       >
         <div className="flex items-start justify-between gap-1.5">
-          <div className="flex items-center gap-1">
-            <GripVertical
-              size={13}
-              className="opacity-35 transition-opacity group-hover:opacity-80"
-              aria-hidden="true"
-            />
-            <span className="font-mono text-sm font-bold tracking-tight">
-              {cell.code}
-            </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <GripVertical
+                size={13}
+                className="opacity-35 transition-opacity group-hover:opacity-80 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="font-mono text-sm font-bold tracking-tight truncate">
+                {cell.code}
+              </span>
+            </div>
+            {cell.zoneCode && (
+              <span
+                className="mt-0.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold text-white"
+                style={{ backgroundColor: cell.zoneColorHex || "#0f766e" }}
+              >
+                {cell.zoneCode}
+              </span>
+            )}
           </div>
           <span
             className={cn(
@@ -249,7 +259,7 @@ function Shelf({
               style={{ width: `${fillPct}%` }}
             />
           </div>
-          {(cell.heldKg > 0 || !cell.active || cell.reading?.simulated) && (
+          {(cell.heldKg > 0 || !cell.active) && (
             <div className="flex flex-wrap gap-1 text-[10px] font-medium">
               {cell.heldKg > 0 && (
                 <span className="rounded-full bg-white/90 px-1.5 py-0.5 text-rose-800">
@@ -259,11 +269,6 @@ function Shelf({
               {!cell.active && (
                 <span className="rounded-full bg-white/90 px-1.5 py-0.5 text-slate-700">
                   Tạm ngưng
-                </span>
-              )}
-              {cell.reading?.simulated && (
-                <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[#576B60]">
-                  Giả lập
                 </span>
               )}
             </div>
@@ -321,9 +326,10 @@ export function WarehouseHeatmapPanel({
 }) {
   const client = useQueryClient();
   const [layer, setLayer] = useState<Layer>("overall");
-  const [viewMode, setViewMode] = useState<ViewMode>("2d");
+  const [viewMode, setViewMode] = useState<ViewMode>("zones");
   const [level, setLevel] = useState(1);
   const [search, setSearch] = useState("");
+  const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const debouncedSearch = useDebouncedValue(search, 200);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draggedLocationId, setDraggedLocationId] = useState<string | null>(null);
@@ -336,6 +342,7 @@ export function WarehouseHeatmapPanel({
   const [newLocation, setNewLocation] = useState({
     code: "",
     name: "",
+    zoneId: "",
     capacityTons: 0.5,
     tempTargetC: 1.2,
     humidityTarget: 85,
@@ -356,7 +363,28 @@ export function WarehouseHeatmapPanel({
     refetchInterval: liveStatus === "connected" ? false : 30000,
   });
 
+  const warehouseZones = useQuery({
+    queryKey: ["warehouse", warehouseId, "zones"],
+    queryFn: () => warehouseService.zones(warehouseId),
+    retry: false,
+  });
+
   const cells = map.data?.cells ?? [];
+  const uniqueZones = Array.from(
+    new Map(
+      cells
+        .filter((c) => c.zoneId && c.zoneCode)
+        .map((c) => [
+          c.zoneId!,
+          {
+            id: c.zoneId!,
+            code: c.zoneCode!,
+            name: c.zoneName ?? c.zoneCode!,
+            colorHex: c.zoneColorHex ?? "#0f766e",
+          },
+        ])
+    ).values()
+  );
   const selected = cells.find((c) => c.locationId === selectedId);
   const placed = cells.filter((c) => c.layout?.level === level);
   const unplaced = cells.filter((c) => !c.layout);
@@ -367,12 +395,25 @@ export function WarehouseHeatmapPanel({
   );
 
   const searchTerm = debouncedSearch.trim().toLocaleLowerCase("vi");
+  const matchesZone = (c: HeatmapCell) =>
+    zoneFilter === "ALL"
+      ? true
+      : zoneFilter === "UNASSIGNED"
+        ? !c.zoneId
+        : c.zoneId === zoneFilter;
   const matches = (c: HeatmapCell) =>
-    !searchTerm ||
-    [c.code, c.name, ...c.lots.flatMap((l) => [l.lotCode, l.productId])]
-      .join(" ")
-      .toLocaleLowerCase("vi")
-      .includes(searchTerm);
+    matchesZone(c) &&
+    (!searchTerm ||
+      [
+        c.code,
+        c.name,
+        c.zoneCode ?? "",
+        c.zoneName ?? "",
+        ...c.lots.flatMap((l) => [l.lotCode, l.productName ?? "", l.productId]),
+      ]
+        .join(" ")
+        .toLocaleLowerCase("vi")
+        .includes(searchTerm));
 
   async function mutate(operation: () => Promise<unknown>, message: string) {
     setBusy(true);
@@ -473,6 +514,19 @@ export function WarehouseHeatmapPanel({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl border border-[#E4DFD5] bg-[#F4F1EA] p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("zones")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition",
+                viewMode === "zones"
+                  ? "bg-white text-[#166534] shadow-xs"
+                  : "text-[#576B60] hover:text-[#16261E]"
+              )}
+            >
+              <MapPin size={13} />
+              Theo Khu vực
+            </button>
             <button
               type="button"
               onClick={() => setViewMode("2d")}
@@ -581,7 +635,7 @@ export function WarehouseHeatmapPanel({
               </Select>
             </label>
             <label className="min-w-52 flex-1 space-y-1 text-xs font-medium text-[#576B60]">
-              <span>Tìm nhanh kệ, mã lô hoặc nông sản</span>
+              <span>Tìm nhanh kệ, khu vực, mã lô hoặc nông sản</span>
               <div className="relative">
                 <Search
                   size={14}
@@ -591,13 +645,65 @@ export function WarehouseHeatmapPanel({
                 <Input
                   aria-label="Tìm kệ hoặc lô"
                   className="pl-9"
-                  placeholder="VD: K01, XL-131126, Xà Lách…"
+                  placeholder="VD: K01, KHU-MAT, XL-131126, Xà Lách…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </div>
             </label>
           </div>
+
+          {uniqueZones.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-semibold text-[#576B60] mr-1">Lọc khu vực (Zone):</span>
+              <button
+                type="button"
+                onClick={() => setZoneFilter("ALL")}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-xs font-semibold transition",
+                  zoneFilter === "ALL"
+                    ? "border-[#166534] bg-[#166534] text-white"
+                    : "border-[#E4DFD5] bg-white text-[#45564D] hover:bg-[#F4F1EA]"
+                )}
+              >
+                Tất cả ({cells.length})
+              </button>
+              {uniqueZones.map((z) => (
+                <button
+                  key={z.id}
+                  type="button"
+                  onClick={() => setZoneFilter(zoneFilter === z.id ? "ALL" : z.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition",
+                    zoneFilter === z.id
+                      ? "border-transparent text-white shadow-2xs"
+                      : "border-[#E4DFD5] bg-white text-[#45564D] hover:bg-[#F4F1EA]"
+                  )}
+                  style={zoneFilter === z.id ? { backgroundColor: z.colorHex } : undefined}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: zoneFilter === z.id ? "#ffffff" : z.colorHex }}
+                  />
+                  {z.code} · {z.name}
+                </button>
+              ))}
+              {cells.some((c) => !c.zoneId) && (
+                <button
+                  type="button"
+                  onClick={() => setZoneFilter(zoneFilter === "UNASSIGNED" ? "ALL" : "UNASSIGNED")}
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-xs font-semibold transition",
+                    zoneFilter === "UNASSIGNED"
+                      ? "border-stone-700 bg-stone-700 text-white"
+                      : "border-[#E4DFD5] bg-white text-[#45564D] hover:bg-[#F4F1EA]"
+                  )}
+                >
+                  Chưa phân khu
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-2" aria-label="Chú giải">
@@ -611,6 +717,147 @@ export function WarehouseHeatmapPanel({
           </div>
 
           {/* Interactive Warehouse Floor Plan */}
+          {viewMode === "zones" ? (
+            <div className="space-y-4">
+              {(() => {
+                const visibleCells = cells.filter(matches);
+                const zoneList = warehouseZones.data ?? [];
+                const grouped: {
+                  key: string;
+                  title: string;
+                  subtitle: string;
+                  color: string;
+                  zoneType?: string;
+                  items: HeatmapCell[];
+                }[] = [];
+
+                for (const z of zoneList) {
+                  if (zoneFilter !== "ALL" && zoneFilter !== z.id) continue;
+                  const zCells = visibleCells.filter((c) => c.zoneId === z.id);
+                  grouped.push({
+                    key: z.id,
+                    title: `${z.code} · ${z.name}`,
+                    subtitle: `${z.tempMinC}–${z.tempMaxC} °C · Độ ẩm ${z.humidityMin}–${z.humidityMax}% · ${z.onHandKg.toLocaleString("vi-VN")} kg${z.capacityTons ? ` / ${(z.capacityTons * 1000).toLocaleString("vi-VN")} kg` : ""}`,
+                    color: z.colorHex || "#0f766e",
+                    zoneType: z.zoneType,
+                    items: zCells,
+                  });
+                }
+
+                const unassignedCells = visibleCells.filter(
+                  (c) => !c.zoneId || !zoneList.some((z) => z.id === c.zoneId)
+                );
+                if (
+                  unassignedCells.length > 0 &&
+                  (zoneFilter === "ALL" || zoneFilter === "UNASSIGNED")
+                ) {
+                  grouped.push({
+                    key: "UNASSIGNED",
+                    title: "Kệ chưa gán khu vực (Zone)",
+                    subtitle: `${unassignedCells.length} vị trí lưu trữ dùng ngưỡng mục tiêu mặc định của kho`,
+                    color: "#64748b",
+                    items: unassignedCells,
+                  });
+                }
+
+                if (grouped.length === 0) {
+                  return (
+                    <div className="rounded-2xl border border-[#E4DFD5] bg-white p-8 text-center text-sm text-[#576B60]">
+                      Chưa có khu vực hoặc kệ nào khớp bộ lọc. Chuyển sang chế độ{" "}
+                      <strong>2D Mặt bằng</strong> để sắp xếp kệ hoặc tạo Khu vực mới.
+                    </div>
+                  );
+                }
+
+                return grouped.map((room) => {
+                  const roomReading = room.items.find((c) => c.reading?.fresh)?.reading;
+                  const dangerCount = room.items.filter(
+                    (c) => c.overall.state === "DANGER"
+                  ).length;
+                  return (
+                    <section
+                      key={room.key}
+                      className="overflow-hidden rounded-2xl border border-[#E4DFD5] bg-white shadow-2xs"
+                    >
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFECE4] px-4 py-3"
+                        style={{
+                          borderLeft: `6px solid ${room.color}`,
+                          background: `linear-gradient(90deg, ${room.color}12 0%, #FFFFFF 55%)`,
+                        }}
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-bold text-[#16261E]">
+                              {room.title}
+                            </h3>
+                            {room.zoneType && (
+                              <span
+                                className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+                                style={{ backgroundColor: room.color }}
+                              >
+                                {room.zoneType}
+                              </span>
+                            )}
+                            {dangerCount > 0 && (
+                              <span className="rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                                {dangerCount} kệ cần xử lý
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-[#576B60]">
+                            {room.subtitle}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs">
+                          {roomReading ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono font-semibold text-emerald-900">
+                              <Thermometer size={13} />
+                              {quantity(roomReading.temperature)}°C ·{" "}
+                              {quantity(roomReading.humidity)}%
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-1 text-[#576B60]">
+                              Chưa có số đo mới
+                            </span>
+                          )}
+                          <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-1 font-semibold text-[#16261E]">
+                            {room.items.length} kệ
+                          </span>
+                        </div>
+                      </div>
+                      <div className="bg-[#FBF9F5]/65 p-4">
+                        {room.items.length === 0 ? (
+                          <p className="text-xs text-[#576B60]">
+                            Khu vực này chưa có kệ nào được gán. Vào tab{" "}
+                            <strong>Danh sách vị trí</strong> để thêm kệ vào khu.
+                          </p>
+                        ) : (
+                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                            {room.items.map((cell) => (
+                              <Shelf
+                                key={cell.locationId}
+                                cell={cell}
+                                layer={layer}
+                                viewMode="2d"
+                                highlighted={!!searchTerm}
+                                dimmed={false}
+                                busy={busy}
+                                onDragStart={() =>
+                                  setDraggedLocationId(cell.locationId)
+                                }
+                                open={() => setSelectedId(cell.locationId)}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  );
+                });
+              })()}
+            </div>
+          ) : (
           <div className="rounded-2xl border border-[#E4DFD5] bg-gradient-to-b from-[#F4F1EA] to-[#EFECE4] p-4 shadow-inner">
             {/* Inbound Dock Header */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white/90 px-3.5 py-2 text-xs">
@@ -667,8 +914,8 @@ export function WarehouseHeatmapPanel({
                             cell={cell}
                             layer={layer}
                             viewMode={viewMode}
-                            highlighted={!!searchTerm && isMatch}
-                            dimmed={!!searchTerm && !isMatch}
+                            highlighted={(!!searchTerm || zoneFilter !== "ALL") && isMatch}
+                            dimmed={(!!searchTerm || zoneFilter !== "ALL") && !isMatch}
                             busy={busy}
                             onDragStart={() => setDraggedLocationId(cell.locationId)}
                             open={() => setSelectedId(cell.locationId)}
@@ -707,6 +954,10 @@ export function WarehouseHeatmapPanel({
                             setNewLocation({
                               code: suggestedCode,
                               name: `Khu kệ ${suggestedCode}`,
+                              zoneId:
+                                zoneFilter !== "ALL" && zoneFilter !== "UNASSIGNED"
+                                  ? zoneFilter
+                                  : "",
                               capacityTons: 0.5,
                               tempTargetC: 1.2,
                               humidityTarget: 85,
@@ -746,10 +997,11 @@ export function WarehouseHeatmapPanel({
                 LỐI ĐI XE NÂNG & CỬA XUẤT KHO FEFO
               </span>
               <span className="text-[#576B60]">
-                Nhiệt độ gắn nhãn “cả kho” là số đo đại diện môi trường chung
+                Nhiệt độ ưu tiên theo cảm biến Kệ → Khu vực (Zone) → Cả kho
               </span>
             </div>
           </div>
+          )}
 
           {map.data.warehouseAlerts > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-sm text-amber-900">
@@ -842,6 +1094,15 @@ export function WarehouseHeatmapPanel({
         >
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
+              {selected.zoneCode && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold text-white"
+                  style={{ backgroundColor: selected.zoneColorHex || "#0f766e" }}
+                >
+                  Khu {selected.zoneCode}
+                  {selected.zoneName ? ` · ${selected.zoneName}` : ""}
+                </span>
+              )}
               <Signal signal={selected.capacity} />
               <Signal signal={selected.expiry} />
               <Signal signal={selected.temperature} />
@@ -888,18 +1149,15 @@ export function WarehouseHeatmapPanel({
                 <div className="mt-2 space-y-1 border-t border-[#EFECE4] pt-2">
                   <p className="font-mono text-base font-bold text-[#16261E]">
                     {quantity(selected.reading.temperature)} °C · Độ ẩm{" "}
-                    {quantity(selected.reading.humidity)}%{" "}
-                    {selected.reading.simulated && (
-                      <span className="font-sans text-xs font-semibold text-[#A3630A]">
-                        (GIẢ LẬP)
-                      </span>
-                    )}
+                    {quantity(selected.reading.humidity)}%
                   </p>
                   <p className="text-xs text-[#576B60]">
                     {selected.reading.deviceName} ·{" "}
                     {selected.measurementScope === "WAREHOUSE"
                       ? "Số đo đại diện cả kho"
-                      : "Cảm biến tại kệ"}
+                      : selected.measurementScope === "ZONE"
+                        ? "Cảm biến cấp khu vực (Zone)"
+                        : "Cảm biến tại kệ"}
                   </p>
                   <p className="text-xs text-[#576B60]">
                     Đo lúc {time(selected.reading.recordedAt)} · Nhận lúc{" "}
@@ -932,10 +1190,12 @@ export function WarehouseHeatmapPanel({
                       {sortedSelectedLots.map((l) => (
                         <tr key={l.id} className="hover:bg-emerald-50/35">
                           <td className="px-3 py-2.5">
-                            <p className="font-mono font-bold text-[#16261E]">
+                            <p className="font-semibold text-[#16261E]">
+                              {l.productName || l.productId}
+                            </p>
+                            <p className="font-mono text-xs text-[#576B60]">
                               {l.lotCode}
                             </p>
-                            <p className="text-xs text-[#576B60]">{l.productId}</p>
                           </td>
                           <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">
                             {date(l.expiryDate)}
@@ -1182,17 +1442,20 @@ export function WarehouseHeatmapPanel({
                 }
                 setBusy(true);
                 setError("");
+                let createdId: string | null = null;
                 try {
                   const created = await warehouseService.saveLocation(warehouseId, {
                     code: newLocation.code.trim(),
                     name: newLocation.name.trim(),
+                    zoneId: newLocation.zoneId || null,
                     capacityTons: Number(newLocation.capacityTons),
                     tempTargetC: Number(newLocation.tempTargetC),
                     humidityTarget: Number(newLocation.humidityTarget),
                   });
+                  createdId = created.id;
                   await service.place(warehouseId, created.id, edit);
                   await client.invalidateQueries({
-                    queryKey: ["warehouse", warehouseId],
+                    queryKey: ["warehouse"],
                   });
                   toast.success(
                     `Đã tạo và xếp vị trí ${newLocation.code} lên sơ đồ thành công!`
@@ -1200,6 +1463,11 @@ export function WarehouseHeatmapPanel({
                   setLevel(edit.level);
                   setEdit(null);
                 } catch (err) {
+                  if (createdId) {
+                    await client.invalidateQueries({
+                      queryKey: ["warehouse"],
+                    });
+                  }
                   setError(getApiErrorMessage(err));
                 } finally {
                   setBusy(false);
@@ -1266,6 +1534,27 @@ export function WarehouseHeatmapPanel({
                     }
                   />
                 </label>
+                {(warehouseZones.data ?? []).filter((z) => z.active).length > 0 && (
+                  <label className="block text-xs font-medium text-[#45564D]">
+                    Thuộc khu vực (Zone)
+                    <Select
+                      aria-label="Khu vực"
+                      value={newLocation.zoneId}
+                      onChange={(e) =>
+                        setNewLocation({ ...newLocation, zoneId: e.target.value })
+                      }
+                    >
+                      <option value="">— Chưa gắn khu vực —</option>
+                      {(warehouseZones.data ?? [])
+                        .filter((z) => z.active)
+                        .map((z) => (
+                          <option key={z.id} value={z.id}>
+                            [{z.code}] {z.name}
+                          </option>
+                        ))}
+                    </Select>
+                  </label>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <label className="text-xs font-medium text-[#45564D]">
                     Nhiệt độ mục tiêu (°C)

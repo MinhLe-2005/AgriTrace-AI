@@ -1,21 +1,263 @@
+export type WarehouseType = "COLD_HUB" | "REGIONAL_DEPOT" | "TRANSIT" | "AMBIENT";
+export type ZoneType =
+  | "FROZEN"
+  | "CHILLED"
+  | "AMBIENT"
+  | "QUARANTINE"
+  | "RECEIVING"
+  | "DISPATCH";
+
 export interface Warehouse {
   id: string;
+  code?: string | null;
   name: string;
+  region?: string | null;
+  province?: string | null;
+  warehouseType?: WarehouseType | string | null;
+  contactPhone?: string | null;
   location: string;
-  managerId?: string;
-  managerName?: string;
+  managerId?: string | null;
+  managerName?: string | null;
   capacityTons: number;
   tempTargetC: number;
   humidityTarget: number;
   active: boolean;
+  createdAt?: string;
 }
+
+export interface WarehouseDestination {
+  id: string;
+  code?: string | null;
+  name: string;
+  region?: string | null;
+  province?: string | null;
+  warehouseType?: string | null;
+  location: string;
+  capacityKg?: number | null;
+  usedCapacityKg?: number | null;
+  availableCapacityKg?: number | null;
+}
+
+export interface DefectReport {
+  lotId: number | null;
+  lotCode: string;
+  productName: string;
+  farmName?: string | null;
+  declaredKg: number;
+  receivedGoodKg: number;
+  damagedKg: number;
+  defectNote?: string | null;
+  defectEvidenceUrl?: string | null;
+  defectAckStatus: "PENDING" | "CONFIRMED" | "DISPUTED" | "RESOLVED" | string;
+  defectAckNote?: string | null;
+  defectAckAt?: string | null;
+  defectResolutionNote?: string | null;
+  defectResolvedBy?: string | null;
+  defectResolvedAt?: string | null;
+}
+
+export interface PickupShipment {
+  id: number;
+  shipmentCode: string;
+  status: string;
+  driverName: string;
+  driverPhone?: string | null;
+  vehicleNumber: string;
+  origin: string;
+  destination: string;
+  orderCodes?: string | null;
+  productSummary: string;
+  temperatureC?: number | null;
+  handedOver: boolean;
+  estimatedArrival?: string | null;
+  createdAt?: string | null;
+}
+
+export interface RejectOrderResult {
+  orderId: number;
+  orderCode: string;
+  orderStatus: string;
+  cancelReason: string;
+  warehouseName: string;
+  customerNotifiedEmail?: string | null;
+}
+
 export type WarehouseInput = Pick<
   Warehouse,
   "name" | "location" | "capacityTons" | "tempTargetC" | "humidityTarget"
-> & { managerId?: string | null };
+> & {
+  managerId?: string | null;
+  code?: string | null;
+  region?: string | null;
+  province?: string | null;
+  warehouseType?: string | null;
+  contactPhone?: string | null;
+};
+
+export interface WarehouseCapacity {
+  warehouseId: string;
+  capacityTons: number;
+  allocatedCapacityTons: number;
+  unallocatedCapacityTons: number;
+}
+
+export interface WarehouseZone {
+  id: string;
+  warehouseId: string;
+  code: string;
+  name: string;
+  zoneType: ZoneType | string;
+  capacityTons?: number | null;
+  tempMinC: number;
+  tempMaxC: number;
+  humidityMin: number;
+  humidityMax: number;
+  colorHex: string;
+  description?: string | null;
+  active: boolean;
+  locationCount: number;
+  activeLocationCount: number;
+  allocatedCapacityTons: number;
+  onHandKg: number;
+  reservedKg: number;
+  availableKg: number;
+  occupancyPercent: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WarehouseZoneInput {
+  code: string;
+  name: string;
+  zoneType: ZoneType | string;
+  capacityTons?: number | null;
+  tempMinC: number;
+  tempMaxC: number;
+  humidityMin: number;
+  humidityMax: number;
+  colorHex?: string;
+  description?: string | null;
+}
+
+export interface ManagerOption {
+  id: string;
+  fullName: string;
+  email: string;
+  roles: string[];
+}
+
+export interface RegionSummary {
+  region: string;
+  warehouseCount: number;
+  activeWarehouseCount: number;
+  capacityKg: number;
+  onHandKg: number;
+  reservedKg: number;
+  availableKg: number;
+  occupancyPercent: number;
+  openAlerts: number;
+  expiringLots: number;
+}
+
+export interface WarehouseSummary {
+  id: string;
+  code?: string | null;
+  name: string;
+  region: string;
+  province?: string | null;
+  warehouseType: string;
+  location: string;
+  contactPhone?: string | null;
+  managerId?: string | null;
+  managerName?: string | null;
+  active: boolean;
+  capacityTons: number;
+  capacityKg: number;
+  allocatedCapacityTons: number;
+  tempTargetC: number;
+  humidityTarget: number;
+  onHandKg: number;
+  reservedKg: number;
+  availableKg: number;
+  occupancyPercent: number;
+  zoneCount: number;
+  locationCount: number;
+  activeLocationCount: number;
+  expiringLotCount: number;
+  heldLotCount: number;
+  openAlertCount: number;
+  criticalAlertCount: number;
+  pendingDraftCount: number;
+  inTransitIncomingCount: number;
+  latestTempC?: number | null;
+  latestHumidity?: number | null;
+  sensorOnlineCount: number;
+  sensorTotalCount: number;
+}
+
+export interface NetworkOverview {
+  generatedAt: string;
+  totalWarehouses: number;
+  activeWarehouses: number;
+  totalZones: number;
+  totalLocations: number;
+  totalCapacityKg: number;
+  totalOnHandKg: number;
+  totalReservedKg: number;
+  totalAvailableKg: number;
+  networkOccupancyPercent: number;
+  totalExpiringLots: number;
+  totalHeldLots: number;
+  totalOpenAlerts: number;
+  totalCriticalAlerts: number;
+  totalInTransitTransfers: number;
+  regions: RegionSummary[];
+  warehouses: WarehouseSummary[];
+}
+
+export interface NetworkStockItem {
+  balanceId: string;
+  warehouseId: string;
+  warehouseCode?: string | null;
+  warehouseName: string;
+  region: string;
+  zoneId?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  zoneType?: string | null;
+  locationId: string;
+  locationCode: string;
+  locationName: string;
+  lotId: string;
+  lotCode: string;
+  productId: string;
+  productName?: string;
+  expiryDate: string;
+  quantityKg: number;
+  reservedKg: number;
+  availableKg: number;
+  held: boolean;
+  receivedAt: string;
+}
+
+export interface ReconcileReport {
+  warehouseId: string;
+  ledgerKg: number;
+  balanceKg: number;
+  diffKg: number;
+  staleDrafts: number;
+  staleReservations: number;
+  expiredReservations: number;
+}
+
 export interface StorageLocation {
   id: string;
   warehouseId: string;
+  zoneId?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  zoneType?: string | null;
+  zoneColorHex?: string | null;
   code: string;
   name: string;
   capacityTons: number;
@@ -26,7 +268,7 @@ export interface StorageLocation {
 export type LocationInput = Pick<
   StorageLocation,
   "code" | "name" | "capacityTons" | "tempTargetC" | "humidityTarget"
->;
+> & { zoneId?: string | null };
 export interface LotSummary {
   id: string;
   productId: string;
@@ -37,8 +279,11 @@ export interface LotSummary {
   unit: string;
   status: string;
   receivedKg?: number;
+  damagedKg?: number;
   remainingReceivableKg?: number;
   transportStatus?: string;
+  targetWarehouseId?: string | null;
+  targetWarehouseName?: string | null;
   shipmentCode?: string;
   shipmentStatus?: "IN_TRANSIT" | "DELIVERED";
 }
@@ -48,6 +293,7 @@ export interface Balance {
   locationId: string;
   lotId: string;
   productId: string;
+  productName?: string;
   lotCode: string;
   expiryDate: string;
   quantityKg: number;
@@ -56,8 +302,50 @@ export interface Balance {
   held: boolean;
   receivedAt: string;
 }
+export interface ProductOption {
+  productId: string;
+  productName: string;
+}
 export type DocumentType =
-  "INBOUND" | "OUTBOUND" | "COUNT" | "ADJUSTMENT" | "TRANSFER";
+  | "INBOUND"
+  | "OUTBOUND"
+  | "COUNT"
+  | "ADJUSTMENT"
+  | "TRANSFER"
+  | "RETURN_IN"
+  | "DISPOSAL";
+
+export type WarehouseAccessRole = "MANAGER" | "OPERATOR" | "VIEWER";
+
+export interface WarehouseGrant {
+  warehouseId: string;
+  warehouseCode?: string | null;
+  warehouseName: string;
+  region?: string | null;
+  accessRole: WarehouseAccessRole;
+}
+
+export interface MyWarehouseAccess {
+  scopeMode: "ADMIN" | "SCOPED" | "NETWORK_FALLBACK";
+  canCreateWarehouse: boolean;
+  grants: WarehouseGrant[];
+}
+
+export interface WarehouseStaffAssignment {
+  id: string | null;
+  warehouseId: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  accessRole: WarehouseAccessRole;
+  assignedBy: string;
+  createdAt?: string | null;
+}
+
+export interface WarehouseStaffAssignmentInput {
+  userId: string;
+  accessRole: WarehouseAccessRole;
+}
 export interface DocumentLine {
   id?: string;
   lotId: string;
@@ -66,6 +354,9 @@ export interface DocumentLine {
   quantityKg: number;
   expectedKg?: number;
   receivedKg?: number;
+  damagedKg?: number;
+  defectReason?: string | null;
+  defectEvidenceUrl?: string | null;
 }
 export interface WarehouseDocument {
   id: string;
@@ -114,6 +405,7 @@ export interface Allocation {
 }
 export interface Reservation {
   orderCode?: string;
+  orderStatus?: string | null;
   id: string;
   orderId: number;
   status: string;
@@ -126,6 +418,7 @@ export interface EligibleWarehouseOrder {
   status: string;
   lines: {
     productId: string;
+    productName?: string;
     demandKg: number | null;
     remainingKg: number | null;
     issue: string | null;
@@ -165,6 +458,7 @@ export interface AlertAction {
 }
 export interface Forecast {
   productId: string;
+  productName?: string;
   availableKg: number;
   dailyOutboundKg: number;
   daysToClear?: number;
@@ -196,6 +490,8 @@ export interface WarehouseDashboard {
   draftDocuments: number;
   from: string;
   to: string;
+  returnedKg?: number;
+  disposedKg?: number;
 }
 
 export interface UnitConversion {

@@ -11,6 +11,8 @@ export const DOC_TYPE_LABELS: Record<DocumentType, string> = {
   COUNT: "Kiểm kê",
   ADJUSTMENT: "Điều chỉnh",
   TRANSFER: "Chuyển kho",
+  RETURN_IN: "Hoàn nhập",
+  DISPOSAL: "Xuất hủy",
 };
 
 export const MOVEMENT_LABELS: Record<string, { label: string; cls: string }> = {
@@ -38,6 +40,14 @@ export const MOVEMENT_LABELS: Record<string, { label: string; cls: string }> = {
     label: "Điều chỉnh",
     cls: "border-orange-300 bg-orange-50 text-orange-900",
   },
+  RETURN_IN: {
+    label: "Hoàn nhập KCS",
+    cls: "border-amber-300 bg-amber-50 text-amber-950",
+  },
+  DISPOSAL: {
+    label: "Xuất hủy",
+    cls: "border-rose-300 bg-rose-50 text-rose-900",
+  },
 };
 
 export const ALERT_TYPE_LABELS: Record<string, string> = {
@@ -47,6 +57,7 @@ export const ALERT_TYPE_LABELS: Record<string, string> = {
   LEDGER_MISMATCH: "Lệch sổ cái",
   STALE_DRAFT: "Phiếu nháp treo",
   LOGISTICS_DISCREPANCY: "Lệch chứng từ vận chuyển",
+  SHORTAGE_ALERT: "Thiếu hàng nhập kho",
   STALE_RESERVATION: "Giữ hàng treo",
   LOW_STOCK: "Tồn thấp",
   SENSOR_OFFLINE: "Mất tín hiệu",
@@ -74,6 +85,20 @@ export const STATUS_NAMES: Record<string, string> = {
   OPEN: "Chưa xử lý",
   ACKNOWLEDGED: "Đang xử lý",
   RESOLVED: "Đã xử lý",
+};
+
+export const ORDER_STATUS_LABELS: Record<string, string> = {
+  PENDING_PAYMENT: "Chờ thanh toán",
+  PENDING: "Chờ xử lý",
+  PAID: "Đã thanh toán",
+  CONFIRMED: "Đã xác nhận",
+  PROCESSING: "Đang chuẩn bị",
+  SHIPPING: "Đang giao hàng",
+  DELIVERED: "Đã giao",
+  COMPLETED: "Hoàn thành",
+  CANCELLED: "Đã hủy",
+  CANCELED: "Đã hủy",
+  REFUNDED: "Đã hoàn tiền",
 };
 
 const STATUS_TONES: Record<string, string> = {

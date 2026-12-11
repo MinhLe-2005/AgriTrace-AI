@@ -104,6 +104,7 @@ export function documentLineError(
   }
 
   const count = type === "COUNT" || type === "ADJUSTMENT";
+  const disposal = type === "DISPOSAL";
   const seen = new Set<string>();
   for (const [index, line] of lines.entries()) {
     const label = `Dòng ${index + 1}`;
@@ -117,10 +118,32 @@ export function documentLineError(
     if (!line.locationId) {
       return `${label}: vui lòng chọn vị trí lưu trữ.`;
     }
-    if (invalidPrecision(line.quantityKg, count)) {
+    const damagedKg = line.damagedKg ?? 0;
+    if (type === "INBOUND") {
+      if (invalidPrecision(line.quantityKg, true)) {
+        return `${label}: số lượng thực nhận phải lớn hơn hoặc bằng 0 và tối đa 3 chữ số thập phân.`;
+      }
+      if (invalidPrecision(damagedKg, true)) {
+        return `${label}: số kg hàng lỗi/hỏng phải lớn hơn hoặc bằng 0 và tối đa 3 chữ số thập phân.`;
+      }
+      if (Math.round((line.quantityKg + damagedKg) * 1000) <= 0) {
+        return `${label}: tổng khối lượng thực nhận và hàng hỏng phải lớn hơn 0.`;
+      }
+    } else if (invalidPrecision(line.quantityKg, count)) {
       return count
         ? `${label}: số lượng phải lớn hơn hoặc bằng 0 và có tối đa 3 chữ số thập phân.`
-        : `${label}: số lượng phải lớn hơn 0 và có tối đa 3 chữ số thập phân.`;
+        : `${label}: số lượng phải lớn hơn 0 và tối đa 3 chữ số thập phân.`;
+    }
+    if (disposal) {
+      const balance = issueStock.find(
+        (item) => item.lotId === line.lotId && item.locationId === line.locationId
+      );
+      if (balance) {
+        const unreserved = Math.max(0, balance.quantityKg - balance.reservedKg);
+        if (Math.round(line.quantityKg * 1000) > Math.round(unreserved * 1000)) {
+          return `${label}: chỉ có thể xuất hủy tối đa ${unreserved.toLocaleString("vi-VN")} kg (phần chưa bị giữ cho đơn hàng).`;
+        }
+      }
     }
     const key = `${lotId}:${line.locationId}`;
     if (seen.has(key)) {

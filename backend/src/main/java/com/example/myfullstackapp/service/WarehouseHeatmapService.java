@@ -139,21 +139,41 @@ public class WarehouseHeatmapService {
                                             : new Signal(
                                                     "GOOD",
                                                     "Hạn dùng còn trên " + warning + " ngày");
+            WarehouseZone zone = location.getZone();
+            UUID locZoneId = zone == null ? null : zone.getId();
             var device =
                     devices.stream()
                             .filter(d -> location.getId().equals(d.locationId()))
                             .findFirst()
                             .or(
                                     () ->
+                                            locZoneId == null
+                                                    ? Optional.empty()
+                                                    : devices.stream()
+                                                            .filter(
+                                                                    d ->
+                                                                            d.locationId() == null
+                                                                                    && locZoneId
+                                                                                            .equals(
+                                                                                                    d
+                                                                                                            .zoneId()))
+                                                            .findFirst())
+                            .or(
+                                    () ->
                                             devices.stream()
-                                                    .filter(d -> d.locationId() == null)
+                                                    .filter(
+                                                            d ->
+                                                                    d.locationId() == null
+                                                                            && d.zoneId() == null)
                                                     .findFirst())
                             .orElse(null);
             var reading = device == null ? null : latest.get(device.id());
             var scope =
                     device == null
                             ? "NONE"
-                            : device.locationId() == null ? "WAREHOUSE" : "LOCATION";
+                            : device.locationId() != null
+                                    ? "LOCATION"
+                                    : device.zoneId() != null ? "ZONE" : "WAREHOUSE";
             var related =
                     activeAlerts.stream()
                             .filter(
@@ -181,17 +201,28 @@ public class WarehouseHeatmapService {
                                                     || r.kind() == RuleKind.TEMPERATURE_LOW)
                             .filter(
                                     r ->
-                                            r.locationId() == null
-                                                    || (device != null
-                                                            && r.locationId()
-                                                                    .equals(device.locationId())))
+                                            (r.locationId() == null && r.zoneId() == null)
+                                                    || (locZoneId != null
+                                                            && r.locationId() == null
+                                                            && locZoneId.equals(r.zoneId()))
+                                                    || location.getId().equals(r.locationId()))
                             .toList();
             String policy =
-                    tempRules.isEmpty()
-                            ? "Mục tiêu "
-                                    + location.getTempTargetC().stripTrailingZeros().toPlainString()
-                                    + " °C ± 2 °C"
-                            : "Theo " + tempRules.size() + " quy tắc nhiệt độ đang bật";
+                    !tempRules.isEmpty()
+                            ? "Theo " + tempRules.size() + " quy tắc nhiệt độ đang bật"
+                            : zone != null
+                                    ? "Khu "
+                                            + zone.getCode()
+                                            + " ("
+                                            + zone.getTempMinC().stripTrailingZeros().toPlainString()
+                                            + "–"
+                                            + zone.getTempMaxC().stripTrailingZeros().toPlainString()
+                                            + " °C)"
+                                    : "Mục tiêu "
+                                            + location.getTempTargetC()
+                                                    .stripTrailingZeros()
+                                                    .toPlainString()
+                                            + " °C ± 2 °C";
             Signal temp;
             if (reading == null)
                 temp =
@@ -218,6 +249,16 @@ public class WarehouseHeatmapService {
                                 ? new Signal(
                                         "WARNING", "Vượt ngưỡng; đang theo dõi thời gian duy trì")
                                 : new Signal("GOOD", "Trong ngưỡng quy tắc");
+            } else if (zone != null) {
+                boolean outOfZoneRange =
+                        reading.temperature().compareTo(zone.getTempMinC()) < 0
+                                || reading.temperature().compareTo(zone.getTempMaxC()) > 0;
+                temp =
+                        outOfZoneRange
+                                ? new Signal(
+                                        "DANGER",
+                                        "Ngoài dải nhiệt độ khu " + zone.getCode())
+                                : new Signal("GOOD", "Trong ngưỡng khu " + zone.getCode());
             } else
                 temp =
                         reading.temperature()
@@ -249,6 +290,11 @@ public class WarehouseHeatmapService {
             cells.add(
                     new Cell(
                             location.getId(),
+                            zone == null ? null : zone.getId(),
+                            zone == null ? null : zone.getCode(),
+                            zone == null ? null : zone.getName(),
+                            zone == null ? null : zone.getZoneType(),
+                            zone == null ? null : zone.getColorHex(),
                             location.getCode(),
                             location.getName(),
                             warehouse.isActive() && location.isActive(),

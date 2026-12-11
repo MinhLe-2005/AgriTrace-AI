@@ -78,6 +78,24 @@ public class WarehouseMonitoringScheduler {
     }
 
     @Scheduled(
+            fixedDelayString = "${warehouse.logistics-alert.delay-ms:300000}",
+            initialDelayString = "${warehouse.logistics-alert.initial-delay-ms:60000}")
+    public void checkLogisticsShortages() {
+        for (var warehouse : warehouses.findAll()) {
+            if (!warehouse.isActive()) continue;
+            UUID id = warehouse.getId();
+            try {
+                reconciliation.refreshLogisticsAlerts(id);
+            } catch (Exception failure) {
+                log.warn(
+                        "Periodic logistics alert check failed for {} ({})",
+                        id,
+                        failure.getClass().getSimpleName());
+            }
+        }
+    }
+
+    @Scheduled(
             cron = "${warehouse.reconciliation.cron:0 30 23 * * *}",
             zone = "Asia/Ho_Chi_Minh")
     public void reconcileEndOfDay() {

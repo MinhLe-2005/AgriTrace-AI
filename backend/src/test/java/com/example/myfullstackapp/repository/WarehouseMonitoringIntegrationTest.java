@@ -151,7 +151,7 @@ class WarehouseMonitoringIntegrationTest {
 
     private DeviceSecret sensor() {
         return monitoring.createDevice(
-                warehouseId, new DeviceInput("DEMO sensor", locationId, true), "staff");
+                warehouseId, new DeviceInput("Cold Sensor", locationId, false), "staff");
     }
 
     private DeviceSecret realSensor() {
@@ -252,22 +252,31 @@ class WarehouseMonitoringIntegrationTest {
                                 "staff"));
         var sensor = sensor();
         assertThrows(ConflictException.class, () -> sensor());
-        assertThrows(
-                IllegalArgumentException.class,
-                () ->
-                        telemetry.ingest(
-                                new TelemetryInput(
-                                        sensor.device().id(),
-                                        sensor.deviceKey(),
-                                        UUID.randomUUID(),
-                                        now.get(),
-                                        BigDecimal.ONE,
-                                        BigDecimal.TEN,
-                                        false)));
+        var manual =
+                telemetry.recordManual(
+                        warehouseId,
+                        new ManualReadingInput(
+                                sensor.device().id(),
+                                BigDecimal.ONE,
+                                BigDecimal.TEN,
+                                now.get()),
+                        "staff");
+        assertFalse(manual.simulated());
         monitoring.disableDevice(warehouseId, sensor.device().id(), "manager");
         assertThrows(
                 WarehouseSensorAuthenticationException.class,
                 () -> ingest(sensor, UUID.randomUUID(), now.get(), "4"));
+        assertThrows(
+                ConflictException.class,
+                () ->
+                        telemetry.recordManual(
+                                warehouseId,
+                                new ManualReadingInput(
+                                        sensor.device().id(),
+                                        BigDecimal.ONE,
+                                        BigDecimal.TEN,
+                                        now.get()),
+                                "staff"));
     }
 
     @Test

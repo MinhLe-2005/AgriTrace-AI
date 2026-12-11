@@ -29,7 +29,29 @@ public final class WarehouseOperations {
             @NotNull String lotId,
             @NotNull UUID locationId,
             UUID targetLocationId,
-            @NotNull @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal quantityKg) {}
+            @NotNull @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal quantityKg,
+            @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal damagedKg,
+            @Size(max = 500) String defectReason,
+            @Size(max = 500) String defectEvidenceUrl) {
+        public LineInput(
+                String lotId, UUID locationId, UUID targetLocationId, BigDecimal quantityKg) {
+            this(lotId, locationId, targetLocationId, quantityKg, BigDecimal.ZERO, null, null);
+        }
+
+        public LineInput(
+                String lotId,
+                UUID locationId,
+                UUID targetLocationId,
+                BigDecimal quantityKg,
+                BigDecimal damagedKg,
+                String defectReason) {
+            this(lotId, locationId, targetLocationId, quantityKg, damagedKg, defectReason, null);
+        }
+
+        public BigDecimal safeDamagedKg() {
+            return damagedKg == null ? BigDecimal.ZERO : damagedKg;
+        }
+    }
 
     public record DocumentInput(
             UUID targetWarehouseId,
@@ -59,7 +81,34 @@ public final class WarehouseOperations {
             UUID targetLocationId,
             BigDecimal quantityKg,
             BigDecimal expectedKg,
-            BigDecimal receivedKg) {}
+            BigDecimal receivedKg,
+            BigDecimal damagedKg,
+            String defectReason,
+            String defectEvidenceUrl) {
+        public LineView(
+                UUID id,
+                String lotId,
+                UUID locationId,
+                UUID targetLocationId,
+                BigDecimal quantityKg,
+                BigDecimal expectedKg,
+                BigDecimal receivedKg) {
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, BigDecimal.ZERO, null, null);
+        }
+
+        public LineView(
+                UUID id,
+                String lotId,
+                UUID locationId,
+                UUID targetLocationId,
+                BigDecimal quantityKg,
+                BigDecimal expectedKg,
+                BigDecimal receivedKg,
+                BigDecimal damagedKg,
+                String defectReason) {
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, damagedKg, defectReason, null);
+        }
+    }
 
     public record DocumentView(
             UUID id,
@@ -103,11 +152,47 @@ public final class WarehouseOperations {
             BigDecimal reservedKg,
             BigDecimal availableKg,
             boolean held,
-            Instant receivedAt) {}
+            Instant receivedAt,
+            String productName) {
+        public BalanceView(
+                UUID id,
+                UUID warehouseId,
+                UUID locationId,
+                String lotId,
+                String productId,
+                String lotCode,
+                LocalDate expiryDate,
+                BigDecimal quantityKg,
+                BigDecimal reservedKg,
+                BigDecimal availableKg,
+                boolean held,
+                Instant receivedAt) {
+            this(
+                    id,
+                    warehouseId,
+                    locationId,
+                    lotId,
+                    productId,
+                    lotCode,
+                    expiryDate,
+                    quantityKg,
+                    reservedKg,
+                    availableKg,
+                    held,
+                    receivedAt,
+                    productId);
+        }
+    }
 
     public record InventoryPage(List<BalanceView> rows, boolean hasNext) {}
 
-    public record InventoryLabel(UUID balanceId, String lotId, String lotCode, String productId) {}
+    public record InventoryLabel(
+            UUID balanceId, String lotId, String lotCode, String productId, String productName) {
+        public InventoryLabel(UUID balanceId, String lotId, String lotCode, String productId) {
+            this(balanceId, lotId, lotCode, productId, productId);
+        }
+    }
+    public record ProductOption(String productId, String productName) {}
     public record LotLabel(String lotId, String lotCode, String productId) {}
 
     public record InventoryLabelRequest(
@@ -132,7 +217,16 @@ public final class WarehouseOperations {
             @Min(1) @Max(1440) int ttlMinutes) {}
 
     public record OrderDemandLine(
-            String productId, BigDecimal demandKg, BigDecimal remainingKg, String issue) {}
+            String productId,
+            BigDecimal demandKg,
+            BigDecimal remainingKg,
+            String issue,
+            String productName) {
+        public OrderDemandLine(
+                String productId, BigDecimal demandKg, BigDecimal remainingKg, String issue) {
+            this(productId, demandKg, remainingKg, issue, productId);
+        }
+    }
 
     public record EligibleOrder(
             long id, String orderCode, String status, List<OrderDemandLine> lines) {}
@@ -157,8 +251,23 @@ public final class WarehouseOperations {
     }
 
     public record ReservationView(
-            UUID id, Long orderId, String status, Instant expiresAt, List<AllocationView> lines,
-            String orderCode) {}
+            UUID id,
+            Long orderId,
+            String status,
+            Instant expiresAt,
+            List<AllocationView> lines,
+            String orderCode,
+            String orderStatus) {
+        public ReservationView(
+                UUID id,
+                Long orderId,
+                String status,
+                Instant expiresAt,
+                List<AllocationView> lines,
+                String orderCode) {
+            this(id, orderId, status, expiresAt, lines, orderCode, null);
+        }
+    }
 
     public record FefoInput(
             @NotNull String productId,
@@ -215,7 +324,27 @@ public final class WarehouseOperations {
             BigDecimal daysToClear,
             LocalDate earliestExpiry,
             String evidence,
-            String recommendation) {}
+            String recommendation,
+            String productName) {
+        public Forecast(
+                String productId,
+                BigDecimal availableKg,
+                BigDecimal dailyOutboundKg,
+                BigDecimal daysToClear,
+                LocalDate earliestExpiry,
+                String evidence,
+                String recommendation) {
+            this(
+                    productId,
+                    availableKg,
+                    dailyOutboundKg,
+                    daysToClear,
+                    earliestExpiry,
+                    evidence,
+                    recommendation,
+                    productId);
+        }
+    }
 
     public record Dashboard(
             BigDecimal onHandKg,
@@ -229,7 +358,39 @@ public final class WarehouseOperations {
             long openAlerts,
             long draftDocuments,
             LocalDate from,
-            LocalDate to) {}
+            LocalDate to,
+            BigDecimal returnedKg,
+            BigDecimal disposedKg) {
+        public Dashboard(
+                BigDecimal onHandKg,
+                BigDecimal reservedKg,
+                BigDecimal availableKg,
+                BigDecimal inboundKg,
+                BigDecimal outboundKg,
+                BigDecimal capacityKg,
+                long heldBalances,
+                long expiringBalances,
+                long openAlerts,
+                long draftDocuments,
+                LocalDate from,
+                LocalDate to) {
+            this(
+                    onHandKg,
+                    reservedKg,
+                    availableKg,
+                    inboundKg,
+                    outboundKg,
+                    capacityKg,
+                    heldBalances,
+                    expiringBalances,
+                    openAlerts,
+                    draftDocuments,
+                    from,
+                    to,
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO);
+        }
+    }
 
     public record LotSummary(
             String id,
@@ -244,7 +405,43 @@ public final class WarehouseOperations {
             String transportStatus,
             String shipmentCode,
             String shipmentStatus,
-            String productName) {
+            String productName,
+            BigDecimal damagedKg,
+            UUID targetWarehouseId,
+            String targetWarehouseName) {
+        public LotSummary(
+                String id,
+                String productId,
+                String lotCode,
+                LocalDate expiryDate,
+                BigDecimal initialQuantity,
+                String unit,
+                String status,
+                BigDecimal receivedKg,
+                BigDecimal remainingReceivableKg,
+                String transportStatus,
+                String shipmentCode,
+                String shipmentStatus,
+                String productName) {
+            this(
+                    id,
+                    productId,
+                    lotCode,
+                    expiryDate,
+                    initialQuantity,
+                    unit,
+                    status,
+                    receivedKg,
+                    remainingReceivableKg,
+                    transportStatus,
+                    shipmentCode,
+                    shipmentStatus,
+                    productName,
+                    BigDecimal.ZERO,
+                    null,
+                    null);
+        }
+
         public LotSummary(
                 String id,
                 String productId,
@@ -253,7 +450,23 @@ public final class WarehouseOperations {
                 BigDecimal initialQuantity,
                 String unit,
                 String status) {
-            this(id, productId, lotCode, expiryDate, initialQuantity, unit, status, null, null, null, null, null, productId);
+            this(
+                    id,
+                    productId,
+                    lotCode,
+                    expiryDate,
+                    initialQuantity,
+                    unit,
+                    status,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    productId,
+                    BigDecimal.ZERO,
+                    null,
+                    null);
         }
     }
 }

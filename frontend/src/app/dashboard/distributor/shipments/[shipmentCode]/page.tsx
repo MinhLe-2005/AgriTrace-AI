@@ -39,6 +39,7 @@ import {
 } from "@/features/distributor/types";
 import { getApiErrorMessage } from "@/lib/api";
 import { distributorService } from "@/services/distributor.service";
+import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 
 const fieldClassName =
@@ -93,8 +94,23 @@ function googleMapsUrl(
 export default function ShipmentDetailPage() {
   const params = useParams<{ shipmentCode: string }>();
   const shipmentCode = decodeURIComponent(params.shipmentCode);
+  const user = useAuthStore((state) => state.user);
+  const canMutateShipment = Boolean(
+    user?.roles?.some((role) =>
+      ["DISTRIBUTOR", "ROLE_DISTRIBUTOR", "ADMIN", "ROLE_ADMIN"].includes(String(role))
+    )
+  );
+  const isWarehouseOnly = !canMutateShipment;
+  const backHref = isWarehouseOnly
+    ? "/dashboard/distributor/messages"
+    : "/dashboard/distributor/shipments";
+  const backLabel = isWarehouseOnly
+    ? "Quay lại hộp thư điều phối"
+    : "Quay lại danh sách vận chuyển";
   const [shipment, setShipment] = useState<DistributorShipment | null>(null);
   const [isLoadingShipment, setIsLoadingShipment] = useState(true);
+  const [shortageReason, setShortageReason] = useState("");
+  const [reconcilingShortage, setReconcilingShortage] = useState(false);
   const [status, setStatus] = useState<ShipmentStatus>(
     () => shipment?.status ?? "PREPARING"
   );
@@ -401,6 +417,34 @@ export default function ShipmentDetailPage() {
     }
   }
 
+  async function handleReconcileShortage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!shipment || !shortageReason.trim()) {
+      toast.error("Vui lòng nhập lý do đối soát hao hụt / thiếu hàng.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Chốt đóng chuyến ${shipment.shipmentCode} theo số lượng kho đã thực nhận?`
+      )
+    ) {
+      return;
+    }
+    setReconcilingShortage(true);
+    try {
+      const updated = await distributorService.reconcileShortage(
+        shipment.shipmentCode,
+        shortageReason.trim()
+      );
+      applyShipment(updated, "Đã đối soát và chốt đóng chuyến thiếu hàng.");
+      setShortageReason("");
+    } catch (error) {
+      toast.error(`Không thể đối soát thiếu hàng: ${getApiErrorMessage(error)}`);
+    } finally {
+      setReconcilingShortage(false);
+    }
+  }
+
   if (isLoadingShipment) {
     return (
       <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
@@ -413,10 +457,10 @@ export default function ShipmentDetailPage() {
     return (
       <div className="space-y-5">
         <Link
-          href="/dashboard/distributor/shipments"
+          href={backHref}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:underline"
         >
-          <ArrowLeft size={15} /> Quay lại danh sách vận chuyển
+          <ArrowLeft size={15} /> {backLabel}
         </Link>
         <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
           Không tìm thấy chuyến <strong>{shipmentCode}</strong>.
@@ -425,13 +469,19 @@ export default function ShipmentDetailPage() {
     );
   }
 
+  const hasShortageToReconcile =
+    shipment.plannedQuantityKg != null &&
+    (shipment.receivedQuantityKg ?? 0) < shipment.plannedQuantityKg &&
+    shipment.status !== "RECEIVED" &&
+    shipment.status !== "CANCELLED";
+
   return (
     <div className="space-y-6">
       <Link
-        href="/dashboard/distributor/shipments"
+        href={backHref}
         className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 hover:underline"
       >
-        <ArrowLeft size={15} /> Quay lại danh sách vận chuyển
+        <ArrowLeft size={15} /> {backLabel}
       </Link>
       <DistributorPageHeader
         title={`Hành trình ${shipment.shipmentCode}`}
@@ -440,12 +490,14 @@ export default function ShipmentDetailPage() {
         actions={
           <>
             <ShipmentStatusBadge status={shipment.status} />
-            <Link
-              href={`/dashboard/distributor/receive?shipment=${encodeURIComponent(shipment.shipmentCode)}`}
-              className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-400"
-            >
-              <QrCode size={15} /> Tiếp nhận QR
-            </Link>
+            {canMutateShipment && !shipment.destinationWarehouseId && (
+              <Link
+                href={`/dashboard/distributor/receive?shipment=${encodeURIComponent(shipment.shipmentCode)}`}
+                className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-amber-950 hover:bg-amber-400"
+              >
+                <QrCode size={15} /> Tiếp nhận QR
+              </Link>
+            )}
           </>
         }
       />
@@ -520,33 +572,39 @@ export default function ShipmentDetailPage() {
                     </p>
                   )}
                 </div>
-                {gpsTracking ? (
-                  <button
-                    type="button"
-                    onClick={() => stopGpsTracking()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                  >
-                    <Square size={13} /> Dừng GPS
-                  </button>
-                ) : shipment.status === "IN_TRANSIT" ? (
-                  <button
-                    type="button"
-                    onClick={startGpsTracking}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
-                  >
-                    <Crosshair size={14} /> Bắt đầu GPS
-                  </button>
-                ) : shipment.status === "PREPARING" ? (
-                  <button
-                    type="button"
-                    onClick={startGpsTracking}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-amber-950 shadow-sm transition hover:bg-amber-400"
-                  >
-                    <Truck size={14} /> Xuất phát & Bật GPS
-                  </button>
+                {canMutateShipment ? (
+                  gpsTracking ? (
+                    <button
+                      type="button"
+                      onClick={() => stopGpsTracking()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Square size={13} /> Dừng GPS
+                    </button>
+                  ) : shipment.status === "IN_TRANSIT" ? (
+                    <button
+                      type="button"
+                      onClick={startGpsTracking}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                    >
+                      <Crosshair size={14} /> Bắt đầu GPS
+                    </button>
+                  ) : shipment.status === "PREPARING" ? (
+                    <button
+                      type="button"
+                      onClick={startGpsTracking}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-amber-950 shadow-sm transition hover:bg-amber-400"
+                    >
+                      <Truck size={14} /> Xuất phát & Bật GPS
+                    </button>
+                  ) : (
+                    <p className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-[11px] leading-relaxed text-gray-500">
+                      Chuyến hàng đã hoàn tất hành trình.
+                    </p>
+                  )
                 ) : (
-                  <p className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-[11px] leading-relaxed text-gray-500">
-                    Chuyến hàng đã hoàn tất hành trình.
+                  <p className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-[11px] leading-relaxed text-emerald-900">
+                    Chế độ theo dõi Thủ kho: xem trực tiếp GPS, nhiệt độ và trao đổi điều phối với tài xế.
                   </p>
                 )}
                 {displayedGps && (
@@ -642,54 +700,56 @@ export default function ShipmentDetailPage() {
             </div>
           </section>
 
-          <section className="shadow-xs rounded-2xl border border-gray-200 bg-white p-4">
-            <h2 className="flex items-center gap-2 text-sm font-bold text-gray-900">
-              <Navigation size={17} className="text-amber-700" /> Ghi nhận vị
-              trí & cảm biến
-            </h2>
-            <p className="mt-1 text-xs text-gray-500">
-              Không thay đổi trạng thái chuyến hàng.
-            </p>
-            <form
-              onSubmit={addTracking}
-              className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
-            >
-              <Input
-                label="Vị trí *"
-                value={trackingLocation}
-                onChange={setTrackingLocation}
-                placeholder="Ví dụ: Trạm thu phí Long Thành"
-              />
-              <Input
-                label="Nhiệt độ (°C)"
-                type="number"
-                value={trackingTemp}
-                onChange={setTrackingTemp}
-                placeholder={String(shipment.temperatureC)}
-              />
-              <Input
-                label="Độ ẩm (%)"
-                type="number"
-                value={trackingHumidity}
-                onChange={setTrackingHumidity}
-                placeholder="Ví dụ: 85"
-              />
-              <Input
-                label="Ghi chú"
-                value={trackingNote}
-                onChange={setTrackingNote}
-                placeholder="Tình trạng xe / lô hàng"
-              />
-              <div className="flex justify-end sm:col-span-2">
-                <button
-                  disabled={savingTracking}
-                  className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
-                >
-                  {savingTracking ? "Đang lưu..." : "Ghi nhận hành trình"}
-                </button>
-              </div>
-            </form>
-          </section>
+          {canMutateShipment && (
+            <section className="shadow-xs rounded-2xl border border-gray-200 bg-white p-4">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-gray-900">
+                <Navigation size={17} className="text-amber-700" /> Ghi nhận vị
+                trí & cảm biến
+              </h2>
+              <p className="mt-1 text-xs text-gray-500">
+                Không thay đổi trạng thái chuyến hàng.
+              </p>
+              <form
+                onSubmit={addTracking}
+                className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
+              >
+                <Input
+                  label="Vị trí *"
+                  value={trackingLocation}
+                  onChange={setTrackingLocation}
+                  placeholder="Ví dụ: Trạm thu phí Long Thành"
+                />
+                <Input
+                  label="Nhiệt độ (°C)"
+                  type="number"
+                  value={trackingTemp}
+                  onChange={setTrackingTemp}
+                  placeholder={String(shipment.temperatureC)}
+                />
+                <Input
+                  label="Độ ẩm (%)"
+                  type="number"
+                  value={trackingHumidity}
+                  onChange={setTrackingHumidity}
+                  placeholder="Ví dụ: 85"
+                />
+                <Input
+                  label="Ghi chú"
+                  value={trackingNote}
+                  onChange={setTrackingNote}
+                  placeholder="Tình trạng xe / lô hàng"
+                />
+                <div className="flex justify-end sm:col-span-2">
+                  <button
+                    disabled={savingTracking}
+                    className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                  >
+                    {savingTracking ? "Đang lưu..." : "Ghi nhận hành trình"}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
         </div>
 
         <div className="space-y-5">
@@ -714,6 +774,17 @@ export default function ShipmentDetailPage() {
                   {shipment.lotCode || "—"}
                 </dd>
               </div>
+              {shipment.plannedQuantityKg != null && (
+                <div>
+                  <dt className="text-[10px] font-bold uppercase text-gray-400">
+                    Tiến độ nhập kho
+                  </dt>
+                  <dd className="mt-0.5 font-semibold text-emerald-800">
+                    {(shipment.receivedQuantityKg ?? 0).toLocaleString("vi-VN")} /{" "}
+                    {shipment.plannedQuantityKg.toLocaleString("vi-VN")} kg
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt className="text-[10px] font-bold uppercase text-gray-400">
                   Đơn liên quan
@@ -735,6 +806,41 @@ export default function ShipmentDetailPage() {
             </dl>
           </section>
 
+          {hasShortageToReconcile && (
+            <section className="shadow-xs rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-xs">
+              <h2 className="text-sm font-bold text-amber-950">
+                Đối soát đóng chuyến thiếu hàng
+              </h2>
+              <p className="mt-1 text-amber-900/90 leading-relaxed">
+                Kho mới nhận{" "}
+                <strong>{(shipment.receivedQuantityKg ?? 0).toLocaleString("vi-VN")} kg</strong> /{" "}
+                <strong>{shipment.plannedQuantityKg?.toLocaleString("vi-VN")} kg</strong> kế hoạch.
+                Nếu phần thiếu bị hao hụt hoặc không giao tiếp, xác nhận đối soát để chốt chuyến.
+              </p>
+              <form onSubmit={handleReconcileShortage} className="mt-3 space-y-2.5">
+                <textarea
+                  value={shortageReason}
+                  onChange={(e) => setShortageReason(e.target.value)}
+                  rows={2}
+                  required
+                  maxLength={500}
+                  placeholder="Ghi rõ lý do hao hụt / biên bản đối soát..."
+                  className={`${fieldClassName} h-auto resize-y py-2`}
+                />
+                <button
+                  type="submit"
+                  disabled={reconcilingShortage}
+                  className="w-full rounded-xl bg-amber-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-800 disabled:opacity-60"
+                >
+                  {reconcilingShortage
+                    ? "Đang đối soát..."
+                    : "Xác nhận đối soát & chốt chuyến"}
+                </button>
+              </form>
+            </section>
+          )}
+
+          {canMutateShipment && (
           <section className="shadow-xs rounded-2xl border border-gray-200 bg-white p-4">
             <h2 className="flex items-center gap-2 text-sm font-bold text-gray-900">
               <ClipboardCheck size={17} className="text-amber-700" /> Cập nhật
@@ -817,6 +923,7 @@ export default function ShipmentDetailPage() {
               </form>
             )}
           </section>
+          )}
 
           {shipment.receipt && (
             <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
@@ -844,13 +951,14 @@ export default function ShipmentDetailPage() {
             shipmentCode={shipment.shipmentCode}
           />
 
-          {shipment.orderCodes.map((code) => (
-            <DeliveryCustomerChatPanel
-              key={code}
-              orderCode={code}
-              driverName={shipment.driverName}
-            />
-          ))}
+          {canMutateShipment &&
+            shipment.orderCodes.map((code) => (
+              <DeliveryCustomerChatPanel
+                key={code}
+                orderCode={code}
+                driverName={shipment.driverName}
+              />
+            ))}
         </div>
       </div>
     </div>

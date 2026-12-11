@@ -60,7 +60,7 @@ class WarehouseMonitoringControllerTest {
                 + UUID.randomUUID()
                 + "\",\"deviceKey\":\"invalid-key\",\"messageId\":\""
                 + UUID.randomUUID()
-                + "\",\"recordedAt\":\"2026-10-30T00:00:00Z\",\"temperature\":4,\"humidity\":85,\"simulated\":true}";
+                + "\",\"recordedAt\":\"2026-10-30T00:00:00Z\",\"temperature\":4,\"humidity\":85}";
     }
 
     @Test
@@ -121,7 +121,7 @@ class WarehouseMonitoringControllerTest {
                         null,
                         "Sensor",
                         true,
-                        true,
+                        false,
                         Instant.now(),
                         null,
                         null);
@@ -131,7 +131,7 @@ class WarehouseMonitoringControllerTest {
                         post(base + "/devices")
                                 .with(user("manager").roles("WAREHOUSE"))
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"name\":\"Sensor\",\"simulated\":true}"))
+                                .content("{\"name\":\"Sensor\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.deviceKey").value("one-time-test-key"));
         when(monitoring.devices(warehouseId)).thenReturn(List.of(device));
@@ -175,5 +175,55 @@ class WarehouseMonitoringControllerTest {
                                         org.hamcrest.Matchers.containsString("no-store")));
         verify(stream).subscribe(warehouseId);
         emitter.complete();
+    }
+
+    @Test
+    void warehouseStaffCanRecordManualReadingAndInvalidOrUnauthorizedBlocked() throws Exception {
+        UUID deviceId = UUID.randomUUID();
+        var reading =
+                new ReadingView(
+                        UUID.randomUUID(),
+                        deviceId,
+                        null,
+                        "Cảm biến phòng mát",
+                        Instant.now(),
+                        Instant.now(),
+                        new java.math.BigDecimal("4.5"),
+                        new java.math.BigDecimal("84"),
+                        true,
+                        false);
+        when(telemetry.recordManual(eq(warehouseId), any(), eq("staff"))).thenReturn(reading);
+
+        mvc.perform(
+                        post(base + "/readings/manual")
+                                .with(user("staff").roles("WAREHOUSE"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"deviceId\":\""
+                                                + deviceId
+                                                + "\",\"temperature\":4.5,\"humidity\":84}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.temperature").value(4.5))
+                .andExpect(jsonPath("$.data.simulated").value(false));
+
+        mvc.perform(
+                        post(base + "/readings/manual")
+                                .with(user("staff").roles("WAREHOUSE"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"deviceId\":\""
+                                                + deviceId
+                                                + "\",\"temperature\":4.5,\"humidity\":150}"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(
+                        post(base + "/readings/manual")
+                                .with(user("buyer").roles("CUSTOMER"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"deviceId\":\""
+                                                + deviceId
+                                                + "\",\"temperature\":4.5,\"humidity\":84}"))
+                .andExpect(status().isForbidden());
     }
 }

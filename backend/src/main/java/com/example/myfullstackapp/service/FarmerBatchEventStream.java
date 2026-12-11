@@ -64,7 +64,11 @@ public class FarmerBatchEventStream {
         payload.put("statusColor", lot.getStatusColor());
         payload.put("transportStatus", lot.getTransportStatus());
         payload.put("transportDestination", lot.getTransportDestination());
-        payload.put("actionType", actionType); // ADMIN_APPROVED, DRIVER_PICKUP, WAREHOUSE_INBOUND, STATUS_UPDATED
+        payload.put("targetWarehouseId", lot.getTargetWarehouseId() != null ? lot.getTargetWarehouseId().toString() : null);
+        payload.put("receivedGoodKg", lot.getReceivedGoodKg());
+        payload.put("damagedKg", lot.getDamagedKg());
+        payload.put("defectNote", lot.getDefectNote());
+        payload.put("actionType", actionType); // ADMIN_APPROVED, DRIVER_PICKUP, WAREHOUSE_INBOUND, WAREHOUSE_INBOUND_DEFECT, STATUS_UPDATED
         payload.put("actorRole", actorRole);   // ADMIN, DISTRIBUTOR, WAREHOUSE, FARMER
         payload.put("note", note != null ? note : "");
         payload.put("timestamp", LocalDateTime.now().format(TIME_FMT));
