@@ -883,9 +883,18 @@ export default function HomePage() {
                         {/* Rating & Stock */}
                         <div className="flex items-center justify-between text-xs">
                           <div className="flex items-center gap-1">
-                            <Star size={13} className="fill-amber-400 text-amber-400" />
-                            <span className="font-bold text-[#16261E]">{p.rating}</span>
-                            <span className="text-stone-400">({p.reviews})</span>
+                            <Star
+                              size={13}
+                              className={p.reviews > 0 ? "fill-amber-400 text-amber-400" : "text-stone-300"}
+                            />
+                            {p.reviews > 0 ? (
+                              <>
+                                <span className="font-bold text-[#16261E]">{p.rating}</span>
+                                <span className="text-stone-400">({p.reviews})</span>
+                              </>
+                            ) : (
+                              <span className="text-stone-400">Chưa có đánh giá</span>
+                            )}
                           </div>
 
                           <span className="font-mono text-[10px] text-[#166534] font-bold bg-emerald-50/80 px-2 py-0.5 rounded border border-emerald-200">
@@ -1216,8 +1225,13 @@ export default function HomePage() {
 
                     <div className="flex items-center gap-1.5 text-xs">
                       <div className="flex items-center text-amber-400">
-                        <Star size={13} className="fill-amber-400" />
-                        <span className="ml-1 font-bold text-[#16261E]">{selectedProduct.rating}</span>
+                        <Star
+                          size={13}
+                          className={selectedProduct.reviews > 0 ? "fill-amber-400 text-amber-400" : "text-stone-300"}
+                        />
+                        <span className="ml-1 font-bold text-[#16261E]">
+                          {selectedProduct.reviews > 0 ? selectedProduct.rating : "Chưa có"}
+                        </span>
                       </div>
                       <span className="text-stone-400">· {selectedProduct.reviews} đánh giá</span>
                     </div>

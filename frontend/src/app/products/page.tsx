@@ -1204,9 +1204,18 @@ function ProductsContent() {
                         {/* Rating & Stock */}
                         <div className="flex items-center justify-between text-xs">
                           <div className="flex items-center gap-1">
-                            <Star size={13} className="fill-amber-400 text-amber-400" />
-                            <span className="font-bold text-[#16261E]">{p.rating}</span>
-                            <span className="text-stone-400">({p.reviews} đánh giá)</span>
+                            <Star
+                              size={13}
+                              className={p.reviews > 0 ? "fill-amber-400 text-amber-400" : "text-stone-300"}
+                            />
+                            {p.reviews > 0 ? (
+                              <>
+                                <span className="font-bold text-[#16261E]">{p.rating}</span>
+                                <span className="text-stone-400">({p.reviews} đánh giá)</span>
+                              </>
+                            ) : (
+                              <span className="text-stone-400">Chưa có đánh giá</span>
+                            )}
                           </div>
 
                           {p.stockLeft <= 0 ? (
@@ -1455,13 +1464,18 @@ function ProductsContent() {
                     {/* Rating & reviews */}
                     <div className="flex items-center gap-2 text-xs pt-0.5 flex-wrap">
                       <div className="flex items-center text-amber-500 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                        <Star size={13} className="fill-amber-400 text-amber-400" />
+                        <Star size={13} className={displayedReviews.length > 0 ? "fill-amber-400 text-amber-400" : "text-stone-300"} />
                         <span className="ml-1 font-bold text-amber-900">
-                          {selectedProduct.rating || "5.0"}
+                          {displayedReviews.length > 0
+                            ? (
+                                displayedReviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) /
+                                displayedReviews.length
+                              ).toFixed(1)
+                            : "Chưa có"}
                         </span>
                       </div>
                       <span className="text-gray-500">
-                        ({productReviews.length} đánh giá từ người mua)
+                        ({displayedReviews.length} đánh giá thực tế từ người mua)
                       </span>
                       <button
                         type="button"
@@ -1674,13 +1688,19 @@ function ProductsContent() {
                       </h4>
                     </div>
                     <p className="text-xs text-stone-600">
-                      100% đánh giá có hình ảnh từ khách hàng mở thùng cùng tài xế xe lạnh
+                      Đánh giá thực tế từ khách hàng đã nhận hàng & đồng kiểm trên hệ thống
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-emerald-900 bg-emerald-100/90 px-3 py-1 rounded-full border border-emerald-300 flex items-center gap-1.5 shadow-2xs">
                       <BadgeCheck size={14} className="text-emerald-700" />
-                      Chuẩn VietGAP 5.0 ★
+                      {selectedProduct.cert || "VietGAP"}
+                      {displayedReviews.length > 0
+                        ? ` · ${(
+                            displayedReviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) /
+                            displayedReviews.length
+                          ).toFixed(1)} ★`
+                        : ""}
                     </span>
                   </div>
                 </div>

@@ -168,6 +168,9 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("UPDATE agri_products SET harvest = 'Thu hoạch lứa chín mọng' WHERE name ILIKE '%Cà Chua%'");
                     st.execute("UPDATE agri_products SET harvest = 'Chính vụ thu hoạch tươi' WHERE name ILIKE '%Cam Sành%'");
                     st.execute("UPDATE agri_products SET harvest = 'Thu hoạch tươi theo đơn' WHERE harvest = 'Hôm nay, 05:30 Sáng' OR harvest IS NULL");
+                    st.execute("UPDATE agri_products p SET "
+                            + "reviews = COALESCE((SELECT COUNT(*)::int FROM agri_reviews r WHERE LOWER(TRIM(r.product_name)) = LOWER(TRIM(p.name))), 0), "
+                            + "rating = COALESCE((SELECT ROUND(AVG(r.rating)::numeric, 1)::double precision FROM agri_reviews r WHERE LOWER(TRIM(r.product_name)) = LOWER(TRIM(p.name))), 5.0)");
                     log.info("Database schema compatibility check & Sprint 3 column auto-migration completed.");
                 }
             }
