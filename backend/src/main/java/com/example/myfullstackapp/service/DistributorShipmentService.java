@@ -574,12 +574,17 @@ public class DistributorShipmentService {
                         order.setPaymentRef("COD-PAID-" + order.getOrderCode());
                     }
                     if (loyaltyService != null) {
-                        loyaltyService.awardOrderPoints(
-                                order.getUserEmail(),
-                                order.getTotal() != null ? order.getTotal() : 0L,
-                                order.getOrderCode(),
-                                order.getPointsAwarded() != null && order.getPointsAwarded() > 0 ? order.getPointsAwarded() : 20
-                        );
+                        int basePts = order.getPointsAwarded() != null && order.getPointsAwarded() > 0
+                                ? order.getPointsAwarded()
+                                : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());
+                        if (basePts > 0) {
+                            loyaltyService.awardOrderPoints(
+                                    order.getUserEmail(),
+                                    order.getTotal() != null ? order.getTotal() : 0L,
+                                    order.getOrderCode(),
+                                    basePts
+                            );
+                        }
                     }
                 }
             }

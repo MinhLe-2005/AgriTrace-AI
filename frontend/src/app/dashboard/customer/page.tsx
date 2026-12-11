@@ -68,6 +68,7 @@ import { CustomerMessagesPanel } from "@/features/order-chat/CustomerMessagesPan
 import { FarmProfileModal } from "@/components/farm/farm-profile-modal";
 import { orderChatService } from "@/services/order-chat.service";
 import { loyaltyService, type LoyaltyProfile } from "@/services/loyalty.service";
+import { calculateAgriClubPoints } from "@/lib/loyalty-points";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { reviewService } from "@/services/review.service";
 import { useAuthStore } from "@/stores/auth-store";
@@ -675,7 +676,9 @@ function CustomerDashboardContent() {
               driverPhone: o.driverPhone || "0912.888.777",
               shippingFee: o.shippingFee || 0,
               total: o.total,
-              pointsAwarded: o.pointsAwarded ?? Math.max(1, Math.floor((o.total || 0) / 10000)),
+              pointsAwarded:
+                o.pointsAwarded ??
+                calculateAgriClubPoints(Math.max(0, (o.total || 0) - (o.shippingFee || 0)), 1.0),
               voucherUsed: o.voucherUsed,
               discount: o.discount,
               cancelReason: o.cancelReason,
@@ -1213,7 +1216,10 @@ function CustomerDashboardContent() {
         const targetOrd = orders.find((o) => o.id === orderCode);
         const pts =
           targetOrd?.pointsAwarded ??
-          Math.max(1, Math.floor((targetOrd?.total || 0) / 10000));
+          calculateAgriClubPoints(
+            Math.max(0, (targetOrd?.total || 0) - (targetOrd?.shippingFee || 0)),
+            loyaltyProfile?.pointsMultiplier ?? 1.0
+          );
         addNotification({
           id: `notif-delivered-${orderCode}`,
           title: `🎉 Giao thành công & Hoàn tất thanh toán đơn #${orderCode}`,

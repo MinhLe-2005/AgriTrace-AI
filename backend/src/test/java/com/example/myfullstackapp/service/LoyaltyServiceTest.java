@@ -1,9 +1,12 @@
 package com.example.myfullstackapp.service;
 
 import com.example.myfullstackapp.entity.LoyaltyMembership;
+import com.example.myfullstackapp.entity.LoyaltyReward;
 import com.example.myfullstackapp.entity.LoyaltyTransaction;
 import com.example.myfullstackapp.entity.User;
+import com.example.myfullstackapp.entity.Voucher;
 import com.example.myfullstackapp.repository.LoyaltyMembershipRepository;
+import com.example.myfullstackapp.repository.LoyaltyRewardRepository;
 import com.example.myfullstackapp.repository.LoyaltyTransactionRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import com.example.myfullstackapp.repository.UserVoucherRepository;
@@ -26,8 +29,11 @@ class LoyaltyServiceTest {
     private final LoyaltyMembershipRepository memberships = mock(LoyaltyMembershipRepository.class);
     private final LoyaltyTransactionRepository transactions = mock(LoyaltyTransactionRepository.class);
     private final UserRepository users = mock(UserRepository.class);
+    private final VoucherRepository vouchers = mock(VoucherRepository.class);
+    private final UserVoucherRepository userVouchers = mock(UserVoucherRepository.class);
+    private final LoyaltyRewardRepository rewards = mock(LoyaltyRewardRepository.class);
     private final LoyaltyService service =
-            new LoyaltyService(memberships, transactions, users, mock(VoucherRepository.class), mock(UserVoucherRepository.class));
+            new LoyaltyService(memberships, transactions, users, vouchers, userVouchers, rewards);
 
     private final User user = User.builder().id(UUID.randomUUID()).email(EMAIL).build();
 
@@ -164,5 +170,61 @@ class LoyaltyServiceTest {
         assertTrue(awarded, "Đánh giá #AGRI-10 không được chặn cộng điểm của đơn #AGRI-1");
         assertEquals(140, m.getCurrentPoints());
         verify(transactions).save(any());
+    }
+
+    @Test
+    void computesBasePointsFromProductAmountWithoutShippingFee() {
+        assertEquals(6, LoyaltyService.computeBasePointsFromOrder(85_000L, 25_000L));
+        assertEquals(6, LoyaltyService.computeBasePointsFromOrder(60_000L, 0L));
+        assertEquals(2, LoyaltyService.computeBasePointsFromOrder(50_000L, 25_000L));
+        assertEquals(0, LoyaltyService.computeBasePointsFromOrder(25_000L, 25_000L));
+    }
+
+    @Test
+    void redeemRewardRejectsInsufficientTier() {
+        membership(600, 0); // BRONZE
+        LoyaltyReward goldReward = LoyaltyReward.builder()
+                .id(10L)
+                .codePrefix("VIPGOLD-")
+                .title("Voucher 50K VIP")
+                .pointsCost(500)
+                .discount("50000")
+                .minOrder("200000")
+                .minTier("GOLD")
+                .validDays(30)
+                .rewardType("DISCOUNT")
+                .active(true)
+                .build();
+        when(rewards.findById(10L)).thenReturn(Optional.of(goldReward));
+
+        assertThrows(IllegalArgumentException.class, () -> service.redeemReward(EMAIL, 10L, null));
+        verify(vouchers, never()).save(any());
+    }
+
+    @Test
+    void redeemRewardSucceedsWhenTierAndPointsMeetRequirements() {
+        LoyaltyMembership m = membership(600, 3_500_000);
+        m.setTier("GOLD");
+        LoyaltyReward goldReward = LoyaltyReward.builder()
+                .id(10L)
+                .codePrefix("VIPGOLD-")
+                .title("Voucher 50K VIP")
+                .pointsCost(500)
+                .discount("50000")
+                .minOrder("200000")
+                .minTier("GOLD")
+                .validDays(30)
+                .rewardType("DISCOUNT")
+                .active(true)
+                .build();
+        when(rewards.findById(10L)).thenReturn(Optional.of(goldReward));
+        when(vouchers.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        Voucher created = service.redeemReward(EMAIL, 10L, null);
+
+        assertEquals(100, m.getCurrentPoints());
+        assertTrue(created.getCode().startsWith("VIPGOLD-"));
+        assertEquals("GOLD", created.getMinTier());
+        assertEquals(EMAIL, created.getOwnerEmail());
     }
 }

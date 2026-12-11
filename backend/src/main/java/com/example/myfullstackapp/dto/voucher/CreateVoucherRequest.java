@@ -36,5 +36,8 @@ public class CreateVoucherRequest {
     @Size(max = 64)
     private String exp;
 
+    @Size(max = 20)
+    private String minTier;
+
     private Boolean active;
 }

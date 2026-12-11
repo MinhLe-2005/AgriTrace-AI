@@ -15,6 +15,7 @@ import {
   Edit,
   Eye,
   FileCheck,
+  Gift,
   LayoutGrid,
   List,
   MapPin,
@@ -54,7 +55,8 @@ import { useVerificationMutations, useVerifications } from "@/hooks/use-verifica
 import { getApiErrorMessage } from "@/lib/api";
 import { catalogService, type ApiOrder, type ApiVoucher } from "@/services/catalog.service";
 import { farmerService, parseFarmDocUrls, type ApiFarmCertificate, type ApiFarmItem, type ApiHarvestLot } from "@/services/farmer.service";
-import { loyaltyService, type LoyaltyMemberAdmin } from "@/services/loyalty.service";
+import { loyaltyService, type LoyaltyMemberAdmin, type LoyaltyRewardItem } from "@/services/loyalty.service";
+import { formatLoyaltyTierLabel, formatVoucherMoneyOrPct, normalizeLoyaltyTier } from "@/lib/loyalty-points";
 import {
   useCampaignStore,
   type CampaignItem,
@@ -440,15 +442,37 @@ function AdminPortalContent() {
 
   const [vouchers, setVouchers] = useState<ApiVoucher[]>([]);
   const [vouchersLoading, setVouchersLoading] = useState(false);
+  const [voucherScopeFilter, setVoucherScopeFilter] = useState<"ALL" | "FLOOR" | "REDEEMED">("ALL");
   const [showCreateVoucherModal, setShowCreateVoucherModal] = useState(false);
+  const [editingVoucherId, setEditingVoucherId] = useState<number | null>(null);
   const [newVoucher, setNewVoucher] = useState({
     code: "",
     title: "",
     discount: "30000",
     minOrder: "150000",
+    minTier: "BRONZE",
     exp: "31/12/2026",
     badge: "GIẢM 30K",
     description: "Mã ưu đãi áp dụng toàn hệ thống AgriTrace AI",
+  });
+
+  const [loyaltySubTab, setLoyaltySubTab] = useState<"rewards" | "members">("rewards");
+  const [rewards, setRewards] = useState<LoyaltyRewardItem[]>([]);
+  const [rewardsLoading, setRewardsLoading] = useState(false);
+  const [showRewardModal, setShowRewardModal] = useState(false);
+  const [editingRewardId, setEditingRewardId] = useState<number | null>(null);
+  const [rewardForm, setRewardForm] = useState({
+    codePrefix: "AGRI20K-",
+    title: "",
+    description: "",
+    tag: "Đổi điểm",
+    pointsCost: 150,
+    discount: "20000",
+    minOrder: "100000",
+    minTier: "BRONZE",
+    validDays: 30,
+    rewardType: "DISCOUNT" as "DISCOUNT" | "FREESHIP",
+    active: true,
   });
 
   const [members, setMembers] = useState<LoyaltyMemberAdmin[]>([]);
@@ -534,6 +558,7 @@ function AdminPortalContent() {
     fetchOrders();
     fetchVouchers();
     fetchMembers();
+    fetchRewards();
   }, []);
 
   // Load Member 4 data on tab change
@@ -544,6 +569,7 @@ function AdminPortalContent() {
       fetchVouchers();
     } else if (activeTab === "loyalty") {
       fetchMembers();
+      fetchRewards();
     }
   }, [activeTab]);
 
@@ -588,6 +614,18 @@ function AdminPortalContent() {
       toast.error("Không tải được danh sách hội viên AgriClub.");
     } finally {
       setMembersLoading(false);
+    }
+  }
+
+  async function fetchRewards() {
+    setRewardsLoading(true);
+    try {
+      const data = await loyaltyService.adminGetRewards();
+      setRewards(data || []);
+    } catch {
+      toast.error("Không tải được danh sách gói đổi điểm.");
+    } finally {
+      setRewardsLoading(false);
     }
   }
 
@@ -681,6 +719,36 @@ function AdminPortalContent() {
   }
 
   // --- Handlers: Vouchers ---
+  function openCreateVoucherModal() {
+    setEditingVoucherId(null);
+    setNewVoucher({
+      code: "",
+      title: "",
+      discount: "30000",
+      minOrder: "150000",
+      minTier: "BRONZE",
+      exp: "31/12/2026",
+      badge: "GIẢM 30K",
+      description: "Mã ưu đãi áp dụng toàn hệ thống AgriTrace AI",
+    });
+    setShowCreateVoucherModal(true);
+  }
+
+  function openEditVoucherModal(v: ApiVoucher) {
+    setEditingVoucherId(v.id);
+    setNewVoucher({
+      code: v.code || "",
+      title: v.title || "",
+      discount: v.discount || "30000",
+      minOrder: v.minOrder || "0",
+      minTier: normalizeLoyaltyTier(v.minTier),
+      exp: v.exp || "31/12/2026",
+      badge: v.badge || "ƯU ĐÃI",
+      description: v.description || "",
+    });
+    setShowCreateVoucherModal(true);
+  }
+
   async function handleCreateVoucher(e: React.FormEvent) {
     e.preventDefault();
     if (!newVoucher.code.trim() || !newVoucher.title.trim()) {
@@ -688,38 +756,118 @@ function AdminPortalContent() {
       return;
     }
 
+    const payload = {
+      code: newVoucher.code.trim().toUpperCase(),
+      title: newVoucher.title.trim(),
+      discount: newVoucher.discount.trim(),
+      minOrder: newVoucher.minOrder.trim(),
+      minTier: normalizeLoyaltyTier(newVoucher.minTier),
+      exp: newVoucher.exp.trim(),
+      badge: newVoucher.badge.trim() || "-ƯU ĐÃI",
+      badgeColor: "bg-emerald-600 text-white",
+      description: newVoucher.description.trim(),
+      active: true,
+    };
+
     try {
-      const created = await loyaltyService.adminCreateVoucher({
-        code: newVoucher.code.trim().toUpperCase(),
-        title: newVoucher.title.trim(),
-        discount: newVoucher.discount.trim(),
-        minOrder: newVoucher.minOrder.trim(),
-        exp: newVoucher.exp.trim(),
-        badge: newVoucher.badge.trim() || "-ƯU ĐÃI",
-        badgeColor: "bg-emerald-600 text-white",
-        description: newVoucher.description.trim(),
-        active: true,
-      });
-      toast.success(`Tạo thành công voucher [${created.code}]!`);
-      useNotificationStore.getState().addNotification({
-        id: `notif-voucher-${created.code}`,
-        title: `🎟️ Voucher Mới: ${created.code} (${created.badge || "Ưu đãi"})`,
-        message: `Hệ thống vừa phát hành ưu đãi "${created.title}". Giảm ${created.discount}đ cho đơn từ ${created.minOrder}đ. Hạn dùng: ${created.exp}!`,
-        type: "voucher",
-        link: "/vouchers",
-        badge: created.badge || "Voucher",
-      });
+      if (editingVoucherId) {
+        const updated = await loyaltyService.adminUpdateVoucher(editingVoucherId, payload);
+        toast.success(`Đã cập nhật voucher [${updated.code}]!`);
+      } else {
+        const created = await loyaltyService.adminCreateVoucher(payload);
+        toast.success(`Tạo thành công voucher [${created.code}]!`);
+        useNotificationStore.getState().addNotification({
+          id: `notif-voucher-${created.code}`,
+          title: `🎟️ Voucher Mới: ${created.code} (${created.badge || "Ưu đãi"})`,
+          message: `Hệ thống vừa phát hành ưu đãi "${created.title}". Giảm ${created.discount} cho đơn từ ${created.minOrder}. Hạn dùng: ${created.exp}!`,
+          type: "voucher",
+          link: "/vouchers",
+          badge: created.badge || "Voucher",
+        });
+      }
       setShowCreateVoucherModal(false);
-      setNewVoucher({
-        code: "",
-        title: "",
-        discount: "30000",
-        minOrder: "150000",
-        exp: "31/12/2026",
-        badge: "GIẢM 30K",
-        description: "Mã ưu đãi áp dụng toàn hệ thống AgriTrace AI",
-      });
+      setEditingVoucherId(null);
       fetchVouchers();
+    } catch (error) {
+      toast.error(getApiErrorMessage(error));
+    }
+  }
+
+  // --- Handlers: Loyalty Rewards (Admin-managed point redemption packages) ---
+  function openCreateRewardModal() {
+    setEditingRewardId(null);
+    setRewardForm({
+      codePrefix: "AGRI20K-",
+      title: "",
+      description: "Áp dụng cho đơn hàng rau củ quả tươi VietGAP",
+      tag: "Đổi điểm",
+      pointsCost: 150,
+      discount: "20000",
+      minOrder: "100000",
+      minTier: "BRONZE",
+      validDays: 30,
+      rewardType: "DISCOUNT",
+      active: true,
+    });
+    setShowRewardModal(true);
+  }
+
+  function openEditRewardModal(r: LoyaltyRewardItem) {
+    setEditingRewardId(r.id);
+    setRewardForm({
+      codePrefix: r.codePrefix || "AGRI-",
+      title: r.title || "",
+      description: r.description || "",
+      tag: r.tag || "Đổi điểm",
+      pointsCost: Number(r.pointsCost || 100),
+      discount: r.discount || "10000",
+      minOrder: r.minOrder || "0",
+      minTier: normalizeLoyaltyTier(r.minTier),
+      validDays: Number(r.validDays || 30),
+      rewardType: r.rewardType === "FREESHIP" ? "FREESHIP" : "DISCOUNT",
+      active: r.active,
+    });
+    setShowRewardModal(true);
+  }
+
+  async function handleSaveReward(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rewardForm.codePrefix.trim() || !rewardForm.title.trim()) {
+      toast.error("Vui lòng nhập tiền tố mã và tên gói đổi điểm.");
+      return;
+    }
+    try {
+      if (editingRewardId) {
+        await loyaltyService.adminUpdateReward(editingRewardId, rewardForm);
+        toast.success(`Đã cập nhật gói đổi điểm "${rewardForm.title}"!`);
+      } else {
+        await loyaltyService.adminCreateReward(rewardForm);
+        toast.success(`Đã tạo mới gói đổi điểm "${rewardForm.title}"!`);
+      }
+      setShowRewardModal(false);
+      setEditingRewardId(null);
+      fetchRewards();
+    } catch (error) {
+      toast.error(getApiErrorMessage(error));
+    }
+  }
+
+  async function handleToggleReward(id: number) {
+    try {
+      const updated = await loyaltyService.adminToggleReward(id);
+      toast.success(`Đã ${updated.active ? "mở lại" : "tạm dừng"} gói "${updated.title}"!`);
+      setRewards((prev) => prev.map((r) => (r.id === id ? updated : r)));
+    } catch (error) {
+      toast.error(getApiErrorMessage(error));
+    }
+  }
+
+  async function handleDeleteReward(id: number, title: string) {
+    if (!window.confirm(`Bạn có chắc muốn xóa gói đổi điểm "${title}"? (Các mã khách đã đổi trước đó vẫn giữ hiệu lực bình thường)`)) return;
+    try {
+      await loyaltyService.adminDeleteReward(id);
+      toast.success(`Đã xóa gói đổi điểm "${title}"!`);
+      setRewards((prev) => prev.filter((r) => r.id !== id));
     } catch (error) {
       toast.error(getApiErrorMessage(error));
     }
@@ -3359,15 +3507,44 @@ function AdminPortalContent() {
       {/* ========================================================= */}
       {/* TAB 3: QUẢN LÝ KHO VOUCHER (MEMBER 4 - UC-23)               */}
       {/* ========================================================= */}
-      {activeTab === "vouchers" && (
+      {activeTab === "vouchers" && (() => {
+        const floorCount = vouchers.filter((v) => !v.ownerEmail).length;
+        const redeemedCount = vouchers.filter((v) => Boolean(v.ownerEmail)).length;
+        const visibleVouchers = vouchers.filter((v) => {
+          if (voucherScopeFilter === "FLOOR") return !v.ownerEmail;
+          if (voucherScopeFilter === "REDEEMED") return Boolean(v.ownerEmail);
+          return true;
+        });
+        return (
         <div className="space-y-6 animate-fade-in">
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
+              {[
+                { key: "ALL" as const, label: `Tất cả (${vouchers.length})` },
+                { key: "FLOOR" as const, label: `Voucher sàn Admin tạo (${floorCount})` },
+                { key: "REDEEMED" as const, label: `Mã khách đã đổi điểm (${redeemedCount})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setVoucherScopeFilter(tab.key)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer",
+                    voucherScopeFilter === tab.key
+                      ? "bg-primary text-primary-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
             <button
-              onClick={() => setShowCreateVoucherModal(true)}
-              className="flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+              onClick={openCreateVoucherModal}
+              className="flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 cursor-pointer"
             >
               <Plus size={16} />
-              <span>Tạo voucher</span>
+              <span>Tạo voucher sàn</span>
             </button>
           </div>
 
@@ -3377,10 +3554,10 @@ function AdminPortalContent() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider font-semibold">
                   <tr>
-                    <th className="p-3.5">Mã Voucher (Code)</th>
+                    <th className="p-3.5">Mã Voucher & Nguồn</th>
                     <th className="p-3.5">Tiêu đề & Mô tả</th>
                     <th className="p-3.5">Mức giảm</th>
-                    <th className="p-3.5">Đơn tối thiểu</th>
+                    <th className="p-3.5">Đơn tối thiểu / Hạng</th>
                     <th className="p-3.5">Hạn dùng</th>
                     <th className="p-3.5">Trạng thái</th>
                     <th className="p-3.5 text-right">Hành động</th>
@@ -3393,36 +3570,52 @@ function AdminPortalContent() {
                         Đang tải danh sách voucher…
                       </td>
                     </tr>
-                  ) : vouchers.length === 0 ? (
+                  ) : visibleVouchers.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-gray-400">
-                        Chưa có voucher nào trong hệ thống. Bấm nút Tạo Voucher Mới để khởi tạo.
+                        Chưa có voucher nào trong mục này. Bấm nút Tạo voucher sàn để khởi tạo.
                       </td>
                     </tr>
                   ) : (
-                    vouchers.map((v) => (
+                    visibleVouchers.map((v) => {
+                      const tier = normalizeLoyaltyTier(v.minTier);
+                      return (
                       <tr key={v.id} className="hover:bg-gray-50/70 transition-colors">
-                        <td className="p-3.5 font-mono font-bold text-gray-900 text-sm">
-                          <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200">
+                        <td className="p-3.5">
+                          <span className="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 font-mono font-bold text-gray-900 text-sm inline-block">
                             {v.code}
                           </span>
+                          <div className="mt-1">
+                            {v.ownerEmail ? (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 inline-block">
+                                Đổi điểm: {v.ownerEmail}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 inline-block">
+                                Voucher sàn (Công khai)
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-3.5">
                           <div className="font-bold text-gray-900">{v.title}</div>
                           <div className="text-[11px] text-gray-500">{v.description}</div>
                         </td>
                         <td className="p-3.5 font-extrabold text-emerald-700">
-                          {v.discount} {v.discount?.includes("%") ? "" : "đ"}
+                          {formatVoucherMoneyOrPct(v.discount)}
                         </td>
-                        <td className="p-3.5 text-gray-600">
-                          {v.minOrder} {v.minOrder?.includes("đ") || v.minOrder?.includes("k") ? "" : "đ"}
+                        <td className="p-3.5 text-gray-600 space-y-1">
+                          <div>{formatVoucherMoneyOrPct(v.minOrder)}</div>
+                          <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                            Từ {formatLoyaltyTierLabel(tier)}
+                          </span>
                         </td>
                         <td className="p-3.5 text-gray-500">{v.exp}</td>
                         <td className="p-3.5">
                           <button
                             onClick={() => handleToggleVoucher(v.id)}
                             className={cn(
-                              "px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors duration-200",
+                              "px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors duration-200 cursor-pointer",
                               v.active
                                 ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
                                 : "bg-gray-200 text-gray-500 hover:bg-gray-300"
@@ -3432,17 +3625,26 @@ function AdminPortalContent() {
                           </button>
                         </td>
                         <td className="p-3.5 text-right">
-                          <div className="flex items-center justify-end gap-2">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {!v.ownerEmail && (
+                              <button
+                                onClick={() => openEditVoucherModal(v)}
+                                className="p-1.5 rounded-lg text-gray-500 hover:text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                                title="Sửa thông tin voucher"
+                              >
+                                <Edit size={14} />
+                              </button>
+                            )}
                             <button
                               onClick={() => handleToggleVoucher(v.id)}
-                              className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-700 hover:bg-gray-100 transition-colors"
+                              className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-700 hover:bg-gray-100 transition-colors cursor-pointer"
                               title="Bật/Tắt hoạt động"
                             >
                               <Power size={14} />
                             </button>
                             <button
                               onClick={() => handleDeleteVoucher(v.id, v.code)}
-                              className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                               title="Xóa voucher"
                             >
                               <Trash2 size={14} />
@@ -3450,31 +3652,191 @@ function AdminPortalContent() {
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );})
                   )}
                 </tbody>
               </table>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================= */}
-      {/* TAB 4: QUẢN LÝ HỘI VIÊN AGRICLUB (MEMBER 4 - UC-24)         */}
+      {/* TAB 4: QUẢN LÝ HỘI VIÊN & GÓI ĐỔI ĐIỂM AGRICLUB           */}
       {/* ========================================================= */}
       {activeTab === "loyalty" && (
         <div className="space-y-6 animate-fade-in">
-          <div className="flex justify-end">
-            <button
-              onClick={fetchMembers}
-              className="flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
-            >
-              <RefreshCw size={14} className={membersLoading ? "animate-spin" : ""} />
-              <span>Cập nhật danh sách</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setLoyaltySubTab("rewards")}
+                className={cn(
+                  "px-3.5 py-1.5 rounded-lg font-bold transition-colors flex items-center gap-1.5 cursor-pointer",
+                  loyaltySubTab === "rewards"
+                    ? "bg-primary text-primary-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Gift size={13} />
+                <span>Gói Đổi Điểm ({rewards.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoyaltySubTab("members")}
+                className={cn(
+                  "px-3.5 py-1.5 rounded-lg font-bold transition-colors flex items-center gap-1.5 cursor-pointer",
+                  loyaltySubTab === "members"
+                    ? "bg-primary text-primary-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Crown size={13} />
+                <span>Danh Sách Hội Viên ({members.length})</span>
+              </button>
+            </div>
+
+            {loyaltySubTab === "rewards" ? (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={fetchRewards}
+                  className="flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted cursor-pointer"
+                >
+                  <RefreshCw size={14} className={rewardsLoading ? "animate-spin" : ""} />
+                  <span>Làm mới</span>
+                </button>
+                <button
+                  onClick={openCreateRewardModal}
+                  className="flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-xs font-bold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 cursor-pointer"
+                >
+                  <Plus size={16} />
+                  <span>Thêm Gói Đổi Điểm</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={fetchMembers}
+                className="flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted cursor-pointer"
+              >
+                <RefreshCw size={14} className={membersLoading ? "animate-spin" : ""} />
+                <span>Cập nhật danh sách</span>
+              </button>
+            )}
           </div>
 
+          {loyaltySubTab === "rewards" && (
+            <div className="bento-card overflow-hidden">
+              <div className="px-4 py-3 bg-emerald-50/60 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="text-emerald-950 font-medium">
+                  Mọi gói hiển thị tại mục <strong>&quot;Đổi Điểm Lấy Quà&quot;</strong> trên trang Hội viên (<code className="font-mono">/loyalty</code>) đều do Admin cấu hình tại đây. Khi khách đổi, hệ thống tự trừ điểm, kiểm tra hạng và cấp mã riêng gắn <code className="font-mono">ownerEmail</code> vào ví khách.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wider font-semibold">
+                    <tr>
+                      <th className="p-3.5">Tên Gói Đổi Điểm & Tiền Tố</th>
+                      <th className="p-3.5">Mốc Điểm Đổi</th>
+                      <th className="p-3.5">Giá Trị / Loại</th>
+                      <th className="p-3.5">Đơn Tối Thiểu & Hạng</th>
+                      <th className="p-3.5">HSD Sau Đổi</th>
+                      <th className="p-3.5">Trạng Thái</th>
+                      <th className="p-3.5 text-right">Thao Tác Admin</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {rewardsLoading ? (
+                      <tr>
+                        <td colSpan={7} className="p-8 text-center text-gray-400">
+                          Đang tải danh sách gói đổi điểm…
+                        </td>
+                      </tr>
+                    ) : rewards.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-8 text-center text-gray-400">
+                          Chưa có gói đổi điểm nào. Bấm &quot;Thêm Gói Đổi Điểm&quot; để khởi tạo cho khách hàng.
+                        </td>
+                      </tr>
+                    ) : (
+                      rewards.map((r) => (
+                        <tr key={r.id} className="hover:bg-gray-50/70 transition-colors">
+                          <td className="p-3.5">
+                            <div className="font-bold text-gray-900">{r.title}</div>
+                            <div className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1.5">
+                              <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200 text-gray-700 font-bold">
+                                {r.codePrefix}XXXX
+                              </span>
+                              <span>· {r.description}</span>
+                            </div>
+                          </td>
+                          <td className="p-3.5 font-black text-amber-700 text-sm font-mono">
+                            {r.pointsCost} điểm
+                          </td>
+                          <td className="p-3.5">
+                            <span className="font-bold text-emerald-700 block">
+                              {formatVoucherMoneyOrPct(r.discount)}
+                            </span>
+                            <span className="text-[10px] text-gray-500 uppercase font-semibold">
+                              {r.rewardType === "FREESHIP" ? "Freeship xe lạnh" : "Giảm giá đơn"}
+                            </span>
+                          </td>
+                          <td className="p-3.5 space-y-1">
+                            <div className="text-gray-700 font-medium">{formatVoucherMoneyOrPct(r.minOrder)}</div>
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              Từ {formatLoyaltyTierLabel(r.minTier)}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-gray-600">{r.validDays || 30} ngày</td>
+                          <td className="p-3.5">
+                            <button
+                              onClick={() => handleToggleReward(r.id)}
+                              className={cn(
+                                "px-2.5 py-1 rounded-full text-[10px] font-bold transition-colors cursor-pointer",
+                                r.active
+                                  ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                  : "bg-gray-200 text-gray-500 hover:bg-gray-300"
+                              )}
+                            >
+                              {r.active ? "Đang mở" : "Tạm dừng"}
+                            </button>
+                          </td>
+                          <td className="p-3.5 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => openEditRewardModal(r)}
+                                className="p-1.5 rounded-lg text-gray-500 hover:text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                                title="Sửa gói đổi điểm"
+                              >
+                                <Edit size={14} />
+                              </button>
+                              <button
+                                onClick={() => handleToggleReward(r.id)}
+                                className="p-1.5 rounded-lg text-gray-500 hover:text-emerald-700 hover:bg-gray-100 transition-colors cursor-pointer"
+                                title="Bật/Tắt gói"
+                              >
+                                <Power size={14} />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteReward(r.id, r.title)}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                title="Xóa gói"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* Members Table */}
+          {loyaltySubTab === "members" && (
           <div className="bento-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -3545,7 +3907,7 @@ function AdminPortalContent() {
                                 setSelectedMember(m);
                                 setShowBonusModal(true);
                               }}
-                              className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                              className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Award size={13} />
                               <span>Tặng Điểm VIP</span>
@@ -3559,6 +3921,7 @@ function AdminPortalContent() {
               </table>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -3979,28 +4342,45 @@ function AdminPortalContent() {
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2">
                 <Ticket className="text-red-700" size={20} />
-                <h3 className="font-bold text-gray-900 text-base">Tạo Mã Voucher Khuyến Mãi Mới</h3>
+                <h3 className="font-bold text-gray-900 text-base">
+                  {editingVoucherId ? "Cập Nhật Voucher Khuyến Mãi" : "Tạo Mã Voucher Khuyến Mãi Mới"}
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowCreateVoucherModal(false)}
-                className="w-7 h-7 rounded-full bg-gray-100 text-gray-400 hover:bg-gray-200 flex items-center justify-center text-xs"
+                className="w-7 h-7 rounded-full bg-gray-100 text-gray-400 hover:bg-gray-200 flex items-center justify-center text-xs cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
-              <div>
-                <label className="font-semibold text-gray-700 block mb-1">Mã Code (In hoa):</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ví dụ: AGRITET2026, FREESHIP30…"
-                  value={newVoucher.code}
-                  onChange={(e) => setNewVoucher({ ...newVoucher, code: e.target.value })}
-                  className="w-full p-2.5 rounded-xl border border-gray-200 uppercase font-mono font-bold outline-none focus:border-red-600"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Mã Code (In hoa):</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ví dụ: AGRITET2026…"
+                    value={newVoucher.code}
+                    onChange={(e) => setNewVoucher({ ...newVoucher, code: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 uppercase font-mono font-bold outline-none focus:border-red-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Hạng hội viên tối thiểu:</label>
+                  <select
+                    value={newVoucher.minTier}
+                    onChange={(e) => setNewVoucher({ ...newVoucher, minTier: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 font-semibold outline-none focus:border-red-600 bg-white"
+                  >
+                    <option value="BRONZE">BRONZE (Tất cả)</option>
+                    <option value="SILVER">SILVER (Từ Bạc)</option>
+                    <option value="GOLD">GOLD (Từ Vàng)</option>
+                    <option value="DIAMOND">DIAMOND (Kim Cương)</option>
+                  </select>
+                </div>
               </div>
 
               <div>
@@ -4079,15 +4459,189 @@ function AdminPortalContent() {
               <button
                 type="button"
                 onClick={() => setShowCreateVoucherModal(false)}
-                className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
+                className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold cursor-pointer"
               >
                 Hủy
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-primary px-5 py-2.5 text-xs font-bold text-primary-foreground shadow-sm hover:bg-primary/90"
+                className="rounded-lg bg-primary px-5 py-2.5 text-xs font-bold text-primary-foreground shadow-sm hover:bg-primary/90 cursor-pointer"
               >
-                Lưu & Phát Hành Voucher
+                {editingVoucherId ? "Lưu Cập Nhật" : "Lưu & Phát Hành Voucher"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL: TẠO / SỬA GÓI ĐỔI ĐIỂM AGRICLUB (ADMIN)            */}
+      {/* ========================================================= */}
+      {showRewardModal && (
+        <div
+          onClick={() => setShowRewardModal(false)}
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs animate-fade-in cursor-pointer"
+        >
+          <form
+            onSubmit={handleSaveReward}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4 cursor-default"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <Gift className="text-emerald-700" size={20} />
+                <h3 className="font-bold text-gray-900 text-base">
+                  {editingRewardId ? "Cập Nhật Gói Đổi Điểm" : "Tạo Gói Đổi Điểm Mới"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRewardModal(false)}
+                className="w-7 h-7 rounded-full bg-gray-100 text-gray-400 hover:bg-gray-200 flex items-center justify-center text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Tiền tố mã sinh ra:</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="VD: AGRI20K-, FREESHIP-"
+                    value={rewardForm.codePrefix}
+                    onChange={(e) => setRewardForm({ ...rewardForm, codePrefix: e.target.value.toUpperCase() })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 uppercase font-mono font-bold outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Loại ưu đãi:</label>
+                  <select
+                    value={rewardForm.rewardType}
+                    onChange={(e) =>
+                      setRewardForm({
+                        ...rewardForm,
+                        rewardType: e.target.value as "DISCOUNT" | "FREESHIP",
+                      })
+                    }
+                    className="w-full p-2.5 rounded-xl border border-gray-200 font-semibold outline-none focus:border-emerald-600 bg-white"
+                  >
+                    <option value="DISCOUNT">Giảm giá tiền hàng / %</option>
+                    <option value="FREESHIP">Miễn phí vận chuyển</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-gray-700 block mb-1">Tên gói hiển thị cho khách:</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ví dụ: Voucher Giảm 20.000 đ"
+                  value={rewardForm.title}
+                  onChange={(e) => setRewardForm({ ...rewardForm, title: e.target.value })}
+                  className="w-full p-2.5 rounded-xl border border-gray-200 outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Số điểm đổi:</label>
+                  <input
+                    type="number"
+                    min={10}
+                    required
+                    value={rewardForm.pointsCost}
+                    onChange={(e) => setRewardForm({ ...rewardForm, pointsCost: Number(e.target.value) })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 font-bold outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Mức giảm (VNĐ/%):</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="20000 hoặc 10%"
+                    value={rewardForm.discount}
+                    onChange={(e) => setRewardForm({ ...rewardForm, discount: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 font-bold outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Đơn tối thiểu (đ):</label>
+                  <input
+                    type="text"
+                    placeholder="100000"
+                    value={rewardForm.minOrder}
+                    onChange={(e) => setRewardForm({ ...rewardForm, minOrder: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Yêu cầu hạng:</label>
+                  <select
+                    value={rewardForm.minTier}
+                    onChange={(e) => setRewardForm({ ...rewardForm, minTier: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 font-semibold outline-none focus:border-emerald-600 bg-white"
+                  >
+                    <option value="BRONZE">BRONZE (Đồng)</option>
+                    <option value="SILVER">SILVER (Bạc)</option>
+                    <option value="GOLD">GOLD (Vàng)</option>
+                    <option value="DIAMOND">DIAMOND (Kim Cương)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">HSD (ngày):</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={rewardForm.validDays}
+                    onChange={(e) => setRewardForm({ ...rewardForm, validDays: Number(e.target.value) })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Nhãn thẻ:</label>
+                  <input
+                    type="text"
+                    placeholder="Phổ biến, VIP..."
+                    value={rewardForm.tag}
+                    onChange={(e) => setRewardForm({ ...rewardForm, tag: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-gray-700 block mb-1">Mô tả chi tiết:</label>
+                <textarea
+                  rows={2}
+                  value={rewardForm.description}
+                  onChange={(e) => setRewardForm({ ...rewardForm, description: e.target.value })}
+                  className="w-full p-2.5 rounded-xl border border-gray-200 outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowRewardModal(false)}
+                className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-700 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-800 cursor-pointer"
+              >
+                {editingRewardId ? "Lưu Cập Nhật" : "Tạo Gói Đổi Điểm"}
               </button>
             </div>
           </form>

@@ -42,6 +42,7 @@ import {
 } from "@/lib/payment-hold";
 import { catalogService } from "@/services/catalog.service";
 import { loyaltyService } from "@/services/loyalty.service";
+import { calculateAgriClubPoints } from "@/lib/loyalty-points";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
@@ -171,23 +172,27 @@ function CartContent() {
       if (loyalty?.pointsMultiplier) {
         setPointsMultiplier(loyalty.pointsMultiplier);
       }
-      const map = new Map<string, VoucherOption>();
-      availableVouchers.forEach((v) => map.set(v.code.toUpperCase(), v));
-      [...(wallet || []), ...(activeVouchers || [])].forEach((av) => {
-        const cleanCode = av.code.toUpperCase();
-        const isShip = cleanCode.includes("SHIP");
-        const numDiscount = Number(String(av.discount || "").replace(/[^0-9]/g, "")) || (isShip ? 25000 : 10000);
-        const pctDiscount = String(av.discount || "").includes("%") ? Math.round((subtotal * numDiscount) / 100) : numDiscount;
-        const minNum = Number(String(av.minOrder || "0").replace(/[^0-9]/g, "")) || 0;
-        map.set(cleanCode, {
-          code: cleanCode,
-          title: av.ownerEmail ? `${av.title} (Voucher của bạn)` : av.title,
-          discount: pctDiscount,
-          type: isShip ? "freeship" : "discount",
-          minOrder: minNum,
+      const liveMerged = [...(wallet || []), ...(activeVouchers || [])];
+      if (liveMerged.length > 0) {
+        const map = new Map<string, VoucherOption>();
+        liveMerged.forEach((av) => {
+          const cleanCode = av.code.toUpperCase();
+          const isShip = cleanCode.includes("SHIP") || String(av.badge || "").toUpperCase().includes("FREESHIP");
+          const numDiscount = Number(String(av.discount || "").replace(/[^0-9]/g, "")) || (isShip ? 25000 : 10000);
+          const pctDiscount = String(av.discount || "").includes("%") ? Math.round((subtotal * numDiscount) / 100) : numDiscount;
+          const minNum = Number(String(av.minOrder || "0").replace(/[^0-9]/g, "")) || 0;
+          map.set(cleanCode, {
+            code: cleanCode,
+            title: av.ownerEmail ? `${av.title} (Voucher của bạn)` : av.title,
+            discount: pctDiscount,
+            type: isShip ? "freeship" : "discount",
+            minOrder: minNum,
+          });
         });
-      });
-      setWalletVouchers(Array.from(map.values()));
+        setWalletVouchers(Array.from(map.values()));
+      } else {
+        setWalletVouchers([]);
+      }
     });
   }, [user?.email, subtotal]);
 
@@ -272,7 +277,8 @@ function CartContent() {
   const voucherDiscount = (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0) + (isFreeship ? baseShippingFee : 0);
   const shippingFee = isFreeship ? 0 : baseShippingFee;
   const total = Math.max(0, subtotal + (isFreeship ? 0 : baseShippingFee) - (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0));
-  const pointsEarned = total > 0 ? Math.max(1, Math.round(Math.floor(total / 10000) * pointsMultiplier)) : 0;
+  const eligibleProductTotal = Math.max(0, total - shippingFee);
+  const pointsEarned = calculateAgriClubPoints(eligibleProductTotal, pointsMultiplier);
 
   async function handleSelectVoucher(v: VoucherOption) {
     if (v.type === "freeship" && selectedFreeshipVoucher?.code === v.code) {

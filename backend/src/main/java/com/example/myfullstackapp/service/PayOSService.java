@@ -180,9 +180,12 @@ public class PayOSService {
         order.setStatus("PAID");
         order.setPaidAt(LocalDateTime.now());
         order.setPaymentRef(reference);
-        loyaltyService.awardOrderPoints(order.getUserEmail(), order.getTotal(), order.getOrderCode(),
-                order.getPointsAwarded() != null && order.getPointsAwarded() > 0
-                        ? order.getPointsAwarded() : 20);
+        int basePts = order.getPointsAwarded() != null && order.getPointsAwarded() > 0
+                ? order.getPointsAwarded()
+                : LoyaltyService.computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());
+        if (basePts > 0) {
+            loyaltyService.awardOrderPoints(order.getUserEmail(), order.getTotal() != null ? order.getTotal() : 0L, order.getOrderCode(), basePts);
+        }
     }
 
     static Instant resolvePaymentExpiresAt(Order order) {
