@@ -158,12 +158,17 @@ public class WarehouseService {
                 }
             }
             if (warehouseDocumentRepository != null) {
-                long inTransit =
+                long outgoingInTransit =
                         warehouseDocumentRepository.countByWarehouseIdAndStatus(
                                 id, WarehouseDocument.Status.IN_TRANSIT);
-                if (inTransit > 0) {
+                long incomingInTransit =
+                        warehouseDocumentRepository.countByTargetWarehouseIdAndTypeAndStatus(
+                                id,
+                                WarehouseDocument.Type.TRANSFER,
+                                WarehouseDocument.Status.IN_TRANSIT);
+                if (outgoingInTransit > 0 || incomingInTransit > 0) {
                     throw new ConflictException(
-                            "Không thể ngừng hoạt động kho khi đang có phiếu chuyển kho đang vận chuyển.");
+                            "Không thể ngừng hoạt động kho khi đang có phiếu chuyển kho đang vận chuyển đi hoặc đến kho này.");
                 }
             }
         }

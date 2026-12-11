@@ -119,7 +119,7 @@ export function WarehouseStockTab({
       filteredRows.map((b) => [
         warehouseName ?? "",
         b.lotCode,
-        b.productId,
+        b.productName || b.productId,
         locationLabel(b.locationId),
         b.expiryDate,
         b.quantityKg,
@@ -237,9 +237,11 @@ export function WarehouseStockTab({
         {filteredRows.map((b) => (
           <tr key={b.id}>
             <td>
-              <span className="font-mono font-medium">{b.lotCode}</span>
-              <span className="block text-xs text-slate-500">
-                {b.productId}
+              <span className="font-semibold text-slate-900">
+                {b.productName || b.productId}
+              </span>
+              <span className="block font-mono text-xs text-slate-500">
+                {b.lotCode}
               </span>
             </td>
             <td>{locationLabel(b.locationId)}</td>
@@ -280,7 +282,9 @@ export function WarehouseStockTab({
 
       <div className="flex items-center justify-end gap-3 text-sm">
         <span>
-          {rows.length} dòng trên trang {stockPage + 1}
+          {filteredRows.length !== rows.length
+            ? `${filteredRows.length} / ${rows.length} dòng (trang ${stockPage + 1})`
+            : `${rows.length} dòng trên trang ${stockPage + 1}`}
         </span>
         <Button
           size="sm"

@@ -14,6 +14,7 @@ import type { Warehouse, WarehouseDocument } from "@/types/warehouse";
 
 interface LotMeta {
   productId?: string;
+  productName?: string;
   lotCode?: string;
 }
 
@@ -155,7 +156,7 @@ export function WarehouseVoucherPrintModal({
                       {index + 1}
                     </td>
                     <td className="border-r border-slate-200 px-2.5 py-1.5 font-medium text-slate-900">
-                      {meta?.productId ?? "Nông sản"}
+                      {meta?.productName || meta?.productId || "Nông sản"}
                     </td>
                     <td className="border-r border-slate-200 px-2.5 py-1.5 font-mono text-slate-700">
                       {meta?.lotCode ?? line.lotId.slice(0, 8)}

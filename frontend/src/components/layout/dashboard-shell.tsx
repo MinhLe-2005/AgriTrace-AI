@@ -104,7 +104,6 @@ const adminNavigation: NavItem[] = [
   { href: "/dashboard/admin?tab=certs", label: "Duyệt Chứng Nhận Nông Trại", icon: Award, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=orders", label: "Quản Lý Đơn Hàng Hệ Thống", icon: ClipboardList, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/warehouse?tab=network", label: "Mạng Lưới Kho & Khu Vực", icon: Warehouse, group: "Vận hành & Khách hàng" },
-  { href: "/dashboard/distributor/messages", label: "Hộp Thư Điều Phối Xe", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=messages", label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=transport-messages", label: "Trao Đổi Vận Chuyển", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=loyalty", label: "Quản Lý Hội Viên AgriClub", icon: Crown, group: "Vận hành & Khách hàng" },
@@ -158,11 +157,14 @@ function SidebarNavItems({
             : pathname === "/dashboard/warehouse" && !currentTab && !currentAction
               ? "network"
               : currentTab;
+        const matchesPrefix = Boolean(
+          item.matchPrefixes?.some((prefix) => pathname.startsWith(prefix))
+        );
         const active = itemAction
           ? pathname === itemPath && currentAction === itemAction
           : itemTab
             ? pathname === itemPath && effectiveCurrentTab === itemTab
-            : pathname === item.href &&
+            : (pathname === item.href || matchesPrefix) &&
               (!currentTab ||
                 (pathname !== "/dashboard/admin" &&
                   pathname !== "/dashboard/warehouse" &&

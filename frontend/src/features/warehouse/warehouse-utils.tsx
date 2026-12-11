@@ -47,6 +47,7 @@ export const ALERT_TYPE_LABELS: Record<string, string> = {
   LEDGER_MISMATCH: "Lệch sổ cái",
   STALE_DRAFT: "Phiếu nháp treo",
   LOGISTICS_DISCREPANCY: "Lệch chứng từ vận chuyển",
+  SHORTAGE_ALERT: "Thiếu hàng nhập kho",
   STALE_RESERVATION: "Giữ hàng treo",
   LOW_STOCK: "Tồn thấp",
   SENSOR_OFFLINE: "Mất tín hiệu",
@@ -74,6 +75,20 @@ export const STATUS_NAMES: Record<string, string> = {
   OPEN: "Chưa xử lý",
   ACKNOWLEDGED: "Đang xử lý",
   RESOLVED: "Đã xử lý",
+};
+
+export const ORDER_STATUS_LABELS: Record<string, string> = {
+  PENDING_PAYMENT: "Chờ thanh toán",
+  PENDING: "Chờ xử lý",
+  PAID: "Đã thanh toán",
+  CONFIRMED: "Đã xác nhận",
+  PROCESSING: "Đang chuẩn bị",
+  SHIPPING: "Đang giao hàng",
+  DELIVERED: "Đã giao",
+  COMPLETED: "Hoàn thành",
+  CANCELLED: "Đã hủy",
+  CANCELED: "Đã hủy",
+  REFUNDED: "Đã hoàn tiền",
 };
 
 const STATUS_TONES: Record<string, string> = {

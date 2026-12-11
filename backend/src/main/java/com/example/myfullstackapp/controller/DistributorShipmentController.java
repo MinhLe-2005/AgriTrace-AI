@@ -153,6 +153,7 @@ public class DistributorShipmentController {
     }
 
     @GetMapping("/notifications")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<List<DistributorNotificationResponse>> notifications(
             @RequestParam(defaultValue = "false") boolean unreadOnly,
             Authentication authentication
@@ -161,11 +162,13 @@ public class DistributorShipmentController {
     }
 
     @GetMapping("/notifications/unread-count")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<Long> unreadNotificationCount(Authentication authentication) {
         return ApiResponse.ok("Distributor unread notification count retrieved", distributorShipmentService.unreadNotificationCount(actor(authentication)));
     }
 
     @PostMapping("/notifications/{notificationId}/read")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<DistributorNotificationResponse> markNotificationRead(
             @PathVariable java.util.UUID notificationId,
             Authentication authentication
@@ -174,6 +177,7 @@ public class DistributorShipmentController {
     }
 
     @PostMapping("/notifications/read-all")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<Long> markAllNotificationsRead(Authentication authentication) {
         return ApiResponse.ok("Notifications marked as read", distributorShipmentService.markAllNotificationsRead(actor(authentication)));
     }

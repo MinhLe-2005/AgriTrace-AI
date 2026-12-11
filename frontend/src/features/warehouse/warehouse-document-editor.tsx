@@ -133,6 +133,7 @@ export function WarehouseDocumentEditor({
               {
                 id: b.lotId,
                 productId: b.productId,
+                productName: b.productName,
                 lotCode: b.lotCode,
                 expiryDate: b.expiryDate,
               },
@@ -466,7 +467,7 @@ export function WarehouseDocumentEditor({
           </label>
         )}
 
-        {(type === "TRANSFER" || type === "INBOUND") && (
+        {((type === "TRANSFER" && target !== warehouseId) || type === "INBOUND") && (
           <label className="block space-y-1 text-sm">
             <span className="font-medium">
               {type === "TRANSFER" ? "Mã chuyến chuyển kho (nếu có)" : "Mã chuyến nhập (khi nhận theo chuyến)"}
@@ -832,6 +833,7 @@ export function WarehouseDocumentEditor({
                           : undefined;
                         return (
                           <option key={l.id} value={l.id}>
+                            {l.zoneCode ? `[${l.zoneCode}] ` : ""}
                             {l.code} – {l.name}
                             {issue && avail !== undefined
                               ? ` · Khả dụng ${avail.toLocaleString("vi-VN")} kg`
@@ -955,7 +957,9 @@ export function WarehouseDocumentEditor({
                         )}
                         {type === "TRANSFER" && (
                           <p className="text-muted-foreground">
-                            Kho đích chỉ cộng tồn khi xác nhận nhận hàng.
+                            {target === warehouseId
+                              ? "Chuyển nội bộ cùng kho: tồn kho được chuyển giữa 2 khu/kệ ngay khi xác nhận."
+                              : "Kho đích chỉ cộng tồn khi xác nhận nhận hàng."}
                           </p>
                         )}
                       </div>
@@ -964,7 +968,11 @@ export function WarehouseDocumentEditor({
 
                 {type === "TRANSFER" && (
                   <label className="block space-y-1 text-sm lg:col-span-2">
-                    <span className="font-medium">Vị trí nhận tại kho đích</span>
+                    <span className="font-medium">
+                      {target === warehouseId
+                        ? "Vị trí / kệ đích trong cùng kho"
+                        : "Vị trí nhận tại kho đích"}
+                    </span>
                     <Select
                       required
                       value={line.targetLocationId ?? ""}
@@ -974,9 +982,14 @@ export function WarehouseDocumentEditor({
                     >
                       <option value="">Chọn vị trí nhận</option>
                       {destinations.data
-                        ?.filter((l) => l.active)
+                        ?.filter(
+                          (l) =>
+                            l.active &&
+                            !(target === warehouseId && l.id === line.locationId)
+                        )
                         .map((l) => (
                           <option key={l.id} value={l.id}>
+                            {l.zoneCode ? `[${l.zoneCode}] ` : ""}
                             {l.code} – {l.name}
                           </option>
                         ))}

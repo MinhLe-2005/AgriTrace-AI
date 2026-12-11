@@ -43,11 +43,17 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
     @Query("""
             select b from StockBalance b
             join StorageLocation l on l.id=b.locationId and l.warehouse.id=b.warehouseId
+            left join l.zone z
             where b.warehouseId=:warehouseId
               and (:search='' or locate(lower(:search),lower(b.lotCode))>0
                    or locate(lower(:search),lower(b.productId))>0
                    or locate(lower(:search),lower(l.code))>0
-                   or locate(lower(:search),lower(l.name))>0)
+                   or locate(lower(:search),lower(l.name))>0
+                   or (z is not null and (locate(lower(:search),lower(z.code))>0
+                        or locate(lower(:search),lower(z.name))>0))
+                   or exists (select 1 from Product p
+                              where concat('SKU:', p.id)=b.productId
+                                and locate(lower(:search),lower(p.name))>0))
             """)
     Slice<StockBalance> searchStockTable(
             @Param("warehouseId") UUID warehouseId, @Param("search") String search, Pageable page);

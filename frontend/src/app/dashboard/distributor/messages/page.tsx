@@ -3,17 +3,17 @@
 import { MessageSquare } from "lucide-react";
 
 import { DistributorPageHeader } from "@/components/distributor/distributor-ui";
-import { DistributorChatInbox } from "@/features/distributor/DistributorChatInbox";
+import { AdminTransportChatPanel } from "@/features/distributor/AdminTransportChatPanel";
 
 export default function DistributorMessagesPage() {
   return (
     <div className="space-y-5">
       <DistributorPageHeader
         title="Hộp thư điều phối"
-        description="Tin nhắn theo từng chuyến hàng được phân công cho bạn."
+        description="Trao đổi điều phối thời gian thực theo từng chuyến hàng giữa Kho, Admin và Nhà phân phối."
         icon={MessageSquare}
       />
-      <DistributorChatInbox />
+      <AdminTransportChatPanel />
     </div>
   );
 }

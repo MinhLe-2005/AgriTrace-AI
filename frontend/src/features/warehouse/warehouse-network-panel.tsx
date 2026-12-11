@@ -74,13 +74,13 @@ export function WarehouseNetworkPanel({
   const [zoneTypeFilter, setZoneTypeFilter] = useState("");
 
   const overview = useQuery({
-    queryKey: ["warehouse-network-overview", regionFilter],
+    queryKey: ["warehouse", "network-overview", regionFilter],
     queryFn: () => warehouseService.networkOverview(regionFilter || undefined),
     staleTime: 15_000,
   });
 
   const networkStock = useQuery({
-    queryKey: ["warehouse-network-inventory", stockSearch, regionFilter, zoneTypeFilter],
+    queryKey: ["warehouse", "network-inventory", stockSearch, regionFilter, zoneTypeFilter],
     queryFn: () =>
       warehouseService.networkInventory({
         q: stockSearch.trim() || undefined,
@@ -602,11 +602,18 @@ export function WarehouseNetworkPanel({
                     </div>
                   </td>
                   <td className="py-2.5 px-3">
-                    <div className="font-bold text-stone-900">{item.lotCode}</div>
-                    <div className="text-[11px] text-stone-500">
-                      {item.productId}
+                    <div className="font-bold text-stone-900">
+                      {item.productName || item.productId}
+                    </div>
+                    <div className="text-[11px] text-stone-500 flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-semibold text-stone-700">{item.lotCode}</span>
+                      {item.productName && item.productName !== item.productId && (
+                        <span className="font-mono text-[10px] text-stone-400">
+                          {item.productId}
+                        </span>
+                      )}
                       {item.held && (
-                        <span className="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
                           Đang cách ly
                         </span>
                       )}

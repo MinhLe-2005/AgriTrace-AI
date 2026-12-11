@@ -347,6 +347,7 @@ export function WarehouseHeatmapPanel({
   const [newLocation, setNewLocation] = useState({
     code: "",
     name: "",
+    zoneId: "",
     capacityTons: 0.5,
     tempTargetC: 1.2,
     humidityTarget: 85,
@@ -365,6 +366,12 @@ export function WarehouseHeatmapPanel({
     queryFn: () => service.map(warehouseId),
     retry: false,
     refetchInterval: liveStatus === "connected" ? false : 30000,
+  });
+
+  const warehouseZones = useQuery({
+    queryKey: ["warehouse", warehouseId, "zones"],
+    queryFn: () => warehouseService.zones(warehouseId),
+    retry: false,
   });
 
   const cells = map.data?.cells ?? [];
@@ -402,7 +409,13 @@ export function WarehouseHeatmapPanel({
   const matches = (c: HeatmapCell) =>
     matchesZone(c) &&
     (!searchTerm ||
-      [c.code, c.name, c.zoneCode ?? "", c.zoneName ?? "", ...c.lots.flatMap((l) => [l.lotCode, l.productId])]
+      [
+        c.code,
+        c.name,
+        c.zoneCode ?? "",
+        c.zoneName ?? "",
+        ...c.lots.flatMap((l) => [l.lotCode, l.productName ?? "", l.productId]),
+      ]
         .join(" ")
         .toLocaleLowerCase("vi")
         .includes(searchTerm));
@@ -792,6 +805,10 @@ export function WarehouseHeatmapPanel({
                             setNewLocation({
                               code: suggestedCode,
                               name: `Khu kệ ${suggestedCode}`,
+                              zoneId:
+                                zoneFilter !== "ALL" && zoneFilter !== "UNASSIGNED"
+                                  ? zoneFilter
+                                  : "",
                               capacityTons: 0.5,
                               tempTargetC: 1.2,
                               humidityTarget: 85,
@@ -927,6 +944,15 @@ export function WarehouseHeatmapPanel({
         >
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
+              {selected.zoneCode && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold text-white"
+                  style={{ backgroundColor: selected.zoneColorHex || "#0f766e" }}
+                >
+                  Khu {selected.zoneCode}
+                  {selected.zoneName ? ` · ${selected.zoneName}` : ""}
+                </span>
+              )}
               <Signal signal={selected.capacity} />
               <Signal signal={selected.expiry} />
               <Signal signal={selected.temperature} />
@@ -1017,10 +1043,12 @@ export function WarehouseHeatmapPanel({
                       {sortedSelectedLots.map((l) => (
                         <tr key={l.id} className="hover:bg-emerald-50/35">
                           <td className="px-3 py-2.5">
-                            <p className="font-mono font-bold text-[#16261E]">
+                            <p className="font-semibold text-[#16261E]">
+                              {l.productName || l.productId}
+                            </p>
+                            <p className="font-mono text-xs text-[#576B60]">
                               {l.lotCode}
                             </p>
-                            <p className="text-xs text-[#576B60]">{l.productId}</p>
                           </td>
                           <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">
                             {date(l.expiryDate)}
@@ -1267,17 +1295,20 @@ export function WarehouseHeatmapPanel({
                 }
                 setBusy(true);
                 setError("");
+                let createdId: string | null = null;
                 try {
                   const created = await warehouseService.saveLocation(warehouseId, {
                     code: newLocation.code.trim(),
                     name: newLocation.name.trim(),
+                    zoneId: newLocation.zoneId || null,
                     capacityTons: Number(newLocation.capacityTons),
                     tempTargetC: Number(newLocation.tempTargetC),
                     humidityTarget: Number(newLocation.humidityTarget),
                   });
+                  createdId = created.id;
                   await service.place(warehouseId, created.id, edit);
                   await client.invalidateQueries({
-                    queryKey: ["warehouse", warehouseId],
+                    queryKey: ["warehouse"],
                   });
                   toast.success(
                     `Đã tạo và xếp vị trí ${newLocation.code} lên sơ đồ thành công!`
@@ -1285,6 +1316,11 @@ export function WarehouseHeatmapPanel({
                   setLevel(edit.level);
                   setEdit(null);
                 } catch (err) {
+                  if (createdId) {
+                    await client.invalidateQueries({
+                      queryKey: ["warehouse"],
+                    });
+                  }
                   setError(getApiErrorMessage(err));
                 } finally {
                   setBusy(false);
@@ -1351,6 +1387,27 @@ export function WarehouseHeatmapPanel({
                     }
                   />
                 </label>
+                {(warehouseZones.data ?? []).filter((z) => z.active).length > 0 && (
+                  <label className="block text-xs font-medium text-[#45564D]">
+                    Thuộc khu vực (Zone)
+                    <Select
+                      aria-label="Khu vực"
+                      value={newLocation.zoneId}
+                      onChange={(e) =>
+                        setNewLocation({ ...newLocation, zoneId: e.target.value })
+                      }
+                    >
+                      <option value="">— Chưa gắn khu vực —</option>
+                      {(warehouseZones.data ?? [])
+                        .filter((z) => z.active)
+                        .map((z) => (
+                          <option key={z.id} value={z.id}>
+                            [{z.code}] {z.name}
+                          </option>
+                        ))}
+                    </Select>
+                  </label>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <label className="text-xs font-medium text-[#45564D]">
                     Nhiệt độ mục tiêu (°C)

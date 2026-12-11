@@ -584,7 +584,9 @@ export function WarehouseOverviewPanel({
               .includes("chưa đủ lịch sử");
             return (
               <tr key={f.productId}>
-                <td className="font-semibold text-[#16261E]">{f.productId}</td>
+                <td className="font-semibold text-[#16261E]">
+                  {f.productName || f.productId}
+                </td>
                 <td className="text-right font-mono tabular-nums">
                   {quantitySummary(f.availableKg)}
                 </td>

@@ -173,6 +173,8 @@ public class DistributorShipmentChatService {
         } else {
             notificationService.notifyAdmins(DistributorNotificationType.NEW_MESSAGE,
                     "Distributor vừa nhắn tin", notificationContent, shipment.getShipmentCode());
+            notificationService.notifyWarehouseStaff(DistributorNotificationType.NEW_MESSAGE,
+                    "Distributor vừa nhắn tin", notificationContent, shipment.getShipmentCode());
         }
         DistributorChatMessageResponse response = toResponse(saved, actor, Set.of());
         events.publishEvent(new DistributorShipmentMessageCreated(response, recipients));
@@ -280,7 +282,11 @@ public class DistributorShipmentChatService {
 
     private boolean matchesSearch(Shipment shipment, String query) {
         return normalize(shipment.getShipmentCode()).contains(query)
-                || normalize(shipment.getOrderCodes()).contains(query);
+                || normalize(shipment.getOrderCodes()).contains(query)
+                || normalize(shipment.getLotCode()).contains(query)
+                || normalize(shipment.getOrigin()).contains(query)
+                || normalize(shipment.getDestination()).contains(query)
+                || normalize(shipment.getDriverName()).contains(query);
     }
 
     private String counterpartName(Shipment shipment, boolean isAdmin) {

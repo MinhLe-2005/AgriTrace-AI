@@ -103,11 +103,47 @@ public final class WarehouseOperations {
             BigDecimal reservedKg,
             BigDecimal availableKg,
             boolean held,
-            Instant receivedAt) {}
+            Instant receivedAt,
+            String productName) {
+        public BalanceView(
+                UUID id,
+                UUID warehouseId,
+                UUID locationId,
+                String lotId,
+                String productId,
+                String lotCode,
+                LocalDate expiryDate,
+                BigDecimal quantityKg,
+                BigDecimal reservedKg,
+                BigDecimal availableKg,
+                boolean held,
+                Instant receivedAt) {
+            this(
+                    id,
+                    warehouseId,
+                    locationId,
+                    lotId,
+                    productId,
+                    lotCode,
+                    expiryDate,
+                    quantityKg,
+                    reservedKg,
+                    availableKg,
+                    held,
+                    receivedAt,
+                    productId);
+        }
+    }
 
     public record InventoryPage(List<BalanceView> rows, boolean hasNext) {}
 
-    public record InventoryLabel(UUID balanceId, String lotId, String lotCode, String productId) {}
+    public record InventoryLabel(
+            UUID balanceId, String lotId, String lotCode, String productId, String productName) {
+        public InventoryLabel(UUID balanceId, String lotId, String lotCode, String productId) {
+            this(balanceId, lotId, lotCode, productId, productId);
+        }
+    }
+    public record ProductOption(String productId, String productName) {}
     public record LotLabel(String lotId, String lotCode, String productId) {}
 
     public record InventoryLabelRequest(
@@ -132,7 +168,16 @@ public final class WarehouseOperations {
             @Min(1) @Max(1440) int ttlMinutes) {}
 
     public record OrderDemandLine(
-            String productId, BigDecimal demandKg, BigDecimal remainingKg, String issue) {}
+            String productId,
+            BigDecimal demandKg,
+            BigDecimal remainingKg,
+            String issue,
+            String productName) {
+        public OrderDemandLine(
+                String productId, BigDecimal demandKg, BigDecimal remainingKg, String issue) {
+            this(productId, demandKg, remainingKg, issue, productId);
+        }
+    }
 
     public record EligibleOrder(
             long id, String orderCode, String status, List<OrderDemandLine> lines) {}
@@ -230,7 +275,27 @@ public final class WarehouseOperations {
             BigDecimal daysToClear,
             LocalDate earliestExpiry,
             String evidence,
-            String recommendation) {}
+            String recommendation,
+            String productName) {
+        public Forecast(
+                String productId,
+                BigDecimal availableKg,
+                BigDecimal dailyOutboundKg,
+                BigDecimal daysToClear,
+                LocalDate earliestExpiry,
+                String evidence,
+                String recommendation) {
+            this(
+                    productId,
+                    availableKg,
+                    dailyOutboundKg,
+                    daysToClear,
+                    earliestExpiry,
+                    evidence,
+                    recommendation,
+                    productId);
+        }
+    }
 
     public record Dashboard(
             BigDecimal onHandKg,

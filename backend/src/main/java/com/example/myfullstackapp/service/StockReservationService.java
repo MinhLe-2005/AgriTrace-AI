@@ -219,14 +219,18 @@ public class StockReservationService {
 
     private EligibleOrder describeOrder(UUID warehouseId, WarehouseOrderQuery.OrderHeader order) {
         var allocated = orders.allocatedKg(order.id());
+        var orderProducts = orders.products(order.id());
+        Map<String, String> resolvedNames = inventory.resolveProductNames(orderProducts);
+        if (resolvedNames == null) resolvedNames = Map.of();
         List<OrderDemandLine> lines = new ArrayList<>();
-        for (String product : orders.products(order.id())) {
+        for (String product : orderProducts) {
+            String displayName = resolvedNames.getOrDefault(product, product);
             try {
                 var demand = orders.demandKg(warehouseId, order.id(), product);
                 var remaining = demand.subtract(allocated.getOrDefault(product, BigDecimal.ZERO));
-                lines.add(new OrderDemandLine(product, demand, remaining.max(BigDecimal.ZERO), null));
+                lines.add(new OrderDemandLine(product, demand, remaining.max(BigDecimal.ZERO), null, displayName));
             } catch (WarehouseIntegrationException e) {
-                lines.add(new OrderDemandLine(product, null, null, e.getMessage()));
+                lines.add(new OrderDemandLine(product, null, null, e.getMessage(), displayName));
             }
         }
         return new EligibleOrder(order.id(), order.code(), order.status(), lines);

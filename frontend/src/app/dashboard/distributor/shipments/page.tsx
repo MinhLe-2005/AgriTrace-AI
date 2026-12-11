@@ -87,9 +87,12 @@ export default function DistributorShipmentsPage() {
   >([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const createInFlightRef = useRef(false);
-  const selectedHarvestLot = prefilledOrder ? undefined : approvedLots.find(
-    (lot) => lot.code.toLowerCase() === form.lotCode.trim().toLowerCase()
-  );
+  const selectedHarvestLot =
+    prefilledOrder || form.originWarehouseId
+      ? undefined
+      : approvedLots.find(
+          (lot) => lot.code.toLowerCase() === form.lotCode.trim().toLowerCase()
+        );
 
   useEffect(() => {
     const refresh = () => {
@@ -150,6 +153,14 @@ export default function DistributorShipmentsPage() {
   async function createShipment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (createInFlightRef.current) return;
+    if (
+      form.originWarehouseId &&
+      form.destinationWarehouseId &&
+      form.originWarehouseId === form.destinationWarehouseId
+    ) {
+      toast.error("Kho xuất phát và kho đích không được trùng nhau.");
+      return;
+    }
     if (selectedHarvestLot && (!form.destinationWarehouseId || !form.plannedQuantityKg)) {
       toast.error("Chọn kho đích và nhập số kg được chở trên chuyến này.");
       return;
@@ -489,6 +500,11 @@ export default function DistributorShipmentsPage() {
                     ...current,
                     originWarehouseId: warehouse?.id,
                     origin: warehouse ? warehouse.name : current.origin,
+                    plannedQuantityKg: warehouse ? undefined : current.plannedQuantityKg,
+                    destinationWarehouseId:
+                      warehouse && current.destinationWarehouseId === warehouse.id
+                        ? undefined
+                        : current.destinationWarehouseId,
                   }));
                 }}
                 className="field"
@@ -523,18 +539,23 @@ export default function DistributorShipmentsPage() {
                       ...current,
                       destinationWarehouseId: warehouse?.id,
                       destination: warehouse?.name ?? "",
-                      plannedQuantityKg: warehouse ? current.plannedQuantityKg : undefined,
+                      plannedQuantityKg:
+                        warehouse && !current.originWarehouseId
+                          ? current.plannedQuantityKg
+                          : undefined,
                     }));
                   }}
                   className="field"
                 >
                   <option value="">Chọn kho trong danh mục</option>
-                  {destinations.map((warehouse) => (
-                    <option key={warehouse.id} value={warehouse.id}>
-                      {warehouse.code ? `[${warehouse.code}] ` : ""}
-                      {warehouse.name} · {warehouse.location}
-                    </option>
-                  ))}
+                  {destinations
+                    .filter((warehouse) => warehouse.id !== form.originWarehouseId)
+                    .map((warehouse) => (
+                      <option key={warehouse.id} value={warehouse.id}>
+                        {warehouse.code ? `[${warehouse.code}] ` : ""}
+                        {warehouse.name} · {warehouse.location}
+                      </option>
+                    ))}
                 </select>
               </Field>
             )}
@@ -549,7 +570,7 @@ export default function DistributorShipmentsPage() {
                 />
               </Field>
             )}
-            {form.destinationWarehouseId && form.lotCode.trim() && (
+            {form.destinationWarehouseId && !form.originWarehouseId && form.lotCode.trim() && (
               <Field label={selectedHarvestLot ? "Khối lượng chuyến (kg) *" : "Khối lượng chuyến từ Farmer (kg)"}>
                 <input
                   type="number"

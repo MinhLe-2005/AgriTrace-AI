@@ -20,6 +20,7 @@ interface Props {
   warehouseId: string;
   warehouseName?: string;
   warehouseActive?: boolean;
+  warehouseNamesById?: Map<string, string>;
   documents: WarehouseDocument[];
   error: unknown;
   busy: boolean;
@@ -42,6 +43,7 @@ export function WarehouseDocumentsTab({
   warehouseId,
   warehouseName,
   warehouseActive = true,
+  warehouseNamesById,
   documents,
   error,
   busy,
@@ -176,9 +178,11 @@ export function WarehouseDocumentsTab({
               {DOC_TYPE_LABELS[d.type]}
               {d.type === "TRANSFER" && (
                 <div className="text-xs text-slate-500">
-                  {d.targetWarehouseId === warehouseId
-                    ? "Chuyển đến"
-                    : "Chuyển đi"}
+                  {d.warehouseId === warehouseId && d.targetWarehouseId === warehouseId
+                    ? "Chuyển khu / đổi kệ nội bộ"
+                    : d.targetWarehouseId === warehouseId
+                      ? `Chuyển đến từ ${warehouseNamesById?.get(d.warehouseId) ?? "kho khác"}`
+                      : `Chuyển đi → ${d.targetWarehouseId ? warehouseNamesById?.get(d.targetWarehouseId) ?? "kho khác" : "kho khác"}`}
                   {" · Đã nhận "}
                   {quantity(
                     d.lines.reduce((n, l) => n + (l.receivedKg ?? 0), 0)
@@ -254,10 +258,10 @@ export function WarehouseDocumentsTab({
                         : "Nhận hàng"}
                     </Button>
                   )}
-                {(d.type === "OUTBOUND" || d.type === "TRANSFER") &&
+                {((d.type === "OUTBOUND" && d.status === "CONFIRMED") ||
+                  (d.type === "TRANSFER" && d.status === "IN_TRANSIT")) &&
                   d.warehouseId === warehouseId &&
-                  !d.handoverReference &&
-                  (d.status === "CONFIRMED" || d.status === "IN_TRANSIT") && (
+                  !d.handoverReference && (
                     <Button
                       size="sm"
                       variant="secondary"

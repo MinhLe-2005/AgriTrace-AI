@@ -119,15 +119,24 @@ export default function DistributorReceivePage() {
           warehouseDestinations[0];
         const destination = matchedWh?.name || lot.transportDestination || "Kho phân phối";
         const rawQty = Number(String(lot.qty ?? "").replace(",", "."));
-        const unitLower = (lot.unit || "kg").trim().toLowerCase();
+        const rawUnit = (lot.unit || "kg").trim().toLowerCase();
+        let effectiveQty = rawQty;
+        let unitLower = rawUnit;
+        const packagedMatch = rawUnit.match(
+          /^(?:[\p{L}]+\s+)?(\d+(?:[.,]\d+)?)\s*(kg|g|gam|t|ton|tonne|tấn)$/iu
+        );
+        if (packagedMatch) {
+          effectiveQty = rawQty * Number(packagedMatch[1].replace(",", "."));
+          unitLower = packagedMatch[2].toLowerCase();
+        }
         const plannedQuantityKg =
-          matchedWh && Number.isFinite(rawQty) && rawQty > 0
+          matchedWh && Number.isFinite(effectiveQty) && effectiveQty > 0
             ? unitLower === "g" || unitLower === "gam"
-              ? Math.round((rawQty / 1000) * 1000) / 1000
-              : unitLower === "tấn" || unitLower === "tan" || unitLower === "t"
-                ? Math.round(rawQty * 1000 * 1000) / 1000
+              ? Math.round((effectiveQty / 1000) * 1000) / 1000
+              : unitLower === "tấn" || unitLower === "tan" || unitLower === "t" || unitLower === "ton" || unitLower === "tonne"
+                ? Math.round(effectiveQty * 1000 * 1000) / 1000
                 : unitLower === "kg"
-                  ? Math.round(rawQty * 1000) / 1000
+                  ? Math.round(effectiveQty * 1000) / 1000
                   : undefined
             : undefined;
         const created = await distributorService.createShipment({

@@ -205,8 +205,13 @@ public class WarehouseDocumentService {
                             line.getTargetLocationId(), line.getQuantityKg(), BigDecimal::add);
                 }
                 for (var entry : targetLocationDemands.entrySet()) {
-                    inventory.checkCapacity(
-                            document.getTargetWarehouseId(), entry.getKey(), entry.getValue());
+                    if (interWarehouse) {
+                        inventory.checkCapacity(
+                                document.getTargetWarehouseId(), entry.getKey(), entry.getValue());
+                    } else {
+                        inventory.checkLocationCapacity(
+                                document.getTargetWarehouseId(), entry.getKey(), entry.getValue());
+                    }
                 }
             }
         }
@@ -753,8 +758,14 @@ public class WarehouseDocumentService {
             publishHandover(saved, actor);
             return view(saved);
         }
-        if (document.getStatus() != Status.CONFIRMED && document.getStatus() != Status.IN_TRANSIT)
+        if (document.getType() == Type.TRANSFER) {
+            if (document.getStatus() != Status.IN_TRANSIT) {
+                throw new ConflictException(
+                        "Chỉ phiếu chuyển kho liên kho đang vận chuyển mới được ghi nhận bàn giao.");
+            }
+        } else if (document.getStatus() != Status.CONFIRMED) {
             throw new ConflictException("Confirm document before handover");
+        }
         Shipment shipment = shipmentForHandover(document, input.shipmentCode());
         if (shipment != null) document.setHandoverShipment(shipment);
         document.setHandoverReference(input.reference().trim());

@@ -238,6 +238,11 @@ public class DistributorShipmentService {
         if (destination == null) throw new IllegalArgumentException("Điểm đến không được để trống.");
         if (destinationWarehouse != null && !orderCodes.isEmpty())
             throw new ConflictException("Chuyến giao đơn khách dùng địa chỉ nhận của khách.");
+        if (originWarehouse != null && destinationWarehouse != null
+                && originWarehouse.getId().equals(destinationWarehouse.getId()))
+            throw new IllegalArgumentException("Kho xuất phát và kho đích không được trùng nhau.");
+        if (originWarehouse != null && request.plannedQuantityKg() != null)
+            throw new ConflictException("Chuyến chuyển kho giữa 2 kho không dùng khối lượng thu gom nông trại.");
         if (request.plannedQuantityKg() != null) {
             if (destinationWarehouse == null || lotCode == null)
                 throw new ConflictException("Chuyến nhập theo khối lượng phải chọn kho đích và lô thu hoạch.");

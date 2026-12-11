@@ -78,10 +78,13 @@ public class WarehouseNetworkService {
                     stock.stream()
                             .map(BalanceView::availableKg)
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
-            BigDecimal capKg = w.getCapacityTons().multiply(new BigDecimal("1000"));
+            BigDecimal capTons =
+                    w.getCapacityTons() == null ? BigDecimal.ZERO : w.getCapacityTons();
+            BigDecimal capKg = capTons.multiply(new BigDecimal("1000"));
             BigDecimal allocatedTons =
                     wLocations.stream()
                             .map(StorageLocation::getCapacityTons)
+                            .filter(Objects::nonNull)
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
             BigDecimal occupancy =
                     capKg.signum() > 0
@@ -94,6 +97,7 @@ public class WarehouseNetworkService {
                             .filter(
                                     b ->
                                             b.quantityKg().signum() > 0
+                                                    && b.expiryDate() != null
                                                     && !b.expiryDate()
                                                             .isAfter(
                                                                     today.plusDays(
@@ -293,6 +297,10 @@ public class WarehouseNetworkService {
                         && (zone == null || !zoneTypeNorm.equalsIgnoreCase(zone.getZoneType()))) {
                     continue;
                 }
+                String resolvedName =
+                        b.productName() != null && !b.productName().isBlank()
+                                ? b.productName()
+                                : b.productId();
                 if (!q.isEmpty()) {
                     String haystack =
                             String.join(
@@ -306,7 +314,8 @@ public class WarehouseNetworkService {
                                             safe(loc == null ? null : loc.getName()),
                                             safe(b.lotCode()),
                                             safe(b.lotId()),
-                                            safe(b.productId()))
+                                            safe(b.productId()),
+                                            safe(resolvedName))
                                     .toLowerCase(Locale.ROOT);
                     if (!haystack.contains(q)) continue;
                 }
@@ -327,6 +336,7 @@ public class WarehouseNetworkService {
                                 b.lotId(),
                                 b.lotCode(),
                                 b.productId(),
+                                resolvedName,
                                 b.expiryDate(),
                                 b.quantityKg(),
                                 b.reservedKg(),

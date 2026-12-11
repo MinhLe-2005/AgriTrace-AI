@@ -7,6 +7,7 @@ import com.example.myfullstackapp.repository.*;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,36 @@ public class InventoryService {
     private final StockMovementRepository movements;
     private final StockReservationRepository reservations;
     private final WarehouseLotQuery lots;
+
+    @Autowired(required = false)
+    private ProductRepository productRepository;
+
+    public Map<String, String> resolveProductNames(Collection<String> productKeys) {
+        Map<String, String> names = new HashMap<>();
+        if (productKeys == null || productKeys.isEmpty()) return names;
+        Set<String> skuIds = new LinkedHashSet<>();
+        for (String key : productKeys) {
+            if (key == null || key.isBlank()) continue;
+            if (key.startsWith("SKU:") && key.length() > 4) {
+                skuIds.add(key.substring(4));
+            } else {
+                names.putIfAbsent(key, key);
+            }
+        }
+        if (!skuIds.isEmpty() && productRepository != null) {
+            for (Product product : productRepository.findAllById(skuIds)) {
+                if (product.getId() != null && product.getName() != null && !product.getName().isBlank()) {
+                    names.put("SKU:" + product.getId(), product.getName().trim());
+                }
+            }
+        }
+        for (String key : productKeys) {
+            if (key != null && !key.isBlank()) {
+                names.putIfAbsent(key, key);
+            }
+        }
+        return names;
+    }
 
     public static LocalDate today() {
         return LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -137,15 +168,36 @@ public class InventoryService {
     }
 
     @Transactional(readOnly = true)
+    public List<ProductOption> productOptions(UUID warehouseId) {
+        requireWarehouse(warehouseId);
+        var keys = balances.productNames(warehouseId);
+        var resolved = resolveProductNames(keys);
+        return keys.stream()
+                .map(key -> new ProductOption(key, resolved.getOrDefault(key, key)))
+                .sorted(Comparator.comparing(ProductOption::productName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<InventoryLabel> labels(UUID warehouseId, InventoryLabelRequest request) {
         requireWarehouse(warehouseId);
-        var result = new ArrayList<InventoryLabel>();
-        if (!request.balanceIds().isEmpty()) result.addAll(balances.labelsForBalances(warehouseId, request.balanceIds()));
+        var raw = new ArrayList<InventoryLabel>();
+        if (!request.balanceIds().isEmpty()) raw.addAll(balances.labelsForBalances(warehouseId, request.balanceIds()));
         if (!request.lotIds().isEmpty()) {
             for (var lot : balances.labelsForLots(warehouseId, request.lotIds()))
-                result.add(new InventoryLabel(null, lot.lotId(), lot.lotCode(), lot.productId()));
+                raw.add(new InventoryLabel(null, lot.lotId(), lot.lotCode(), lot.productId()));
         }
-        return result;
+        var names = resolveProductNames(raw.stream().map(InventoryLabel::productId).toList());
+        return raw.stream()
+                .map(
+                        item ->
+                                new InventoryLabel(
+                                        item.balanceId(),
+                                        item.lotId(),
+                                        item.lotCode(),
+                                        item.productId(),
+                                        names.getOrDefault(item.productId(), item.productId())))
+                .toList();
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -240,6 +292,8 @@ public class InventoryService {
                             balanceIds.subList(offset, Math.min(balanceIds.size(), offset + 500))))
                 held.put(total.getBalanceId(), total.getQuantityKg());
         }
+        var productNames =
+                resolveProductNames(rows.stream().map(StockBalance::getProductId).distinct().toList());
         return rows.stream()
                 .map(
                         balance -> {
@@ -262,6 +316,15 @@ public class InventoryService {
                                                     .subtract(reserved)
                                                     .max(BigDecimal.ZERO)
                                             : BigDecimal.ZERO;
+                            String displayName =
+                                    productNames.getOrDefault(
+                                            balance.getProductId(), balance.getProductId());
+                            if (displayName.equals(balance.getProductId())
+                                    && lot != null
+                                    && lot.productName() != null
+                                    && !lot.productName().isBlank()) {
+                                displayName = lot.productName().trim();
+                            }
                             return new BalanceView(
                                     balance.getId(),
                                     warehouseId,
@@ -274,7 +337,8 @@ public class InventoryService {
                                     reserved,
                                     available,
                                     balance.isHeld(),
-                                    balance.getReceivedAt());
+                                    balance.getReceivedAt(),
+                                    displayName);
                         })
                 .toList();
     }
@@ -331,6 +395,12 @@ public class InventoryService {
         if (delta.signum() > 0) {
             checkCapacity(warehouseId, locationId, delta);
         }
+        if (existing.isPresent()
+                && balance.getQuantityKg().signum() == 0
+                && delta.signum() > 0
+                && ("INBOUND".equals(type) || "TRANSFER_IN".equals(type))) {
+            balance.setReceivedAt(Instant.now());
+        }
         balance.setQuantityKg(after);
         balances.saveAndFlush(balance);
         var movement = new StockMovement();
@@ -346,12 +416,17 @@ public class InventoryService {
         return balance;
     }
 
-    public void checkCapacity(UUID warehouseId, UUID locationId, BigDecimal delta) {
+    public void checkLocationCapacity(UUID warehouseId, UUID locationId, BigDecimal delta) {
         if (delta.signum() <= 0) return;
         var location = location(warehouseId, locationId, true);
         BigDecimal locationAfter = balances.sumQuantityByLocation(locationId).add(delta);
         if (locationAfter.compareTo(location.getCapacityTons().multiply(new BigDecimal("1000")))
                 > 0) throw new ConflictException("Location capacity exceeded");
+    }
+
+    public void checkCapacity(UUID warehouseId, UUID locationId, BigDecimal delta) {
+        if (delta.signum() <= 0) return;
+        checkLocationCapacity(warehouseId, locationId, delta);
         BigDecimal warehouseAfter = balances.sumQuantityByWarehouse(warehouseId).add(delta);
         if (warehouseAfter.compareTo(
                         requireWarehouse(warehouseId)

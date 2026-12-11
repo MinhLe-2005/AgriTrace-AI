@@ -84,6 +84,16 @@ public class DistributorNotificationService {
     }
 
     @Transactional
+    public void notifyWarehouseStaff(DistributorNotificationType type, String title, String content, String referenceCode) {
+        var adminEmails = userRepository.findActiveUsersWithRole(RoleName.ADMIN).stream()
+                .map(u -> normalizedEmail(u.getEmail()))
+                .collect(java.util.stream.Collectors.toSet());
+        userRepository.findActiveUsersWithRoleForUpdate(RoleName.WAREHOUSE).stream()
+                .filter(wh -> !adminEmails.contains(normalizedEmail(wh.getEmail())))
+                .forEach(wh -> create(wh.getEmail(), true, type, title, content, referenceCode));
+    }
+
+    @Transactional
     public void notifyAdminsOverdueOnce(String title, String content, String referenceCode, String dedupKey) {
         userRepository.findActiveUsersWithRoleForUpdate(RoleName.ADMIN).forEach(admin ->
                 createOverdueOnce(admin.getEmail(), true, title, content, referenceCode, dedupKey));

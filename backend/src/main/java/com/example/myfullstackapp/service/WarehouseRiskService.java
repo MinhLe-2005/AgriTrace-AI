@@ -307,11 +307,15 @@ public class WarehouseRiskService {
     public List<Forecast> forecast(UUID warehouseId) {
         var stock = inventory.getBalances(warehouseId);
         Map<String, String> lotProducts = new HashMap<>();
+        Map<String, String> productDisplayNames = new HashMap<>();
         Map<String, BigDecimal> available = new HashMap<>(), outbound = new HashMap<>();
         Map<String, Long> observations = new HashMap<>();
         Map<String, LocalDate> expiry = new HashMap<>();
         for (var b : stock) {
             lotProducts.put(b.lotId(), b.productId());
+            if (b.productName() != null && !b.productName().isBlank()) {
+                productDisplayNames.putIfAbsent(b.productId(), b.productName());
+            }
             available.merge(b.productId(), b.availableKg(), BigDecimal::add);
             if (b.availableKg().signum() > 0)
                 expiry.merge(b.productId(), b.expiryDate(), (a, c) -> a.isBefore(c) ? a : c);
@@ -362,7 +366,8 @@ public class WarehouseRiskService {
                                     days,
                                     nearest,
                                     enough ? "14_DAY_AVERAGE" : "INSUFFICIENT_HISTORY",
-                                    recommendation);
+                                    recommendation,
+                                    productDisplayNames.getOrDefault(product, product));
                         })
                 .toList();
     }

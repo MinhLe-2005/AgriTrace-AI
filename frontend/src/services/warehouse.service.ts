@@ -14,6 +14,7 @@ import type {
   StorageLocation,
   LocationInput,
   Balance,
+  ProductOption,
   LotSummary,
   DocumentType,
   WarehouseDocument,
@@ -109,11 +110,18 @@ export const warehouseService = {
       size,
     }),
   stockProducts: (id: string) => get<string[]>(path(id) + "/inventory/products"),
+  stockProductOptions: (id: string) =>
+    get<ProductOption[]>(path(id) + "/inventory/product-options"),
   stockLabels: (id: string, balanceIds: string[], lotIds: string[]) =>
-    post<{ balanceId: string; lotId: string; lotCode: string; productId: string }[]>(
-      path(id) + "/inventory/labels",
-      { balanceIds, lotIds }
-    ),
+    post<
+      {
+        balanceId: string;
+        lotId: string;
+        lotCode: string;
+        productId: string;
+        productName?: string;
+      }[]
+    >(path(id) + "/inventory/labels", { balanceIds, lotIds }),
   conversions: (id: string) =>
     get<UnitConversion[]>(path(id) + "/unit-conversions"),
   saveConversion: (

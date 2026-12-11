@@ -184,6 +184,7 @@ export interface NetworkStockItem {
   lotId: string;
   lotCode: string;
   productId: string;
+  productName?: string;
   expiryDate: string;
   quantityKg: number;
   reservedKg: number;
@@ -242,6 +243,7 @@ export interface Balance {
   locationId: string;
   lotId: string;
   productId: string;
+  productName?: string;
   lotCode: string;
   expiryDate: string;
   quantityKg: number;
@@ -249,6 +251,10 @@ export interface Balance {
   availableKg: number;
   held: boolean;
   receivedAt: string;
+}
+export interface ProductOption {
+  productId: string;
+  productName: string;
 }
 export type DocumentType =
   "INBOUND" | "OUTBOUND" | "COUNT" | "ADJUSTMENT" | "TRANSFER";
@@ -321,6 +327,7 @@ export interface EligibleWarehouseOrder {
   status: string;
   lines: {
     productId: string;
+    productName?: string;
     demandKg: number | null;
     remainingKg: number | null;
     issue: string | null;
@@ -360,6 +367,7 @@ export interface AlertAction {
 }
 export interface Forecast {
   productId: string;
+  productName?: string;
   availableKg: number;
   dailyOutboundKg: number;
   daysToClear?: number;
