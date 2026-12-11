@@ -15,6 +15,7 @@ import {
   type DistributorChatTyping,
 } from "@/features/distributor/useDistributorChatSocket";
 import { getApiErrorMessage } from "@/lib/api";
+import { DISTRIBUTOR_COORDINATOR_DISPLAY_NAME } from "@/features/order-chat/chat-display";
 import { useAuthStore } from "@/stores/auth-store";
 
 type PendingMessage = {
@@ -36,7 +37,8 @@ function newClientMessageId() {
 function senderLabel(message: DistributorChatMessage, myEmail?: string, myRoleLabel = "Nhà phân phối") {
   const mine = Boolean(myEmail && message.senderEmail.toLowerCase() === myEmail.toLowerCase());
   if (mine) return `Bạn · ${myRoleLabel}`;
-  return `${message.senderRole === "ADMIN" ? "Quản trị viên" : "Nhà phân phối"} · ${message.senderName}`;
+  if (message.senderRole === "ADMIN") return DISTRIBUTOR_COORDINATOR_DISPLAY_NAME;
+  return `Tài xế / ĐVVC · ${message.senderName}`;
 }
 
 /**
@@ -300,8 +302,10 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
 
       {typingUser && (
         <div className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-[11px] italic text-amber-900">
-          {typingUser.senderRole === "ADMIN" ? "Quản trị viên" : "Nhà phân phối"}
-          {typingUser.senderName ? ` ${typingUser.senderName}` : ""} đang soạn tin nhắn…
+          {typingUser.senderRole === "ADMIN"
+            ? DISTRIBUTOR_COORDINATOR_DISPLAY_NAME
+            : `Tài xế / ĐVVC${typingUser.senderName ? ` ${typingUser.senderName}` : ""}`}{" "}
+          đang soạn tin nhắn…
         </div>
       )}
 

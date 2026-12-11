@@ -33,6 +33,11 @@ import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useOrderChatSocket } from "./useOrderChatSocket";
 import { ReportChatModal, type ReportChatMode } from "./ReportChatModal";
+import {
+  ADMIN_SUPPORT_DISPLAY_NAME,
+  formatOrderMessageSender,
+  formatTypingPartnerName,
+} from "./chat-display";
 
 interface FarmerMessagesPanelProps {
   farmerFarmName?: string;
@@ -190,7 +195,11 @@ export function FarmerMessagesPanel({
 
   const activeConv = conversations.find((c) => c.orderCode === selectedOrderCode);
   const resolvedFarmerName =
-    farmerName?.trim() || authUser?.name?.trim() || activeConv?.farmName || "Chủ Nông Trại";
+    activeConv?.farmName?.trim() ||
+    farmerFarmName?.trim() ||
+    farmNames?.[0]?.trim() ||
+    farmerName?.trim() ||
+    "Nhà vườn AgriTrace";
 
   const handleIncomingMessage = (newMsg: OrderMessage) => {
     setMessages((prev) => {
@@ -396,12 +405,22 @@ export function FarmerMessagesPanel({
         <div className="flex-1 flex flex-col bg-white min-w-0 overflow-hidden">
           <div className="px-5 py-3.5 border-b border-stone-200 bg-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-900 font-bold flex items-center justify-center text-sm shrink-0">
-                {(activeConv.customerName || "K").charAt(0).toUpperCase()}
+              <div
+                className={`w-10 h-10 rounded-xl font-bold flex items-center justify-center text-sm shrink-0 ${
+                  isFarmerAdminChannel
+                    ? "bg-rose-800 text-white"
+                    : "bg-emerald-100 text-emerald-900"
+                }`}
+              >
+                {isFarmerAdminChannel ? "CS" : (activeConv.customerName || "K").charAt(0).toUpperCase()}
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="font-bold text-sm text-stone-900 truncate">{activeConv.customerName}</h4>
+                  <h4 className="font-bold text-sm text-stone-900 truncate">
+                    {isFarmerAdminChannel
+                      ? `Tổng đài ${ADMIN_SUPPORT_DISPLAY_NAME}`
+                      : activeConv.customerName}
+                  </h4>
                   <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-semibold">
                     #{activeConv.orderCode}
                   </span>
@@ -563,11 +582,10 @@ export function FarmerMessagesPanel({
                 >
                   <div className="flex items-center gap-2 mb-1 px-1">
                     <span className="text-[11px] font-semibold text-stone-500">
-                      {isFarmer
-                        ? m.senderName || resolvedFarmerName
-                        : m.senderRole === "ADMIN"
-                        ? `Quản trị viên · ${m.senderName || "Admin AgriTrace"}`
-                        : `Khách hàng · ${m.senderName || activeConv.customerName}`}
+                      {formatOrderMessageSender(m, "FARMER", {
+                        farmName: activeConv.farmName,
+                        customerName: activeConv.customerName,
+                      })}
                     </span>
                     {!isFarmer && !isFarmerAdminChannel && (
                       <button
@@ -617,7 +635,11 @@ export function FarmerMessagesPanel({
 
           {typingUser && (
             <div className="px-5 py-1.5 text-[11px] text-stone-500 italic bg-stone-50 border-t border-stone-100 shrink-0">
-              {typingUser.senderName || activeConv.customerName} đang nhập tin nhắn...
+              {formatTypingPartnerName(typingUser.senderName, activeChannel, "FARMER", {
+                farmName: activeConv.farmName,
+                customerName: activeConv.customerName,
+              })}{" "}
+              đang nhập tin nhắn...
             </div>
           )}
 

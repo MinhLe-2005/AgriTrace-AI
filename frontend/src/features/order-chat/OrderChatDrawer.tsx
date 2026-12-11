@@ -23,6 +23,11 @@ import { useAuthStore } from "@/stores/auth-store";
 import { compressAvatarImage } from "@/utils/image-compress";
 import { useOrderChatSocket } from "./useOrderChatSocket";
 import { ReportChatModal, type ReportChatMode } from "./ReportChatModal";
+import {
+  ADMIN_SUPPORT_DISPLAY_NAME,
+  formatOrderMessageSender,
+  formatTypingPartnerName,
+} from "./chat-display";
 
 interface OrderChatDrawerProps {
   order: ApiOrder | null;
@@ -44,7 +49,18 @@ export function OrderChatDrawer({
   initialChannel,
 }: OrderChatDrawerProps) {
   const authUser = useAuthStore((s) => s.user);
-  const resolvedUserName = currentUserName?.trim() || authUser?.name?.trim() || "Khách hàng";
+  const firstItem = order?.items?.[0];
+  const farmName =
+    firstItem?.origin ||
+    (order?.lotCode?.includes("MC")
+      ? "Hợp Tác Xã Nông Sản Mộc Châu"
+      : "Nông Trại Xanh Thủy Canh Đà Lạt");
+  const resolvedUserName =
+    currentUserRole === "ADMIN"
+      ? ADMIN_SUPPORT_DISPLAY_NAME
+      : currentUserRole === "FARMER"
+      ? farmName
+      : currentUserName?.trim() || authUser?.name?.trim() || "Khách hàng";
 
   const [activeChannel, setActiveChannel] = useState<ChatChannel>(
     initialChannel ?? (currentUserRole === "ADMIN" ? "ADMIN" : "SHOP")
@@ -103,8 +119,6 @@ export function OrderChatDrawer({
   }
 
   const orderCode = (order?.orderCode || "").replace(/^#/, "").trim();
-  const firstItem = order?.items?.[0];
-  const farmName = firstItem?.origin || (order?.lotCode?.includes("MC") ? "Hợp Tác Xã Nông Sản Mộc Châu" : "Nông Trại Xanh Thủy Canh Đà Lạt");
 
   const handleIncomingMessage = (newMsg: OrderMessage) => {
     setMessages((prev) => {
@@ -486,11 +500,11 @@ export function OrderChatDrawer({
                 {!isMe && (
                   <div className="flex items-center gap-2 mb-1 px-1">
                     <span className="text-[11px] font-medium text-stone-500">
-                      {msg.senderRole === "ADMIN"
-                        ? "Admin AgriTrace"
-                        : msg.senderRole === "DISTRIBUTOR"
-                        ? `Tài xế / Giao hàng · ${msg.senderName}`
-                        : msg.senderName}
+                      {formatOrderMessageSender(msg, currentUserRole, {
+                        farmName,
+                        driverName: order.driverName,
+                        customerName: order.receiverName,
+                      })}
                     </span>
                     {currentUserRole === "CUSTOMER" && !isAdminChannel && (
                       <button
@@ -576,7 +590,12 @@ export function OrderChatDrawer({
 
           {typingUser && (
             <div className="px-1 text-[11px] text-stone-500 italic">
-              {typingUser.senderName || (isAdminChannel ? "CSKH AgriTrace" : isDeliveryChannel ? "Tài xế / Giao hàng" : "Nhà vườn")} đang soạn tin...
+              {formatTypingPartnerName(typingUser.senderName, activeChannel, currentUserRole, {
+                farmName,
+                driverName: order.driverName,
+                customerName: order.receiverName,
+              })}{" "}
+              đang soạn tin...
             </div>
           )}
 

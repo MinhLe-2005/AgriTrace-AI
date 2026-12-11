@@ -15,6 +15,7 @@ import { compressAvatarImage } from "@/utils/image-compress";
 import { OrderDisputeModal } from "./OrderDisputeModal";
 import { ReportChatModal, type ReportChatMode } from "./ReportChatModal";
 import { useOrderChatSocket } from "./useOrderChatSocket";
+import { formatOrderMessageSender, formatTypingPartnerName } from "./chat-display";
 import type { ApiOrder } from "@/services/catalog.service";
 
 interface FallbackOrder {
@@ -780,11 +781,11 @@ export function CustomerMessagesPanel({
                     {!isCustomer && (
                       <div className="flex items-center gap-2 mb-1 px-1">
                         <span className="text-[11px] font-semibold text-stone-500">
-                          {m.senderRole === "ADMIN"
-                            ? `Quản trị viên · ${m.senderName || "Tổng đài CSKH"}`
-                            : m.senderRole === "DISTRIBUTOR"
-                            ? `Giao nhận · ${m.senderName || "Tài xế xe lạnh"}`
-                            : m.senderName || activeConv.farmName}
+                          {formatOrderMessageSender(m, "CUSTOMER", {
+                            farmName: activeConv.farmName,
+                            driverName: activeConv.driverName,
+                            customerName: activeConv.customerName,
+                          })}
                         </span>
                         {!isAdminChannel && (
                           <button
@@ -872,7 +873,12 @@ export function CustomerMessagesPanel({
 
             {typingUser && (
               <div className="px-5 py-1.5 text-[11px] text-stone-500 italic bg-stone-50 border-t border-stone-100 shrink-0">
-                {typingUser.senderName || (isAdminChannel ? "Quản trị viên CSKH" : isDeliveryChannel ? "Tài xế / Giao hàng" : "Nhà vườn")} đang nhập tin nhắn...
+                {formatTypingPartnerName(typingUser.senderName, activeChannel, "CUSTOMER", {
+                  farmName: activeConv.farmName,
+                  driverName: activeConv.driverName,
+                  customerName: activeConv.customerName,
+                })}{" "}
+                đang nhập tin nhắn...
               </div>
             )}
 
