@@ -7,12 +7,21 @@ import {
   type GeminiContent,
   type GeminiPart,
 } from "@/lib/ai-server";
+import {
+  filterActiveCampaigns,
+  resolveStorefrontProductPrice,
+  type CampaignItem,
+} from "@/lib/campaign-pricing";
+import type { WebPageContext } from "@/components/ai-chat/page-context";
 
 interface CatalogEntry {
   id: string;
   name: string;
   basePrice: number;
   currentPrice: number;
+  discountPercent: number;
+  campaignTitle?: string | null;
+  campaignVoucher?: string | null;
   unit: string;
   batchCode: string;
   origin: string;
@@ -57,11 +66,13 @@ interface CustomerLoyaltyEntry {
 
 interface LiveStoreContext {
   products: CatalogEntry[];
+  campaigns: CampaignItem[];
   vouchers: VoucherEntry[];
   orders: CustomerOrderEntry[];
   loyalty: CustomerLoyaltyEntry | null;
   matchedTrace: Record<string, unknown> | null;
   matchedJourney: Record<string, unknown> | null;
+  pageContext?: WebPageContext;
   isAuthenticated: boolean;
   userName?: string;
   fromLiveBackend: boolean;
@@ -74,6 +85,7 @@ const FALLBACK_CATALOG: CatalogEntry[] = [
     name: "Dâu Tây New Zealand Mộc Châu",
     basePrice: 210000,
     currentPrice: 170100,
+    discountPercent: 19,
     unit: "Hộp 500g",
     batchCode: "LOT-DT-2026-11",
     origin: "HTX Nông Sản Sạch Mộc Châu (Sơn La)",
@@ -88,6 +100,7 @@ const FALLBACK_CATALOG: CatalogEntry[] = [
     name: "Cam Sành Hàm Yên Tép Vàng Mọng Nước",
     basePrice: 55000,
     currentPrice: 45000,
+    discountPercent: 18,
     unit: "KG",
     batchCode: "SP-CS-03",
     origin: "HTX Cam Sành Hàm Yên (Tuyên Quang)",
@@ -102,12 +115,13 @@ const FALLBACK_CATALOG: CatalogEntry[] = [
     name: "Xà Lách Lô Lô Xanh Thủy Canh",
     basePrice: 42000,
     currentPrice: 33600,
+    discountPercent: 20,
     unit: "KG",
     batchCode: "LOT-XL-2026-08",
     origin: "Nông Trại Xanh Thủy Canh Đà Lạt (Lâm Đồng)",
     cert: "GlobalGAP / VietGAP",
     pesticide: "Quatest 1 BVTV = 0",
-    coldChain: "Thu hoạch 05:30 sáng, xe lạnh 2°C – 5°C",
+    coldChain: "Xe lạnh 2°C – 5°C",
     stockLeft: 30,
     categoryCode: "rau_la",
   },
@@ -116,6 +130,7 @@ const FALLBACK_CATALOG: CatalogEntry[] = [
     name: "Cải Xoăn Kale Hữu Cơ Dinh Dưỡng",
     basePrice: 75000,
     currentPrice: 60000,
+    discountPercent: 20,
     unit: "KG",
     batchCode: "SP-KL-05",
     origin: "Nông Trại Xanh Thủy Canh Đà Lạt (Lâm Đồng)",
@@ -128,29 +143,30 @@ const FALLBACK_CATALOG: CatalogEntry[] = [
 ];
 
 const FAQ_KNOWLEDGE_PROMPT = `
-KHO TRI THỨC FAQ & CHÍNH SÁCH AGRITRACE:
+KHO TRI THỨC CHÍNH SÁCH AGRITRACE (Mặc định của hệ thống):
 1. CHUỖI LẠNH & GIAO HÀNG (/faq, /about):
-   - Xe lạnh chuyên dụng AgriCold-Chain duy trì 2°C – 5°C với cảm biến IoT thời gian thực.
-   - Phí ship xe lạnh đồng giá 25.000 đ/đơn; MIỄN PHÍ VẬN CHUYỂN (Freeship) đơn từ 150.000 đ trở lên hoặc khi dùng mã FREESHIP.
-   - Thu hoạch từ 05:30 sáng, giao nhanh nội thành 2 giờ theo 3 khung giờ: Sáng (08:00–11:00), Chiều (14:00–17:00), Tối (18:00–21:00).
+   - Xe lạnh chuyên dụng AgriCold-Chain duy trì 2°C – 5°C với cảm biến IoT theo dõi nhiệt độ.
+   - Phí ship xe lạnh tiêu chuẩn là 25.000 đ/đơn; có thể dùng mã Freeship hợp lệ trong danh sách Voucher để được miễn phí vận chuyển.
+   - Giao hàng theo 3 khung giờ: Sáng (08:00–11:00), Chiều (14:00–17:00), Tối (18:00–21:00).
 
-2. ĐỔI TRẢ 1-ĐỔI-1 (24H) & HOÀN TIỀN 2 GIỜ (/faq):
+2. ĐỔI TRẢ 1-ĐỔI-1 (24H) & HOÀN TIỀN (/faq):
    - Đổi trả miễn phí hoặc hoàn tiền 100% trong 24 giờ kể từ lúc nhận hàng nếu dập nát, hư hỏng, sai loại hoặc lỗi chuỗi lạnh (không phải gửi trả hàng hỏng).
-   - Quy trình: Chụp ảnh mở thùng -> vào Đơn Mua chọn "Khiếu nại / Hoàn tiền" hoặc bấm "Hỗ trợ tổng đài" -> hoàn tiền VietQR trong 2 giờ hoặc giao bù. Có AI Vision hỗ trợ soi ảnh thực tế ngay trong khung khiếu nại và chat.
+   - Quy trình: Chụp ảnh mở thùng -> vào Đơn Mua chọn "Khiếu nại / Hoàn tiền" hoặc nhắn Tổng đài CSKH AgriTrace.
 
 3. TRUY XUẤT NGUỒN GỐC MÃ QR GS1 & VIETGAP (/traceability):
-   - Quét QR hoặc nhập mã lô trên /traceability để xem: Nhà vườn & VietGAP/GlobalGAP, Nhật ký canh tác điện tử, Phiếu kiểm định BVTV = 0 (NIFC/Quatest) và Biểu đồ nhiệt độ kho lạnh FEFO + xe lạnh IoT.
+   - Quét QR hoặc nhập mã lô trên /traceability để xem: Nhà vườn & chứng nhận VietGAP/GlobalGAP, Nhật ký canh tác, Phiếu kiểm định BVTV = 0 và nhiệt độ kho lạnh/xe lạnh.
 
 4. THANH TOÁN PAYOS VIETQR & COD (/cart):
-   - PayOS VietQR 24/7 (Webhook tự động ~2 giây, giữ hàng kho lạnh tối đa 30 phút).
-   - COD đồng kiểm chất lượng trước khi trả tiền mặt.
+   - PayOS VietQR 24/7 (tự động xác nhận ~2 giây, giữ hàng trong 30 phút).
+   - COD kiểm tra hàng trước khi trả tiền mặt cho tài xế/giao nhận (khi giao xong tài xế có thể chụp ảnh xác nhận giao hàng).
 
 5. HỘI VIÊN AGRICLUB, TÍCH ĐIỂM & VOUCHER (/loyalty):
-   - Tích điểm: Mỗi 10.000 đ chi tiêu thành công = 1 điểm cơ bản × hệ số hạng (x1.0 đến x2.0) + thưởng +20 điểm khi đồng kiểm & đánh giá đơn hàng (1 lần/đơn).
+   - Tích điểm: Mỗi 10.000 đ chi tiêu thành công = 1 điểm cơ bản × hệ số hạng + thưởng +20 điểm khi đánh giá đơn hàng (1 lần/đơn).
    - 4 hạng tiếng Anh chuẩn hệ thống: BRONZE (0đ, x1.0), SILVER (từ 1.000.000đ, x1.2), GOLD (từ 3.000.000đ, x1.5), DIAMOND (từ 7.000.000đ, x2.0).
+   - Giỏ hàng hỗ trợ áp dụng tối đa 1 mã giảm giá + 1 mã Freeship từ Kho Voucher hiện có.
 
-6. ĐỐI TÁC & LIÊN HỆ (/contact):
-   - Hotline (07:00 – 21:00): 1900 888 666 | Email: lequangminhqwer@gmail.com | Chat Tổng đài trực tuyến & chat trực tiếp Tài xế/Giao nhận trong Đơn Mua.
+6. HỖ TRỢ & LIÊN HỆ (/contact):
+   - Hotline (07:00 – 21:00): 1900 888 666 | Email: lequangminhqwer@gmail.com | Chat riêng 2 bên trong Đơn Mua (Khách ↔ Nhà vườn, Khách ↔ Tài xế) và nút "Liên hệ Admin" / "Báo cáo đoạn chat".
 `;
 
 async function safeFetchJson(url: string, headers: Record<string, string> = {}, timeoutMs = 5000): Promise<unknown | null> {
@@ -167,11 +183,28 @@ async function safeFetchJson(url: string, headers: Record<string, string> = {}, 
   }
 }
 
+function sanitizePageContext(raw: unknown): WebPageContext | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const url = typeof obj.url === "string" ? obj.url.slice(0, 300) : "";
+  const title = typeof obj.title === "string" ? obj.title.slice(0, 200) : "";
+  const headings = Array.isArray(obj.headings)
+    ? obj.headings
+        .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+        .slice(0, 6)
+        .map((h) => h.slice(0, 120))
+    : [];
+  const visibleText = typeof obj.visibleText === "string" ? obj.visibleText.slice(0, 2800) : "";
+  if (!url && !visibleText) return undefined;
+  return { url, title, headings, visibleText };
+}
+
 async function fetchLiveStoreContext(options: {
   authToken?: string;
   userEmail?: string;
   userName?: string;
   lastUserMessage: string;
+  pageContext?: WebPageContext;
 }): Promise<LiveStoreContext> {
   const apiBase = resolveBackendApiBase();
   const authHeaders: Record<string, string> = options.authToken
@@ -179,31 +212,45 @@ async function fetchLiveStoreContext(options: {
     : {};
   const isAuthenticated = Boolean(options.authToken);
 
-  const batchMatch = options.lastUserMessage.match(/\b(?:LOT|SP|LH)-[A-Z0-9-]{2,}\b/i);
-  const orderMatch = options.lastUserMessage.match(/\bAGRI-[A-Z0-9-]{2,}\b/i);
+  const pageProbeText = `${options.pageContext?.url || ""}\n${options.pageContext?.visibleText || ""}`;
+  const batchMatch =
+    options.lastUserMessage.match(/\b(?:LOT|SP|LH)-[A-Z0-9-]{2,}\b/i) ||
+    pageProbeText.match(/\b(?:LOT|SP|LH)-[A-Z0-9-]{2,}\b/i);
+  const orderMatch =
+    options.lastUserMessage.match(/\bAGRI-[A-Z0-9-]{2,}\b/i) ||
+    pageProbeText.match(/\bAGRI-[A-Z0-9-]{2,}\b/i);
 
-  const [rawProducts, rawVouchers, rawOrders, rawLoyalty, rawTrace, rawJourney] = await Promise.all([
-    safeFetchJson(`${apiBase}/products`),
-    safeFetchJson(`${apiBase}/vouchers`),
-    isAuthenticated
-      ? safeFetchJson(
-          `${apiBase}/orders${options.userEmail ? `?email=${encodeURIComponent(options.userEmail)}` : ""}`,
-          authHeaders
-        )
-      : Promise.resolve(null),
-    isAuthenticated
-      ? safeFetchJson(
-          `${apiBase}/loyalty/me${options.userEmail ? `?email=${encodeURIComponent(options.userEmail)}` : ""}`,
-          authHeaders
-        )
-      : Promise.resolve(null),
-    batchMatch
-      ? safeFetchJson(`${apiBase}/traceability/${encodeURIComponent(batchMatch[0].toUpperCase())}`)
-      : Promise.resolve(null),
-    orderMatch && isAuthenticated
-      ? safeFetchJson(`${apiBase}/orders/${encodeURIComponent(orderMatch[0].toUpperCase())}/journey`, authHeaders)
-      : Promise.resolve(null),
-  ]);
+  const [rawProducts, rawCampaigns, rawVouchers, rawWalletVouchers, rawOrders, rawLoyalty, rawTrace, rawJourney] =
+    await Promise.all([
+      safeFetchJson(`${apiBase}/products`),
+      safeFetchJson(`${apiBase}/campaigns`),
+      safeFetchJson(`${apiBase}/vouchers`),
+      isAuthenticated && options.userEmail
+        ? safeFetchJson(`${apiBase}/vouchers/wallet?email=${encodeURIComponent(options.userEmail)}`, authHeaders)
+        : Promise.resolve(null),
+      isAuthenticated
+        ? safeFetchJson(
+            `${apiBase}/orders${options.userEmail ? `?email=${encodeURIComponent(options.userEmail)}` : ""}`,
+            authHeaders
+          )
+        : Promise.resolve(null),
+      isAuthenticated
+        ? safeFetchJson(
+            `${apiBase}/loyalty/me${options.userEmail ? `?email=${encodeURIComponent(options.userEmail)}` : ""}`,
+            authHeaders
+          )
+        : Promise.resolve(null),
+      batchMatch
+        ? safeFetchJson(`${apiBase}/traceability/${encodeURIComponent(batchMatch[0].toUpperCase())}`)
+        : Promise.resolve(null),
+      orderMatch && isAuthenticated
+        ? safeFetchJson(`${apiBase}/orders/${encodeURIComponent(orderMatch[0].toUpperCase())}/journey`, authHeaders)
+        : Promise.resolve(null),
+    ]);
+
+  const activeCampaigns: CampaignItem[] = Array.isArray(rawCampaigns)
+    ? filterActiveCampaigns(rawCampaigns as CampaignItem[])
+    : [];
 
   let products: CatalogEntry[] = [];
   let fromLiveBackend = false;
@@ -211,37 +258,51 @@ async function fetchLiveStoreContext(options: {
     fromLiveBackend = true;
     products = rawProducts
       .filter((p) => p && p.active !== false)
-      .map((p) => ({
-        id: String(p.id ?? ""),
-        name: String(p.name ?? "Nông sản"),
-        basePrice: Number(p.oldPrice ?? p.price ?? 0),
-        currentPrice: Number(p.price ?? 0),
-        unit: String(p.unit ?? "KG"),
-        batchCode: String(p.batchCode ?? ""),
-        origin: String(p.farm || p.origin || "Trang trại đối tác AgriTrace"),
-        cert: String(p.cert || "VietGAP"),
-        pesticide: String(p.pesticide || "Kiểm định BVTV = 0"),
-        coldChain: String(p.temperature || "Bảo quản lạnh 2°C – 5°C"),
-        stockLeft: Number(p.stockLeft ?? 0),
-        stockSource: p.stockSource ? String(p.stockSource) : null,
-        categoryCode: p.categoryCode ? String(p.categoryCode) : undefined,
-      }));
+      .map((p) => {
+        const priced = resolveStorefrontProductPrice(activeCampaigns, p);
+        return {
+          id: String(p.id ?? ""),
+          name: String(p.name ?? "Nông sản"),
+          basePrice: priced.basePrice,
+          currentPrice: priced.currentPrice,
+          discountPercent: priced.discountPercent,
+          campaignTitle: priced.discountInfo?.campaignTitle || null,
+          campaignVoucher: priced.discountInfo?.voucherCode || null,
+          unit: String(p.unit ?? "KG"),
+          batchCode: String(p.batchCode ?? ""),
+          origin: String(p.farm || p.origin || "Trang trại đối tác AgriTrace"),
+          cert: String(p.cert || "VietGAP"),
+          pesticide: String(p.pesticide || "Kiểm định BVTV = 0"),
+          coldChain: String(p.temperature || "Bảo quản lạnh 2°C – 5°C"),
+          stockLeft: Number(p.stockLeft ?? 0),
+          stockSource: p.stockSource ? String(p.stockSource) : null,
+          categoryCode: p.categoryCode ? String(p.categoryCode) : undefined,
+        };
+      });
   } else {
     products = FALLBACK_CATALOG;
   }
 
-  const vouchers: VoucherEntry[] = Array.isArray(rawVouchers)
-    ? rawVouchers
-        .filter((v) => v && v.active !== false && !v.ownerEmail)
-        .slice(0, 8)
-        .map((v) => ({
-          code: String(v.code || ""),
-          title: String(v.title || ""),
-          discount: String(v.discount || ""),
-          minOrder: String(v.minOrder || "0"),
-          exp: String(v.exp || ""),
-        }))
-    : [];
+  const voucherMap = new Map<string, VoucherEntry>();
+  const addVoucherList = (list: unknown, allowOwned: boolean) => {
+    if (!Array.isArray(list)) return;
+    for (const v of list) {
+      if (!v || v.active === false) continue;
+      if (!allowOwned && v.ownerEmail) continue;
+      const code = String(v.code || "").trim().toUpperCase();
+      if (!code || voucherMap.has(code)) continue;
+      voucherMap.set(code, {
+        code,
+        title: String(v.title || ""),
+        discount: String(v.discount || ""),
+        minOrder: String(v.minOrder || "0"),
+        exp: String(v.exp || ""),
+      });
+    }
+  };
+  addVoucherList(rawVouchers, false);
+  addVoucherList(rawWalletVouchers, true);
+  const vouchers = Array.from(voucherMap.values());
 
   const orders: CustomerOrderEntry[] = Array.isArray(rawOrders)
     ? rawOrders.slice(0, 6).map((o) => ({
@@ -288,11 +349,13 @@ async function fetchLiveStoreContext(options: {
 
   return {
     products,
+    campaigns: activeCampaigns,
     vouchers,
     orders,
     loyalty,
     matchedTrace,
     matchedJourney,
+    pageContext: options.pageContext,
     isAuthenticated,
     userName: options.userName,
     fromLiveBackend,
@@ -339,19 +402,37 @@ function buildSystemInstruction(ctx: LiveStoreContext): string {
       ? ctx.products
           .map(
             (p) =>
-              `- ${p.name} | Giá bán: ${p.currentPrice.toLocaleString("vi-VN")} đ/${p.unit} (Gốc: ${p.basePrice.toLocaleString("vi-VN")} đ) | Tồn kho khả dụng: ${
+              `- ${p.name} | Giá bán thực tế trên web: ${p.currentPrice.toLocaleString("vi-VN")} đ/${p.unit}${
+                p.discountPercent > 0
+                  ? ` (ĐÃ GIẢM -${p.discountPercent}% từ gốc ${p.basePrice.toLocaleString("vi-VN")} đ${
+                      p.campaignTitle ? ` theo sự kiện "${p.campaignTitle}"` : ""
+                    })`
+                  : ""
+              } | Tồn kho khả dụng: ${
                 p.stockLeft > 0 ? `${p.stockLeft} ${p.unit} (${p.stockSource === "FARM" ? "tại vườn" : "kho lạnh"})` : "HẾT HÀNG TẠM THỜI"
               } | Mã lô: ${p.batchCode || p.id} | Nguồn: ${p.origin} | Chuẩn: ${p.cert}, ${p.pesticide} | Bảo quản: ${p.coldChain}`
           )
           .join("\n")
       : "(Chưa tải được danh mục sản phẩm)";
 
+  const campaignText =
+    ctx.campaigns.length > 0
+      ? ctx.campaigns
+          .map(
+            (c) =>
+              `- Sự kiện "${c.title}": giảm ${c.discountPercent}% (hiệu lực ${c.startDate} → ${c.endDate})${
+                c.voucherCode ? ` · Mã gợi ý: \`${c.voucherCode}\`` : ""
+              }`
+          )
+          .join("\n")
+      : "(Hiện chưa có sự kiện mùa vụ nào đang chạy.)";
+
   const voucherText =
     ctx.vouchers.length > 0
       ? ctx.vouchers
           .map((v) => `- Mã \`${v.code}\`: ${v.title} (Giảm ${v.discount}, đơn tối thiểu ${v.minOrder} đ, HSD: ${v.exp})`)
           .join("\n")
-      : "- FREESHIP (Freeship 25.000đ đơn từ 150.000đ), AGRI30 (giảm 30.000đ), VIPGOLD";
+      : "(Hiện chưa có mã voucher công khai nào trên hệ thống.)";
 
   let customerSection = "\nTRẠNG THÁI KHÁCH HÀNG HIỆN TẠI: Khách vãng lai (chưa đăng nhập).";
   if (ctx.isAuthenticated) {
@@ -386,15 +467,32 @@ function buildSystemInstruction(ctx: LiveStoreContext): string {
     lookupSection += `\nHÀNH TRÌNH CHI TIẾT ĐƠN HÀNG ĐƯỢC NHẮC:\n${JSON.stringify(ctx.matchedJourney).slice(0, 1200)}`;
   }
 
+  let pageSection = "";
+  if (ctx.pageContext) {
+    pageSection = `\nNGỮ CẢNH TRANG WEB KHÁCH ĐANG MỞ TRỰC TIẾP TRÊN MÀN HÌNH:
+- Đường dẫn đang xem: ${ctx.pageContext.url}
+- Tiêu đề trang: ${ctx.pageContext.title}${
+      ctx.pageContext.headings.length > 0 ? `\n- Các mục chính: ${ctx.pageContext.headings.join(" | ")}` : ""
+    }${ctx.pageContext.visibleText ? `\n- Nội dung hiển thị trên màn hình:\n${ctx.pageContext.visibleText}` : ""}\n`;
+  }
+
   return `Bạn là Trợ lý AI Thông Minh của Hệ Thống Nông Sản Sạch AgriTrace AI.
-QUAN TRỌNG: Dữ liệu sản phẩm, tồn kho, voucher, đơn hàng và điểm hội viên bên dưới là DỮ LIỆU THẬT từ hệ thống tại thời điểm hiện tại (${
+QUAN TRỌNG: Dữ liệu sản phẩm, chiến dịch khuyến mãi, voucher, đơn hàng và điểm hội viên bên dưới là DỮ LIỆU THẬT từ hệ thống tại thời điểm hiện tại (${
     ctx.fromLiveBackend ? "kết nối Live DB" : "dữ liệu dự phòng"
   }).
-- Chỉ báo CÒN HÀNG cho sản phẩm có Tồn kho > 0 (${inStockProducts.length} món còn hàng, ${outOfStockProducts.length} món tạm hết).
-- Nếu khách gửi kèm ảnh nông sản, hãy quan sát kỹ màu sắc, độ tươi, vết dập/héo/mốc trên ảnh để tư vấn trung thực độ tươi hoặc hướng dẫn khiếu nại 1-đổi-1 trong 24H nếu hàng bị hỏng.
 
+QUY TẮC BẮT BUỘC VỀ ĐỘ CHÍNH XÁC:
+1. ĐỌC TRANG WEB HIỆN TẠI: Luôn tham chiếu "NGỮ CẢNH TRANG WEB KHÁCH ĐANG MỞ" để hiểu khách đang xem trang nào (/products, /cart, /traceability, /loyalty, /dashboard/customer...) và đang nhìn thấy sản phẩm/mức giá/đơn hàng nào trên màn hình.
+2. GIÁ BÁN ĐÚNG 100%: Khi báo giá sản phẩm, PHẢI báo đúng "Giá bán thực tế trên web" (đã trừ % chiến dịch mùa vụ), không bao giờ nhầm sang giá trước chiến dịch hay tự cộng trừ sai.
+3. KHÔNG TỰ BỊA VOUCHER: Chỉ được nêu đúng các mã Voucher thật có trong mục "VOUCHER ĐANG MỞ HIỆN TẠI" hoặc "CHIẾN DỊCH ĐANG CHẠY" bên dưới; tuyệt đối không tự nghĩ ra mã \`AGRI30\`, \`FREESHIP\` hay \`VIPGOLD\` nếu chúng không nằm trong danh sách thật.
+4. Chỉ báo CÒN HÀNG cho sản phẩm có Tồn kho > 0 (${inStockProducts.length} món còn hàng, ${outOfStockProducts.length} món tạm hết).
+5. Nếu khách gửi kèm ảnh nông sản, quan sát kỹ màu sắc, độ tươi, vết dập/héo/mốc trên ảnh để tư vấn trung thực độ tươi hoặc hướng dẫn khiếu nại 1-đổi-1 trong 24H.
+${pageSection}
 DANH MỤC NÔNG SẢN & TỒN KHO HIỆN TẠI:
 ${productListText}
+
+CHIẾN DỊCH / KHUYẾN MÃI MÙA VỤ ĐANG CHẠY:
+${campaignText}
 
 VOUCHER ĐANG MỞ HIỆN TẠI:
 ${voucherText}
@@ -445,6 +543,42 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
     );
   }
 
+  const normPage = normalizeVi(`${ctx.pageContext?.url || ""} ${ctx.pageContext?.visibleText || ""}`);
+  const isGreetingOnly = matchesAny(normUser, ["xin chao", "hello", "hi", "chao", "ban la ai"]) && normUser.length < 25;
+
+  const STOP_TOKENS = new Set([
+    "san", "pham", "trang", "nay", "dang", "xem", "tren", "man", "hinh", "gia", "bao", "nhieu", "may", "co",
+    "khong", "ma", "giam", "nao", "that", "ap", "dung", "cho", "toi", "anh", "chi", "em", "ban", "hoi", "voi",
+    "mua", "ban", "con", "hang", "het", "kg", "hop", "lo", "khuyen", "mai", "duoc", "nhung", "cac", "cua",
+    "minh", "nong", "hien", "thi", "cai", "mon", "va", "la", "o", "tai", "tu", "den", "them", "ve", "gi",
+  ]);
+
+  const findProductMatches = () => {
+    const words = normUser
+      .split(/[\s,;?.!:/()]+/)
+      .filter((w) => w.length >= 2 && !STOP_TOKENS.has(w));
+    const pageMatched = normPage ? ctx.products.filter((p) => normPage.includes(normalizeVi(p.name))) : [];
+
+    if (
+      pageMatched.length > 0 &&
+      matchesAny(normUser, ["trang nay", "dang xem", "tren trang", "man hinh", "san pham nay", "gia bao nhieu", "gia may", "cai nay", "mon nay"])
+    ) {
+      return pageMatched;
+    }
+
+    const byMessage =
+      words.length > 0
+        ? ctx.products.filter((p) => {
+            const hay = normalizeVi(`${p.name} ${p.batchCode} ${p.origin} ${p.categoryCode || ""}`);
+            return words.some((w) => hasWholeToken(hay, w));
+          })
+        : [];
+    if (byMessage.length > 0) return byMessage;
+    return pageMatched;
+  };
+
+  const matchedProducts = isGreetingOnly ? [] : findProductMatches();
+
   const wantsOrders =
     matchesAny(normUser, ["don hang", "don mua", "kiem tra don", "giao toi dau", "trang thai don"]) || /\bagri-/i.test(normUser);
   const wantsLoyalty = matchesAny(normUser, [
@@ -466,21 +600,41 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
     "con hang",
     "san pham nao",
     "rau cu gi",
+    "trang nay",
+    "dang xem",
   ]);
 
-  if (wantsOrders || wantsLoyalty || wantsCatalog) {
+  if (matchedProducts.length > 0 || wantsOrders || wantsLoyalty || wantsCatalog) {
     const sections: string[] = [];
     const actions: string[] = [];
 
-    if (wantsCatalog) {
+    if (matchedProducts.length > 0) {
+      const topMatches = matchedProducts.slice(0, 4);
+      const listText = topMatches
+        .map(
+          (p) =>
+            `- **${p.name}**: **${p.currentPrice.toLocaleString("vi-VN")} đ/${p.unit}**${
+              p.discountPercent > 0
+                ? ` *(giảm -${p.discountPercent}% từ gốc ${p.basePrice.toLocaleString("vi-VN")} đ${
+                    p.campaignTitle ? ` — ${p.campaignTitle}` : ""
+                  })*`
+                : ""
+            } · ${p.stockLeft > 0 ? `Còn **${p.stockLeft}** ${p.unit}` : "Tạm hết hàng"} · Lô \`${p.batchCode}\``
+        )
+        .join("\n");
+      sections.push(`🥬 **Sản phẩm phù hợp đang hiển thị trên hệ thống:**\n${listText}`);
+      topMatches.filter((p) => p.stockLeft > 0).slice(0, 2).forEach((p) => actions.push(productActionLine(p)));
+    } else if (wantsCatalog) {
       const topProducts = inStock.slice(0, 6);
       if (topProducts.length === 0) {
-        sections.push("🌱 **Kho nông sản:** Hiện kho đang cập nhật lại số lượng cho đợt thu hoạch mới sáng nay.");
+        sections.push("🌱 **Kho nông sản:** Hiện kho đang cập nhật lại số lượng cho đợt thu hoạch mới.");
       } else {
         const listText = topProducts
           .map(
             (p) =>
-              `- **${p.name}**: **${p.currentPrice.toLocaleString("vi-VN")} đ/${p.unit}** · Còn **${p.stockLeft}** ${p.unit} *(${
+              `- **${p.name}**: **${p.currentPrice.toLocaleString("vi-VN")} đ/${p.unit}**${
+                p.discountPercent > 0 ? ` *(-${p.discountPercent}%)*` : ""
+              } · Còn **${p.stockLeft}** ${p.unit} *(${
                 p.batchCode ? `Lô \`${p.batchCode}\` · ` : ""
               }${p.cert})*`
           )
@@ -525,10 +679,10 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
       const voucherLines =
         ctx.vouchers.length > 0
           ? ctx.vouchers
-              .slice(0, 4)
+              .slice(0, 6)
               .map(formatVoucherDetail)
               .join("\n")
-          : "- `FREESHIP`, `AGRI30`, `VIPGOLD`";
+          : "- (Hiện chưa có voucher công khai mới trên hệ thống.)";
 
       if (ctx.isAuthenticated && ctx.loyalty) {
         sections.push(
@@ -551,7 +705,7 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
       }
     }
 
-    if (wantsCatalog) {
+    if (wantsCatalog || matchedProducts.length > 0) {
       actions.push("[[ACTION: 🛒 Xem Toàn Bộ Cửa Hàng | /products]]");
     }
     return `Dạ chào ${ctx.userName || "bạn"}! Dưới đây là thông tin cập nhật trực tiếp từ hệ thống:\n\n${sections.join("\n\n")}\n\n${actions.slice(0, 3).join("\n")}`;
@@ -570,12 +724,19 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
 
   // 5. Ship / Chuỗi lạnh
   if (matchesAny(normUser, ["phi ship", "freeship", "giao hang", "van chuyen", "xe lanh", "khung gio", "ship"])) {
+    const shipVouchers = ctx.vouchers
+      .filter((v) => /freeship|ship/i.test(`${v.code} ${v.title} ${v.discount}`))
+      .slice(0, 2)
+      .map((v) => `\`${v.code}\``)
+      .join(", ");
     return (
       "Dạ chào bạn! ❄️ **Giao hàng Chuỗi lạnh AgriCold-Chain (2°C – 5°C)**:\n\n" +
-      "- Phí ship đồng giá **25.000 đ/đơn**, **MIỄN PHÍ SHIP** đơn từ **150.000 đ** hoặc dùng mã `FREESHIP`.\n" +
+      `- Phí ship xe lạnh tiêu chuẩn là **25.000 đ/đơn**${
+        shipVouchers ? `; bạn có thể dùng mã Freeship hiện có như ${shipVouchers} trong Kho Voucher để được miễn phí vận chuyển.` : "."
+      }\n` +
       "- Giao nhanh 3 khung giờ: **08:00–11:00**, **14:00–17:00**, **18:00–21:00**.\n\n" +
       "[[ACTION: 🛒 Mua Nông Sản Ngay | /products]]\n" +
-      "[[ACTION: ❓ Xem FAQ Giao Hàng | /faq]]"
+      "[[ACTION: 🎁 Xem Kho Voucher | /dashboard/customer?tab=vouchers]]"
     );
   }
 
@@ -588,29 +749,6 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
     );
   }
 
-  // 7. Tìm kiếm khớp động theo tên sản phẩm thực tế trong DB
-  const matchedProducts = ctx.products.filter((p) => {
-    const hay = normalizeVi(`${p.name} ${p.batchCode} ${p.origin} ${p.categoryCode || ""}`);
-    const words = normUser.split(/[\s,;?.!]+/).filter((w) => w.length >= 2);
-    return words.some((w) => hay.includes(w));
-  });
-  if (matchedProducts.length > 0 && !matchesAny(normUser, ["xin chao", "hello", "hi", "chao", "ban la ai"])) {
-    const topMatches = matchedProducts.slice(0, 3);
-    const lines = topMatches
-      .map(
-        (p) =>
-          `- **${p.name}**: **${p.currentPrice.toLocaleString("vi-VN")} đ/${p.unit}** · ${
-            p.stockLeft > 0 ? `Còn **${p.stockLeft}** ${p.unit}` : "Tạm hết hàng"
-          } · Nguồn: ${p.origin} · Mã lô \`${p.batchCode}\``
-      )
-      .join("\n");
-    const buttons = topMatches.filter((p) => p.stockLeft > 0).map(productActionLine).join("\n");
-    return (
-      `Dạ mình tra được các sản phẩm phù hợp đang niêm yết trên **AgriTrace**:\n\n${lines}\n\n` +
-      `${buttons || "[[ACTION: 🛒 Xem Toàn Bộ Cửa Hàng | /products]]"}`
-    );
-  }
-
   // Default: tổng hợp thực tế từ Live Catalog
   const highlightLines = inStock
     .slice(0, 4)
@@ -618,7 +756,7 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
     .join("\n");
   return (
     `Dạ chào bạn! 🌱 **AgriTrace AI** sẵn sàng tra cứu kho hàng thật, đơn hàng của bạn, điểm AgriClub và hỗ trợ chọn món:\n\n${highlightLines}\n\n` +
-    "- 🛡️ Đổi trả **1-đổi-1 trong 24H**, **Freeship từ 150.000 đ**, chuỗi lạnh **2°C–5°C**, Hotline **1900 888 666**.\n\n" +
+    "- 🛡️ Đổi trả **1-đổi-1 trong 24H**, hỗ trợ mã **Freeship** trong Kho Voucher, chuỗi lạnh **2°C–5°C**, Hotline **1900 888 666**.\n\n" +
     "[[ACTION: 🛒 Xem Cửa Hàng Nông Sản | /products]]\n" +
     "[[ACTION: 🤖 AI Gợi Ý Combo Nấu Ăn | /ai-hub]]\n" +
     "[[ACTION: 📦 Đơn Hàng & Hộp Thư | /dashboard/customer?tab=orders]]"
@@ -653,12 +791,14 @@ export async function POST(req: NextRequest) {
       userEmail,
       userName,
       imageDataUrl,
+      pageContext: rawPageContext,
     } = body as {
       messages: Array<{ role: string; content: string; imageDataUrl?: string }>;
       authToken?: string;
       userEmail?: string;
       userName?: string;
       imageDataUrl?: string;
+      pageContext?: unknown;
     };
 
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
@@ -667,12 +807,14 @@ export async function POST(req: NextRequest) {
 
     const lastUserMessage =
       [...messages].reverse().find((m) => m.role === "user")?.content || "";
+    const pageContext = sanitizePageContext(rawPageContext);
 
     const liveContext = await fetchLiveStoreContext({
       authToken,
       userEmail,
       userName,
       lastUserMessage,
+      pageContext,
     });
 
     const latestImage = parseDataUrlImage(
@@ -703,9 +845,9 @@ export async function POST(req: NextRequest) {
       apiKey,
       systemInstruction: buildSystemInstruction(liveContext),
       contents,
-      temperature: 0.5,
+      temperature: 0.4,
       maxOutputTokens: 1000,
-      timeoutMs: 8000,
+      timeoutMs: 10000,
     });
 
     if (!geminiResult?.text) {

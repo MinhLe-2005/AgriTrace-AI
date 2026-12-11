@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { callGeminiMultimodal, resolveGeminiApiKey } from "@/lib/ai-server";
+import { resolveStorefrontProductPrice, type CampaignItem } from "@/lib/campaign-pricing";
 
 type LiveProduct = {
   id: string;
@@ -193,16 +195,33 @@ export async function POST(req: NextRequest) {
     const dietaryNote = typeof body.dietaryNote === "string" ? body.dietaryNote.slice(0, 200) : "";
 
     const apiBase = resolveBackendApiBase();
-    let products: LiveProduct[] = [];
+    let rawProducts: LiveProduct[] = [];
+    let campaigns: CampaignItem[] = [];
     try {
-      const res = await fetch(`${apiBase}/products`, { cache: "no-store" });
-      if (res.ok) {
-        const json = await res.json();
-        products = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      const [prodRes, campRes] = await Promise.all([
+        fetch(`${apiBase}/products`, { cache: "no-store" }),
+        fetch(`${apiBase}/campaigns`, { cache: "no-store" }),
+      ]);
+      if (prodRes.ok) {
+        const json = await prodRes.json();
+        rawProducts = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
+      }
+      if (campRes.ok) {
+        const cJson = await campRes.json();
+        campaigns = Array.isArray(cJson) ? cJson : Array.isArray(cJson?.data) ? cJson.data : [];
       }
     } catch {
-      products = [];
+      rawProducts = [];
     }
+
+    const products: LiveProduct[] = rawProducts.map((p) => {
+      const priced = resolveStorefrontProductPrice(campaigns, p);
+      return {
+        ...p,
+        price: priced.currentPrice,
+        oldPrice: priced.discountPercent > 0 ? priced.basePrice : undefined,
+      };
+    });
 
     const inStock = products.filter((p) => p.active !== false && (p.stockLeft ?? 0) > 0 && p.price > 0);
     if (inStock.length === 0) {
@@ -216,8 +235,8 @@ export async function POST(req: NextRequest) {
 
     const fallbackPlan = buildSmartCombo(inStock, goal, budget, servings, dietaryNote);
 
-    const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim();
-    if (!apiKey || !apiKey.startsWith("AIza")) {
+    const apiKey = resolveGeminiApiKey();
+    if (!apiKey) {
       return NextResponse.json({
         ...fallbackPlan,
         source: "smart-inventory-planner",
@@ -241,22 +260,17 @@ Danh sách sản phẩm thật: ${JSON.stringify(compactCatalog)}
 Trả về DUY NHẤT JSON hợp lệ (không markdown) theo cấu trúc:
 {"summary":"...","dishes":["Món 1","Món 2","Món 3"],"nutritionNote":"...","selected":[{"id":"<exact id>","qty":1,"reason":"<lý do ngắn>"}]}`;
 
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.3, maxOutputTokens: 700 },
-          }),
-        }
-      );
+      const geminiResult = await callGeminiMultimodal({
+        apiKey,
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        temperature: 0.3,
+        maxOutputTokens: 700,
+        responseMimeType: "application/json",
+        timeoutMs: 9000,
+      });
 
-      if (geminiRes.ok) {
-        const data = await geminiRes.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-        const cleaned = rawText.replace(/```json|```/g, "").trim();
+      if (geminiResult?.text) {
+        const cleaned = geminiResult.text.replace(/```json|```/g, "").trim();
         const parsed = JSON.parse(cleaned) as {
           summary?: string;
           dishes?: string[];
@@ -296,7 +310,7 @@ Trả về DUY NHẤT JSON hợp lệ (không markdown) theo cấu trúc:
             nutritionNote: parsed.nutritionNote || fallbackPlan.nutritionNote,
             items: validated,
             totalPrice: total,
-            source: "gemini-2.0-flash",
+            source: geminiResult.model,
           });
         }
       }

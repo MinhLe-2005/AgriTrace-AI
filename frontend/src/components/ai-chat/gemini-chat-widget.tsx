@@ -15,6 +15,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 import { compressAvatarImage } from "@/utils/image-compress";
+import { collectLiveWebPageContext } from "./page-context";
 
 interface ActionLink {
   label: string;
@@ -28,7 +29,7 @@ interface Message {
   imageUrl?: string;
 }
 
-const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v5";
+const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v6";
 
 function parseMessageContent(raw: string): { cleanText: string; actions: ActionLink[] } {
   const actions: ActionLink[] = [];
@@ -195,6 +196,7 @@ export function GeminiChatWidget({
     setLoading(true);
 
     try {
+      const pageContext = collectLiveWebPageContext();
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -208,6 +210,7 @@ export function GeminiChatWidget({
           userEmail: user?.email || undefined,
           userName: user?.name || undefined,
           imageDataUrl: imageToSend || undefined,
+          pageContext,
         }),
       });
 
@@ -248,19 +251,40 @@ export function GeminiChatWidget({
   const formatMarkdown = (text: string, isUser = false) => {
     const lines = text.split("\n");
     return lines.map((line, idx) => {
-      const formattedLine = line
+      const trimmed = line.trim();
+      if (trimmed === "---" || trimmed === "***") {
+        return <hr key={idx} className="my-2 border-stone-200/80" />;
+      }
+      const escaped = line
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+      const formattedLine = escaped
         .replace(
           /\*\*(.*?)\*\*/g,
           isUser ? '<strong class="font-bold text-white">$1</strong>' : '<strong class="font-bold text-stone-900">$1</strong>'
         )
+        .replace(
+          /\*(.*?)\*/g,
+          isUser ? '<em class="italic text-emerald-100">$1</em>' : '<em class="italic text-stone-600">$1</em>'
+        )
         .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[11px] font-mono border border-emerald-200">$1</code>');
-      if (line.trim().startsWith("- ") || line.trim().startsWith("+ ") || line.trim().startsWith("* ")) {
+      if (/^#{1,3}\s+/.test(trimmed)) {
+        return (
+          <p
+            key={idx}
+            className={`pt-1 text-[13px] font-bold leading-snug ${isUser ? "text-white" : "text-emerald-950"}`}
+            dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^\s*#{1,3}\s+/, "") }}
+          />
+        );
+      }
+      if (trimmed.startsWith("- ") || trimmed.startsWith("+ ") || trimmed.startsWith("* ")) {
         return (
           <div key={idx} className="flex items-start gap-2 ml-1 my-1">
             <span className={isUser ? "text-emerald-200 text-xs mt-0.5 shrink-0" : "text-emerald-600 text-xs mt-0.5 shrink-0"}>✦</span>
             <span
               className={`flex-1 text-[12.5px] leading-relaxed ${isUser ? "text-white" : "text-stone-800"}`}
-              dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^[-+*]\s/, "") }}
+              dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^\s*[-+*]\s/, "") }}
             />
           </div>
         );
@@ -277,6 +301,7 @@ export function GeminiChatWidget({
 
   return (
     <div
+      data-ai-chat-widget="true"
       style={minHeight ? { minHeight } : undefined}
       className={`flex flex-col h-full w-full bg-[#FBF9F5] overflow-hidden relative ${className}`}
     >
