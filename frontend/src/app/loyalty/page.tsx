@@ -1,21 +1,6 @@
 "use client";
 
-import {
-  Award,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Copy,
-  Crown,
-  Gift,
-  History,
-  Sparkles,
-  Star,
-  Ticket,
-  TrendingUp,
-  Wifi,
-  Zap,
-} from "lucide-react";
+import { Check, CheckCircle2, Copy, Crown, Gift, History, Sparkles, Star, Ticket, Wifi } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { loyaltyService, type LoyaltyProfile, type LoyaltyRewardItem } from "@/services/loyalty.service";

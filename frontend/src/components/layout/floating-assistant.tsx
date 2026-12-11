@@ -1,18 +1,6 @@
 "use client";
 
-import {
-  Bot,
-  HelpCircle,
-  MessageCircle,
-  MessageSquare,
-  Send,
-  Sparkles,
-  User,
-  X,
-  Minimize2,
-  Maximize2,
-  CheckCircle2,
-} from "lucide-react";
+import { Bot, HelpCircle, MessageCircle, MessageSquare, Send, Sparkles, User, X } from "lucide-react";
 import { useState } from "react";
 
 export function FloatingAssistant() {

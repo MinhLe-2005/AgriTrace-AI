@@ -1,57 +1,9 @@
 "use client";
 
-import {
-  ArrowRight,
-  Calendar,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  ExternalLink,
-  Eye,
-  Filter,
-  Heart,
-  Info,
-  Leaf,
-  MapPin,
-  Minus,
-  Package,
-  Plus,
-  QrCode,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  ShieldCheck,
-  ShoppingBag,
-  SlidersHorizontal,
-  Sparkles,
-  Star,
-  Tag,
-  Thermometer,
-  Truck,
-  X,
-  Zap,
-  Crown,
-  Copy,
-  Ticket,
-  Flame,
-  Percent,
-  Bell,
-  Gift,
-  HelpCircle,
-  Clock,
-  ThumbsUp,
-  UserCheck,
-  Store,
-  MessageCircle,
-  Trash2,
-  Maximize2,
-  BadgeCheck,
-  Camera,
-} from "lucide-react";
+import { ArrowRight, Calendar, Check, CheckCircle2, ChevronRight, Eye, Filter, Heart, Leaf, MapPin, Package, Plus, QrCode, RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Thermometer, X, Zap, Ticket, Flame, Bell, Clock, ThumbsUp, MessageCircle, Trash2, Maximize2, BadgeCheck, Camera } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { QuickBuyModal } from "@/components/cart/quick-buy-modal";
 import { StockOverflowModal, type StockOverflowPrompt } from "@/components/cart/stock-overflow-modal";
 import { FarmProfileModal } from "@/components/farm/farm-profile-modal";
@@ -129,7 +81,6 @@ function matchesProductQuery(p: ApiProduct, rawQuery: string): boolean {
 }
 
 function ProductsContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const rawCatParam = searchParams.get("cat") || "all";
   const catParam = rawCatParam === "all" ? "all" : normalizeCategoryCode(rawCatParam);
@@ -191,6 +142,7 @@ function ProductsContent() {
       .then((data) => setProductReviews(data || []))
       .catch(() => setProductReviews([]))
       .finally(() => setIsLoadingReviews(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProduct?.name]);
 
   const displayedReviews = useMemo(() => {
@@ -367,6 +319,7 @@ function ProductsContent() {
       }
     }
     loadData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.email]);
 
   // Dynamically compute product prices based on active seasonal events
@@ -398,6 +351,7 @@ function ProductsContent() {
         campaignDiscountPercent: 0,
       };
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [products, getProductDiscount, campaigns]);
 
   // Handle direct buyParam or detailParam from AI / URL

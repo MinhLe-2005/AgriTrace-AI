@@ -1,54 +1,6 @@
 "use client";
 
-import {
-  Award,
-  Bell,
-  Calendar,
-  Camera,
-  Check,
-  CheckCheck,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Copy,
-  CreditCard,
-  Edit3,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Gift,
-  Heart,
-  Info,
-  KeyRound,
-  Lock,
-  Mail,
-  MapPin,
-  Package,
-  Phone,
-  Printer,
-  QrCode,
-  Receipt,
-  RefreshCw,
-  Save,
-  Search,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Sprout,
-  Star,
-  Tag,
-  ThermometerSnowflake,
-  Trash2,
-  Truck,
-  Upload,
-  User as UserIcon,
-  Warehouse,
-  X,
-  PhoneCall,
-  Zap,
-  MessageSquare,
-  AlertTriangle,
-} from "lucide-react";
+import { Award, Bell, Camera, Check, CheckCheck, CheckCircle2, ChevronRight, Clock, Copy, CreditCard, ExternalLink, Eye, EyeOff, Gift, Heart, KeyRound, Lock, Mail, MapPin, Package, Phone, Printer, QrCode, RefreshCw, Save, Search, ShieldCheck, ShoppingBag, Sparkles, Sprout, Star, Tag, ThermometerSnowflake, Trash2, Truck, Upload, User as UserIcon, Warehouse, X, MessageSquare, AlertTriangle } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -287,103 +239,6 @@ function getOrderStatusDetails(
   }
 }
 
-const mockOrders: Order[] = [
-  {
-    id: "AGRI-8841",
-    date: "Hôm nay, 14:15",
-    status: "SHIPPING",
-    statusText: "Đang giao hàng xe lạnh (2°C – 5°C)",
-    statusColor: "bg-blue-50 text-blue-800 border-blue-200",
-    paymentStatusText: "Chưa thanh toán (Thu hộ COD khi nhận hàng)",
-    paymentStatusColor: "bg-orange-50 text-orange-800 border-orange-200",
-    lotCode: "XL-2026-08",
-    receiverName: "Lê Quang Minh",
-    receiverPhone: "0988 776 655",
-    receiverAddress: "Số 123 Cầu Giấy, Hà Nội",
-    deliverySlot: "Giờ hành chính (08:00 - 17:00)",
-    deliveryNote: "Gọi điện trước khi giao 15 phút, giao tại quầy lễ tân nếu vắng mặt",
-    driverName: "Nguyễn Văn Thắng",
-    driverPhone: "0912.888.777",
-    paymentMethod: "COD",
-    timeline: [
-      { title: "Đặt hàng thành công", time: "08:30 Hôm nay", completed: true },
-      { title: "Nông trại thu hái & kiểm định VietGAP", time: "10:15 Hôm nay", completed: true },
-      { title: "Đang vận chuyển xe lạnh (Nhiệt độ thùng xe 4.5°C)", time: "14:15 Hôm nay", completed: true },
-      { title: "Giao hàng thành công & Đối soát thanh toán", time: "Dự kiến 16:30", completed: false },
-    ],
-    items: [
-      {
-        name: "Xà Lách Lô Lô Thủy Canh",
-        origin: "Nông Trại Xanh - Đà Lạt",
-        cert: "VietGAP",
-        qty: "2 KG",
-        price: 70000,
-        image: "/images/fresh-produce.png",
-      },
-      {
-        name: "Dâu Tây New Zealand Mộc Châu",
-        origin: "HTX Dâu Tây Mộc Châu",
-        cert: "GlobalGAP",
-        qty: "1 Hộp 500g",
-        price: 180000,
-        image: "/images/fresh-produce.png",
-      },
-    ],
-    voucherUsed: "AGRI30 (-14.000đ)",
-    discount: 14000,
-    shippingFee: 0,
-    total: 236000,
-    pointsAwarded: 28,
-  },
-  {
-    id: "AGRI-8790",
-    date: "10/10/2026",
-    status: "COMPLETED",
-    statusText: "Đã giao hàng thành công",
-    statusColor: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    paymentStatusText: "Đã thanh toán (Đã thu tiền mặt COD)",
-    paymentStatusColor: "bg-emerald-100/90 text-emerald-900 border-emerald-300",
-    lotCode: "CS-BG-2026-03",
-    receiverName: "Lê Quang Minh",
-    receiverPhone: "0988 776 655",
-    receiverAddress: "Số 123 Cầu Giấy, Hà Nội",
-    deliverySlot: "Giao sau 17:30 (Buổi tối)",
-    deliveryNote: "Để hàng cẩn thận trong thùng giữ nhiệt",
-    driverName: "Trần Đình Trọng",
-    driverPhone: "0934.555.222",
-    paymentMethod: "COD",
-    paymentRef: "COD-CASH-REC-8790",
-    paidAt: "2026-10-10T11:20:00Z",
-    timeline: [
-      { title: "Đặt hàng thành công", time: "09:00 - 09/10/2026", completed: true },
-      { title: "Đóng gói tại kho bảo quản lạnh", time: "14:30 - 09/10/2026", completed: true },
-      { title: "Vận chuyển xe lạnh", time: "07:00 - 10/10/2026", completed: true },
-      { title: "Đã giao thành công & Đã thu tiền COD", time: "11:20 - 10/10/2026", completed: true },
-    ],
-    items: [
-      {
-        name: "Cam Sành Hàm Yên Mọng Nước",
-        origin: "HTX Cam Sành Tuyên Quang",
-        cert: "VietGAP",
-        qty: "2 KG",
-        price: 90000,
-        image: "/images/fresh-produce.png",
-      },
-      {
-        name: "Bơ Sáp 034 Cao Nguyên",
-        origin: "Nông Trại Bơ Bảo Lộc",
-        cert: "VietGAP",
-        qty: "1 KG",
-        price: 75000,
-        image: "/images/fresh-produce.png",
-      },
-    ],
-    shippingFee: 35000,
-    total: 200000,
-    pointsAwarded: 24,
-  },
-];
-
 type SavedVoucher = {
   code: string;
   title: string;
@@ -394,49 +249,6 @@ type SavedVoucher = {
   status: "active" | "expired" | "used";
   category: string;
 };
-
-const mockSavedVouchers: SavedVoucher[] = [
-  {
-    code: "FREESHIP25",
-    title: "Miễn Phí Vận Chuyển Xe Lạnh",
-    desc: "Giảm tối đa 25.000đ phí giao hàng xe lạnh bảo quản nông sản tươi",
-    type: "shipping",
-    exp: "Còn 15 ngày (Đến 15/11/2026)",
-    min: "Đơn từ 100.000đ",
-    status: "active",
-    category: "Vận chuyển",
-  },
-  {
-    code: "AGRI30",
-    title: "Ưu Đãi Rau Củ Chính Vụ",
-    desc: "Giảm trực tiếp 30.000đ vào tổng tiền hàng cho rau củ quả Đà Lạt & Mộc Châu",
-    type: "discount",
-    exp: "Đến 31/12/2026",
-    min: "Đơn từ 150.000đ",
-    status: "active",
-    category: "Giảm giá hàng",
-  },
-  {
-    code: "VIETGAP10",
-    title: "Khuyến Mãi Nông Sản VietGAP",
-    desc: "Giảm 10% tối đa 40.000đ cho tất cả nông sản đạt chứng nhận VietGAP",
-    type: "discount",
-    exp: "Đến 20/11/2026",
-    min: "Đơn từ 200.000đ",
-    status: "active",
-    category: "Giảm giá hàng",
-  },
-  {
-    code: "CHAOBANMOI",
-    title: "Voucher Chào Bạn Mới",
-    desc: "Giảm 20.000đ đơn đầu tiên khi đăng ký tài khoản thành công",
-    type: "discount",
-    exp: "Đã hết hạn",
-    min: "Đơn từ 99.000đ",
-    status: "expired",
-    category: "Chào mừng",
-  },
-];
 
 function CustomerDashboardContent() {
   const router = useRouter();
@@ -767,6 +579,7 @@ function CustomerDashboardContent() {
       }
     }
     loadSupabaseCustomerData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.email, orderParam]);
 
   useEffect(() => {
@@ -1038,6 +851,7 @@ function CustomerDashboardContent() {
     }, 2000);
 
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosModal, payosData?.orderCode, addNotification]);
 
   async function handleOpenPayOS(orderCode: string) {
@@ -1167,6 +981,7 @@ function CustomerDashboardContent() {
       cancelled = true;
       clearInterval(interval);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders.length]);
 
   async function handleAdvanceOrderStep(orderCode: string, nextStatus: "SHIPPING" | "DELIVERED") {

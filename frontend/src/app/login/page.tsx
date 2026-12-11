@@ -1,7 +1,7 @@
 import { AuthForm } from "@/features/auth/auth-form";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowLeft, ShieldCheck, QrCode, Sparkles, Leaf, CheckCircle } from "lucide-react";
+import { ArrowLeft, ShieldCheck, Sparkles, Leaf, CheckCircle } from "lucide-react";
 
 export const metadata = { title: "Đăng nhập | AgriTrace" };
 

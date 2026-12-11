@@ -1,26 +1,6 @@
 "use client";
 
-import {
-  ArrowRight,
-  BookOpen,
-  Calendar,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  ExternalLink,
-  Filter,
-  Leaf,
-  Newspaper,
-  Search,
-  Share2,
-  ShoppingBag,
-  Sparkles,
-  Tag,
-  User,
-  X,
-} from "lucide-react";
-import Image from "next/image";
+import { ArrowRight, BookOpen, Calendar, CheckCircle2, Clock, Newspaper, Search, Share2, ShoppingBag, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useCampaignStore } from "@/stores/campaign-store";

@@ -1,43 +1,14 @@
 "use client";
 
-import {
-  Calendar,
-  Check,
-  Cherry,
-  ChevronRight,
-  Citrus,
-  Clock,
-  Copy,
-  ExternalLink,
-  Eye,
-  Filter,
-  Flame,
-  Gift,
-  Info,
-  Leaf,
-  Percent,
-  Salad,
-  Search,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Tag,
-  Ticket,
-  Truck,
-  Wheat,
-  X,
-  Zap,
-} from "lucide-react";
+import { Calendar, Cherry, ChevronRight, Citrus, Clock, Eye, Flame, Salad, Search, ShieldCheck, ShoppingBag, Sparkles, Truck, Wheat, Zap } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { catalogService, type ApiProduct } from "@/services/catalog.service";
 import {
   useCampaignStore,
   type CampaignItem,
 } from "@/stores/campaign-store";
-import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 
 function getEventIconConfig(event: CampaignItem) {
@@ -86,7 +57,6 @@ function getEventIconConfig(event: CampaignItem) {
 }
 
 export default function EventsPage() {
-  const router = useRouter();
   const { campaigns, getCampaignStatus, loadCampaigns } = useCampaignStore();
 
   useEffect(() => {
@@ -97,7 +67,6 @@ export default function EventsPage() {
   const [selectedFilter, setSelectedFilter] = useState<"all" | "active" | "upcoming">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<CampaignItem | null>(null);
-  const [copiedVoucher, setCopiedVoucher] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadCatalog() {
@@ -110,15 +79,6 @@ export default function EventsPage() {
     }
     loadCatalog();
   }, []);
-
-  const handleCopyVoucher = (code: string) => {
-    if (typeof window !== "undefined" && navigator?.clipboard) {
-      navigator.clipboard.writeText(code);
-    }
-    setCopiedVoucher(code);
-    toast.success(`Đã sao chép mã voucher [${code}]!`);
-    setTimeout(() => setCopiedVoucher(null), 2500);
-  };
 
   // Only consider active and upcoming events (expired events are completely hidden)
   const availableCampaigns = useMemo(() => {

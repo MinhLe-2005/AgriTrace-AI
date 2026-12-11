@@ -4,34 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useRef } from "react";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Award,
-  BadgeCheck,
-  Building2,
-  Check,
-  CheckCircle2,
-  Clock,
-  FileCheck2,
-  FileText,
-  HelpCircle,
-  ImageIcon,
-  Info,
-  Leaf,
-  Loader2,
-  Package,
-  QrCode,
-  Shield,
-  ShieldCheck,
-  Sparkles,
-  Sprout,
-  Trash2,
-  Truck,
-  UploadCloud,
-  User,
-  AlertCircle
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Award, BadgeCheck, Building2, Check, CheckCircle2, FileCheck2, Loader2, ShieldCheck, Sparkles, Sprout, Trash2, Truck, UploadCloud, AlertCircle } from "lucide-react";
 
 import { AuthForm } from "@/features/auth/auth-form";
 import { verificationsService } from "@/services/verifications.service";

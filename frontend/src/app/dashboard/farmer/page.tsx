@@ -1,42 +1,6 @@
 "use client";
 
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  Award,
-  BookOpen,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  Edit3,
-  FileCheck,
-  FileText,
-  Home,
-  Leaf,
-  Mail,
-  MapPin,
-  Package,
-  Phone,
-  Plus,
-  Printer,
-  QrCode,
-  RefreshCw,
-  Save,
-  ShieldCheck,
-  Sparkles,
-  Sprout,
-  Trash2,
-  Star,
-  MessageCircle,
-  Truck,
-  Upload,
-  User,
-  Warehouse,
-  X,
-} from "lucide-react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Award, BookOpen, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, Edit3, FileCheck, FileText, Home, Leaf, Mail, MapPin, Package, Phone, Plus, Printer, QrCode, RefreshCw, Save, ShieldCheck, Sparkles, Sprout, Trash2, MessageCircle, Truck, Upload, User, Warehouse, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";

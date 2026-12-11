@@ -50,6 +50,7 @@ export function DeliveryCustomerChatPanel({
 
   useEffect(() => {
     loadMessages(activeChannel);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderCode, activeChannel]);
 
   useEffect(() => {

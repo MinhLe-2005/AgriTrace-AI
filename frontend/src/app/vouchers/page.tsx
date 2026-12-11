@@ -1,22 +1,6 @@
 "use client";
 
-import {
-  Award,
-  Check,
-  CheckCircle2,
-  Clock,
-  Copy,
-  ExternalLink,
-  Filter,
-  Gift,
-  Percent,
-  Search,
-  Sparkles,
-  Tag,
-  Ticket,
-  Truck,
-  Zap,
-} from "lucide-react";
+import { Award, CheckCircle2, Clock, Copy, Sparkles, Tag, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { catalogService, type ApiVoucher } from "@/services/catalog.service";

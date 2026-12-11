@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Sparkles, X, GripVertical, RotateCcw } from "lucide-react";
+import { Bot, Sparkles, GripVertical } from "lucide-react";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { GeminiChatWidget } from "./gemini-chat-widget";
 
@@ -165,17 +165,6 @@ export function GeminiFloatingBubble() {
       // Clean click: toggle open/close
       setIsOpen((prev) => !prev);
     }
-  };
-
-  // Reset to original bottom-right position
-  const handleResetPosition = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const defaultPos = getDefaultPosition();
-    hasManuallyMovedRef.current = false;
-    setPosition(defaultPos);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {}
   };
 
   if (!mounted) return null;

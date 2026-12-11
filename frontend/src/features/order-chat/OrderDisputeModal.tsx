@@ -1,21 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import {
-  X,
-  AlertTriangle,
-  Upload,
-  CheckCircle2,
-  DollarSign,
-  RefreshCw,
-  Gift,
-  ShieldAlert,
-  Info,
-  Camera,
-  Sparkles,
-  Trash2,
-  Image as ImageIcon,
-} from "lucide-react";
+import { X, CheckCircle2, DollarSign, RefreshCw, Gift, ShieldAlert, Info, Camera, Sparkles, Trash2 } from "lucide-react";
 import type { ApiOrder } from "@/services/catalog.service";
 import type { VisionInspectionResult } from "@/app/api/ai-vision/route";
 import { orderChatService } from "@/services/order-chat.service";

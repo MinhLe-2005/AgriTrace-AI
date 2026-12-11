@@ -1,35 +1,6 @@
 "use client";
 
-import {
-  AlertCircle,
-  ArrowLeft,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Copy,
-  CreditCard,
-  ExternalLink,
-  FileText,
-  Leaf,
-  Loader2,
-  Lock,
-  MapPin,
-  Minus,
-  Package,
-  Phone,
-  Plus,
-  QrCode,
-  RotateCcw,
-  Scale,
-  ShieldCheck,
-  Sparkles,
-  Tag,
-  Truck,
-  User,
-  X,
-  Zap,
-} from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, CheckCircle2, ChevronRight, Clock, Copy, CreditCard, ExternalLink, FileText, Leaf, Loader2, Lock, MapPin, Minus, Package, Phone, Plus, QrCode, RotateCcw, ShieldCheck, Sparkles, Tag, Truck, User, X, Zap } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -216,6 +187,7 @@ export function QuickBuyModal({
       }
     }, 2000);
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosQr, completedOrderCode, onClose, router, addNotification]);
 
   if (!isOpen || !product) return null;

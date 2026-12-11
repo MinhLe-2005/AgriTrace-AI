@@ -1,37 +1,6 @@
 "use client";
 
-import {
-  ArrowLeft,
-  ArrowRight,
-  Award,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  CreditCard,
-  ExternalLink,
-  Gift,
-  HelpCircle,
-  Info,
-  MapPin,
-  Minus,
-  Package,
-  Phone,
-  Plus,
-  QrCode,
-  RefreshCw,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Tag,
-  Thermometer,
-  Trash2,
-  Truck,
-  User,
-  Wallet,
-  Zap,
-} from "lucide-react";
-import Image from "next/image";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, CreditCard, MapPin, Minus, Phone, Plus, ShieldCheck, ShoppingBag, Sparkles, Tag, Trash2, Truck, User } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
@@ -235,16 +204,6 @@ function CartContent() {
   const [selectedDiscountVoucher, setSelectedDiscountVoucher] = useState<VoucherOption | null>(null);
   const [selectedFreeshipVoucher, setSelectedFreeshipVoucher] = useState<VoucherOption | null>(null);
   const selectedVoucher = selectedDiscountVoucher || selectedFreeshipVoucher;
-  function setSelectedVoucher(v: VoucherOption | null) {
-    if (!v) {
-      setSelectedDiscountVoucher(null);
-      setSelectedFreeshipVoucher(null);
-    } else if (v.type === "freeship") {
-      setSelectedFreeshipVoucher(v);
-    } else {
-      setSelectedDiscountVoucher(v);
-    }
-  }
   const [customVoucherCode, setCustomVoucherCode] = useState("");
 
   // Completed order info
@@ -283,6 +242,7 @@ function CartContent() {
     }, 2000);
 
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosModal, completedOrderId, clearCart, router, addNotification]);
 
   const baseShippingFee = items.length > 0 ? 25000 : 0;

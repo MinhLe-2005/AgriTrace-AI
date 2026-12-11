@@ -198,6 +198,7 @@ export function CustomerMessagesPanel({
     }, 3500);
 
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveEmail, filterType, fallbackOrders]);
 
   async function loadInbox() {
@@ -241,6 +242,7 @@ export function CustomerMessagesPanel({
     if (selectedOrderCode) {
       loadMessages(selectedOrderCode, activeChannel);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedOrderCode, activeChannel]);
 
   useEffect(() => {

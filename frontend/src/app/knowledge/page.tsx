@@ -1,25 +1,6 @@
 "use client";
 
-import {
-  ArrowRight,
-  BookOpen,
-  CheckCircle2,
-  Clock,
-  Compass,
-  FileCheck,
-  Globe2,
-  HelpCircle,
-  Leaf,
-  Lightbulb,
-  MapPin,
-  QrCode,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Tag,
-  Thermometer,
-  Truck,
-} from "lucide-react";
+import { ArrowRight, BookOpen, CheckCircle2, Globe2, Lightbulb, Search } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";

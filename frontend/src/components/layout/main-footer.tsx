@@ -1,92 +1,9 @@
 "use client";
 
-import {
-  Award,
-  CheckCircle2,
-  ChevronRight,
-  ExternalLink,
-  Facebook,
-  Gift,
-  HelpCircle,
-  Instagram,
-  Leaf,
-  Lock,
-  Mail,
-  MapPin,
-  Phone,
-  QrCode,
-  Shield,
-  ShieldCheck,
-  ShoppingBag,
-  Sprout,
-  Store,
-  Truck,
-  Users,
-  Warehouse,
-  Youtube,
-} from "lucide-react";
+import { Award, Facebook, Instagram, Leaf, Lock, Mail, MapPin, Phone, Shield, ShieldCheck, Sprout, Truck, Youtube } from "lucide-react";
 import Link from "next/link";
-import { useAuthStore } from "@/stores/auth-store";
 
 export function MainFooter() {
-  const { user } = useAuthStore();
-  const hasRole = (role: string) =>
-    Boolean(user?.roles?.some((r) => r === role || r === `ROLE_${role}`));
-  const isAdmin = hasRole("ADMIN");
-
-  const actors = [
-    {
-      roleKey: "ADMIN",
-      role: "Quản Trị Viên",
-      sub: "Admin Portal",
-      href: "/dashboard/admin",
-      icon: Shield,
-      badge: "Admin",
-      badgeColor: "bg-red-500/20 text-red-300 border-red-500/30",
-      allowed: isAdmin,
-    },
-    {
-      roleKey: "FARMER",
-      role: "Nông Dân",
-      sub: "Farmer Portal",
-      href: "/dashboard/farmer",
-      icon: Sprout,
-      badge: "Nông Trại",
-      badgeColor: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
-      allowed: isAdmin || hasRole("FARMER"),
-    },
-    {
-      roleKey: "WAREHOUSE",
-      role: "Thủ Kho",
-      sub: "Warehouse FEFO",
-      href: "/dashboard/warehouse",
-      icon: Warehouse,
-      badge: "Kho Lạnh",
-      badgeColor: "bg-amber-500/20 text-amber-300 border-amber-500/30",
-      allowed: isAdmin || hasRole("WAREHOUSE") || hasRole("WAREHOUSE_STAFF"),
-    },
-    {
-      roleKey: "DISTRIBUTOR",
-      role: "Nhà Phân Phối",
-      sub: "Cold Logistics",
-      href: "/dashboard/distributor",
-      icon: Truck,
-      badge: "Vận Chuyển",
-      badgeColor: "bg-blue-500/20 text-blue-300 border-blue-500/30",
-      allowed: isAdmin || hasRole("DISTRIBUTOR"),
-    },
-    {
-      roleKey: "CUSTOMER",
-      role: "Khách Hàng",
-      sub: "Customer Account",
-      href: "/dashboard/customer",
-      icon: ShoppingBag,
-      badge: "Tài Khoản",
-      badgeColor: "bg-purple-500/20 text-purple-300 border-purple-500/30",
-      allowed: Boolean(user),
-    },
-  ];
-
   return (
     <footer className="bg-[#16261E] text-stone-100 border-t border-[#E4DFD5]">
       {/* ─── Thanh Chứng Nhận & Bảo Chứng Chất Lượng Quốc Tế ─── */}

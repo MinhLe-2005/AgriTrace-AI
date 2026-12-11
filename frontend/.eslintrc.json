@@ -1,5 +1,16 @@
 {
   "extends": ["next/core-web-vitals", "next/typescript", "prettier"],
-  "rules": { "@typescript-eslint/no-explicit-any": "error" },
+  "rules": {
+    "@typescript-eslint/no-explicit-any": "error",
+    "@next/next/no-img-element": "off",
+    "@typescript-eslint/no-unused-vars": [
+      "warn",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_"
+      }
+    ]
+  },
   "ignorePatterns": ["next-env.d.ts", ".next/*"]
 }

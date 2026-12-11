@@ -1,16 +1,6 @@
 "use client";
 
-import {
-  Calendar,
-  CheckCircle2,
-  Clock,
-  Info,
-  Leaf,
-  MapPin,
-  Sparkles,
-  TrendingUp,
-  AlertCircle,
-} from "lucide-react";
+import { Calendar, Clock, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 

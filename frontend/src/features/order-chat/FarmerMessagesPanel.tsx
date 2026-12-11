@@ -1,27 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import {
-  MessageSquare,
-  Search,
-  AlertTriangle,
-  CheckCircle2,
-  XCircle,
-  Send,
-  Phone,
-  User,
-  Package,
-  Calendar,
-  Sparkles,
-  Store,
-  RefreshCw,
-  Image as ImageIcon,
-  Clock,
-  ShieldAlert,
-  ArrowRight,
-  Flag,
-  Headset,
-} from "lucide-react";
+import { Search, RefreshCw, Flag, Headset } from "lucide-react";
 import {
   orderChatService,
   type ChatChannel,
@@ -127,6 +107,7 @@ export function FarmerMessagesPanel({
     }, 3500);
 
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [farmerFarmName, farmNamesKey, ownerId, filterDispute, selectedOrderCode, activeChannel]);
 
   async function loadInbox() {
@@ -172,6 +153,7 @@ export function FarmerMessagesPanel({
     } else {
       setMessages([]);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedOrderCode, activeChannel]);
 
   useEffect(() => {
