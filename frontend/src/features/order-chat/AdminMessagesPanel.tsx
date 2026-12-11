@@ -36,6 +36,11 @@ import { toast } from "@/stores/toast-store";
 import { getApiErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useOrderChatSocket } from "./useOrderChatSocket";
+import {
+  ADMIN_SUPPORT_DISPLAY_NAME,
+  formatOrderMessageSender,
+  formatTypingPartnerName,
+} from "./chat-display";
 
 function getConvKey(c: Pick<ConversationSummary, "orderCode" | "channel">): string {
   return `${c.orderCode}::${c.channel || "ADMIN"}`;
@@ -63,7 +68,7 @@ export function AdminMessagesPanel({
   onDisputeResolved,
 }: AdminMessagesPanelProps = {}) {
   const authUser = useAuthStore((s) => s.user);
-  const resolvedAdminName = adminName?.trim() || authUser?.name?.trim() || "Quản trị viên CSKH";
+  const resolvedAdminName = adminName?.trim() || ADMIN_SUPPORT_DISPLAY_NAME;
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(
@@ -535,7 +540,11 @@ export function AdminMessagesPanel({
             <div className="px-5 py-3.5 border-b border-stone-200 bg-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-rose-900 text-white font-bold flex items-center justify-center text-sm shrink-0">
-                  {(activeConv.customerName || "K").charAt(0).toUpperCase()}
+                  {selectedChannel === "ADMIN_FARMER"
+                    ? (activeConv.farmName || "N").charAt(0).toUpperCase()
+                    : selectedChannel === "ADMIN_DELIVERY"
+                    ? "G"
+                    : (activeConv.customerName || "K").charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -543,7 +552,9 @@ export function AdminMessagesPanel({
                       {selectedChannel === "ADMIN_FARMER"
                         ? activeConv.farmName || "Nhà vườn"
                         : selectedChannel === "ADMIN_DELIVERY"
-                        ? activeConv.driverName || "Giao hàng / Tài xế"
+                        ? activeConv.driverName
+                          ? `Tài xế ${activeConv.driverName}`
+                          : "Giao hàng / Tài xế"
                         : activeConv.customerName}
                     </h4>
                     <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-semibold">
@@ -680,19 +691,14 @@ export function AdminMessagesPanel({
                   );
                 }
 
-                const senderPrefix =
-                  m.senderRole === "FARMER"
-                    ? "Nhà vườn"
-                    : m.senderRole === "DISTRIBUTOR"
-                    ? "Giao hàng"
-                    : "Khách hàng";
-
                 return (
                   <div key={m.id} className={`flex flex-col ${isAdmin ? "items-end" : "items-start"}`}>
                     <span className="text-[11px] font-semibold text-stone-500 mb-1 px-1">
-                      {isAdmin
-                        ? m.senderName || resolvedAdminName
-                        : `${senderPrefix} · ${m.senderName || activeConv.customerName}`}
+                      {formatOrderMessageSender(m, "ADMIN", {
+                        farmName: activeConv.farmName,
+                        driverName: activeConv.driverName,
+                        customerName: activeConv.customerName,
+                      })}
                     </span>
 
                     <div
@@ -736,7 +742,12 @@ export function AdminMessagesPanel({
 
             {typingUser && (
               <div className="px-5 py-1.5 text-[11px] text-stone-500 italic bg-stone-50 border-t border-stone-100 shrink-0">
-                {typingUser.senderName || activeConv.customerName} đang nhập tin nhắn...
+                {formatTypingPartnerName(typingUser.senderName, selectedChannel, "ADMIN", {
+                  farmName: activeConv.farmName,
+                  driverName: activeConv.driverName,
+                  customerName: activeConv.customerName,
+                })}{" "}
+                đang nhập tin nhắn...
               </div>
             )}
 

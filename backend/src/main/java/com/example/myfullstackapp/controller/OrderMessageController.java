@@ -1029,6 +1029,27 @@ public class OrderMessageController {
         return "Khách hàng";
     }
 
+    private static final String ADMIN_SUPPORT_DISPLAY_NAME = "CSKH AgriTrace";
+
+    private String findAuthenticatedUserFullName(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication.getName() == null || "anonymousUser".equalsIgnoreCase(authentication.getName())) {
+            return null;
+        }
+        return userRepository.findByEmailIgnoreCase(authentication.getName().trim())
+                .map(User::getFullName)
+                .filter(name -> name != null && !name.isBlank())
+                .map(String::trim)
+                .orElse(null);
+    }
+
+    /**
+     * Chuẩn hóa tên hiển thị đúng nghiệp vụ sàn:
+     * - ADMIN: hiển thị thương hiệu CSKH AgriTrace (không lộ tên riêng nhân viên).
+     * - FARMER: hiển thị tên Nông trại / Shop (không lộ tên tài khoản cá nhân).
+     * - DISTRIBUTOR: ưu tiên tên Tài xế được phân công trên đơn hàng.
+     * - CUSTOMER: tên thật của khách hàng hoặc tên người nhận đơn.
+     */
     private String resolveSenderDisplayName(
             String role,
             String requestedName,
@@ -1036,27 +1057,34 @@ public class OrderMessageController {
             Authentication authentication,
             String farmName
     ) {
-        if (requestedName != null && !requestedName.isBlank()) {
-            return requestedName.trim();
-        }
-        if (authentication != null && authentication.isAuthenticated()
-                && authentication.getName() != null && !"anonymousUser".equalsIgnoreCase(authentication.getName())) {
-            Optional<User> authUser = userRepository.findByEmailIgnoreCase(authentication.getName().trim());
-            if (authUser.isPresent() && authUser.get().getFullName() != null && !authUser.get().getFullName().isBlank()) {
-                return authUser.get().getFullName().trim();
-            }
+        if ("ADMIN".equalsIgnoreCase(role)) {
+            return ADMIN_SUPPORT_DISPLAY_NAME;
         }
         if ("FARMER".equalsIgnoreCase(role)) {
-            return farmName;
-        }
-        if ("ADMIN".equalsIgnoreCase(role)) {
-            return "Quản trị viên AgriTrace";
+            if (farmName != null && !farmName.isBlank()) {
+                return farmName.trim();
+            }
+            if (requestedName != null && !requestedName.isBlank()) {
+                return requestedName.trim();
+            }
+            return "Nhà vườn AgriTrace";
         }
         if ("DISTRIBUTOR".equalsIgnoreCase(role)) {
             if (order.getDriverName() != null && !order.getDriverName().isBlank()) {
-                return order.getDriverName().trim() + " (Giao hàng)";
+                return order.getDriverName().trim();
             }
-            return "Đơn vị vận chuyển AgriCold";
+            if (requestedName != null && !requestedName.isBlank()) {
+                return requestedName.trim();
+            }
+            String authFullName = findAuthenticatedUserFullName(authentication);
+            return authFullName != null ? authFullName : "Đơn vị vận chuyển AgriCold";
+        }
+        String authFullName = findAuthenticatedUserFullName(authentication);
+        if (authFullName != null) {
+            return authFullName;
+        }
+        if (requestedName != null && !requestedName.isBlank()) {
+            return requestedName.trim();
         }
         return resolveRealCustomerName(order);
     }

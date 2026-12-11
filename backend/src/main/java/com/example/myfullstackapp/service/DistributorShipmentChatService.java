@@ -61,6 +61,19 @@ public class DistributorShipmentChatService {
         return messages.stream().map(message -> toResponse(message, actor, readMessageIds)).toList();
     }
 
+    private static final String ADMIN_COORDINATOR_DISPLAY_NAME = "Điều phối viên AgriTrace";
+
+    private String resolveSenderDisplayName(Shipment shipment, User sender, boolean isAdmin) {
+        if (isAdmin) {
+            return ADMIN_COORDINATOR_DISPLAY_NAME;
+        }
+        String driverName = shipment.getDriverName();
+        if (driverName != null && !driverName.isBlank()) {
+            return driverName.trim();
+        }
+        return sender.getFullName();
+    }
+
     @Transactional(readOnly = true)
     public List<DistributorChatInboxResponse> inbox(String actorEmail, boolean isAdmin, String query, boolean unreadOnly) {
         String actor = normalize(actorEmail);
@@ -138,11 +151,12 @@ public class DistributorShipmentChatService {
         DistributorMessageSenderRole senderRole = isAdmin
                 ? DistributorMessageSenderRole.ADMIN
                 : DistributorMessageSenderRole.DISTRIBUTOR;
+        String senderDisplayName = resolveSenderDisplayName(shipment, sender, isAdmin);
         DistributorShipmentMessage saved = messageRepository.save(DistributorShipmentMessage.builder()
                 .shipmentCode(shipment.getShipmentCode())
                 .senderId(sender.getId())
                 .senderEmail(normalize(sender.getEmail()))
-                .senderName(sender.getFullName())
+                .senderName(senderDisplayName)
                 .senderRole(senderRole)
                 .content(content)
                 .clientMessageId(request.clientMessageId())
@@ -204,7 +218,7 @@ public class DistributorShipmentChatService {
                 ? DistributorMessageSenderRole.ADMIN
                 : DistributorMessageSenderRole.DISTRIBUTOR;
         return new TypingDispatch(
-                new DistributorChatTypingResponse(shipment.getShipmentCode(), actor, sender.getFullName(),
+                new DistributorChatTypingResponse(shipment.getShipmentCode(), actor, resolveSenderDisplayName(shipment, sender, isAdmin),
                         senderRole.name(), isTyping),
                 recipientEmails(shipment, isAdmin, false));
     }

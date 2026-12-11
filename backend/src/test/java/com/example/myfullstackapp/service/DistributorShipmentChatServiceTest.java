@@ -54,6 +54,7 @@ class DistributorShipmentChatServiceTest {
         var response = service.send("SHIP-10", new CreateDistributorChatMessageRequest("Giao gấp trước 5h", UUID.randomUUID()), "admin@example.com", true);
 
         assertEquals("ADMIN", response.senderRole());
+        assertEquals("Điều phối viên AgriTrace", response.senderName());
         verify(notifications).notifyDistributor("driver@example.com", DistributorNotificationType.NEW_MESSAGE,
                 "Admin vừa nhắn tin", "Chuyến SHIP-10: Giao gấp trước 5h", "SHIP-10");
         verify(reads).saveAll(anyList());
