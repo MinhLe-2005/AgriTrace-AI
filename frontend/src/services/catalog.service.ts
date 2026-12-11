@@ -47,6 +47,7 @@ export type ApiVoucher = {
   badgeColor: string;
   discount: string;
   minOrder: string;
+  minTier?: string;
   exp: string;
   ownerEmail?: string | null;
   active: boolean;
@@ -121,6 +122,7 @@ export type ApiOrder = {
   refundSolution?: "REFUND_MONEY" | "REPLACE_GOODS" | "VOUCHER" | null;
   refundAmount?: number | null;
   refundPhotoUrl?: string | null;
+  deliveryProofPhotoUrl?: string | null;
   refundRequestedAt?: string | null;
   refundResolvedAt?: string | null;
   refundNote?: string | null;
@@ -399,7 +401,9 @@ export type OrderJourney = {
       longitude?: number | null;
       status?: string | null;
       note?: string | null;
+      proofPhotoUrl?: string | null;
       eventTime?: string | null;
     }>;
+    deliveryProofPhotoUrl?: string | null;
   } | null;
 };

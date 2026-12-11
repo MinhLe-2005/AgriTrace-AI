@@ -234,6 +234,9 @@ public class AuthService {
         user.setPhone(optionalText(request.phone()));
         user.setCompanyName(optionalText(request.companyName()));
         user.setAddress(optionalText(request.address()));
+        if (request.avatarUrl() != null) {
+            user.setAvatarUrl(optionalText(request.avatarUrl()));
+        }
         return userMapper.toResponse(userRepository.save(user));
     }
 

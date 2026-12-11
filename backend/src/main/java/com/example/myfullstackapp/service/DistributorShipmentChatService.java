@@ -3,6 +3,7 @@ package com.example.myfullstackapp.service;
 import com.example.myfullstackapp.dto.distributor.CreateDistributorChatMessageRequest;
 import com.example.myfullstackapp.dto.distributor.DistributorChatInboxResponse;
 import com.example.myfullstackapp.dto.distributor.DistributorChatMessageResponse;
+import com.example.myfullstackapp.dto.distributor.DistributorChatTypingResponse;
 import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesReadRequest;
 import com.example.myfullstackapp.entity.DistributorMessageSenderRole;
 import com.example.myfullstackapp.entity.DistributorNotificationType;
@@ -58,6 +59,19 @@ public class DistributorShipmentChatService {
                 .findByShipmentCodeIgnoreCaseOrderBySentAtAsc(shipment.getShipmentCode());
         Set<UUID> readMessageIds = markIncomingMessagesRead(messages, actor, Set.of());
         return messages.stream().map(message -> toResponse(message, actor, readMessageIds)).toList();
+    }
+
+    private static final String ADMIN_COORDINATOR_DISPLAY_NAME = "Điều phối viên AgriTrace";
+
+    private String resolveSenderDisplayName(Shipment shipment, User sender, boolean isAdmin) {
+        if (isAdmin) {
+            return ADMIN_COORDINATOR_DISPLAY_NAME;
+        }
+        String driverName = shipment.getDriverName();
+        if (driverName != null && !driverName.isBlank()) {
+            return driverName.trim();
+        }
+        return sender.getFullName();
     }
 
     @Transactional(readOnly = true)
@@ -137,17 +151,18 @@ public class DistributorShipmentChatService {
         DistributorMessageSenderRole senderRole = isAdmin
                 ? DistributorMessageSenderRole.ADMIN
                 : DistributorMessageSenderRole.DISTRIBUTOR;
+        String senderDisplayName = resolveSenderDisplayName(shipment, sender, isAdmin);
         DistributorShipmentMessage saved = messageRepository.save(DistributorShipmentMessage.builder()
                 .shipmentCode(shipment.getShipmentCode())
                 .senderId(sender.getId())
                 .senderEmail(normalize(sender.getEmail()))
-                .senderName(sender.getFullName())
+                .senderName(senderDisplayName)
                 .senderRole(senderRole)
                 .content(content)
                 .clientMessageId(request.clientMessageId())
                 .build());
 
-        List<String> recipients = recipientEmails(shipment, isAdmin);
+        List<String> recipients = recipientEmails(shipment, isAdmin, true);
         messageReadRepository.saveAll(recipients.stream()
                 .map(recipient -> DistributorShipmentMessageRead.unread(saved, recipient))
                 .toList());
@@ -188,6 +203,28 @@ public class DistributorShipmentChatService {
         return toResponse(existing, actor, Set.of());
     }
 
+    /**
+     * Builds a private, in-memory typing fan-out after applying exactly the
+     * same shipment authorization as a persisted chat message. No typing data
+     * is saved to the database or treated as user presence.
+     */
+    @Transactional(readOnly = true)
+    public TypingDispatch typingDispatch(String shipmentCode, String actorEmail, boolean isAdmin, boolean isTyping) {
+        Shipment shipment = assertCanAccess(shipmentCode, actorEmail, isAdmin);
+        String actor = normalize(actorEmail);
+        User sender = userRepository.findByEmailIgnoreCase(actor)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản gửi tín hiệu gõ tin"));
+        DistributorMessageSenderRole senderRole = isAdmin
+                ? DistributorMessageSenderRole.ADMIN
+                : DistributorMessageSenderRole.DISTRIBUTOR;
+        return new TypingDispatch(
+                new DistributorChatTypingResponse(shipment.getShipmentCode(), actor, resolveSenderDisplayName(shipment, sender, isAdmin),
+                        senderRole.name(), isTyping),
+                recipientEmails(shipment, isAdmin, false));
+    }
+
+    public record TypingDispatch(DistributorChatTypingResponse signal, List<String> recipientEmails) { }
+
     private Shipment assertCanAccess(String shipmentCode, String actorEmail, boolean isAdmin) {
         String normalizedShipmentCode = shipmentCode == null ? "" : shipmentCode.trim();
         String actor = normalize(actorEmail);
@@ -206,13 +243,17 @@ public class DistributorShipmentChatService {
         return shipment;
     }
 
-    private List<String> recipientEmails(Shipment shipment, boolean senderIsAdmin) {
+    private List<String> recipientEmails(Shipment shipment, boolean senderIsAdmin, boolean lockAdminRecipients) {
         if (senderIsAdmin) return List.of(normalize(shipment.getDistributorEmail()));
         Set<String> staffEmails = new LinkedHashSet<>();
-        userRepository.findActiveUsersWithRoleForUpdate(RoleName.ADMIN)
-                .forEach(admin -> staffEmails.add(normalize(admin.getEmail())));
-        userRepository.findActiveUsersWithRoleForUpdate(RoleName.WAREHOUSE)
-                .forEach(wh -> staffEmails.add(normalize(wh.getEmail())));
+        List<User> admins = lockAdminRecipients
+                ? userRepository.findActiveUsersWithRoleForUpdate(RoleName.ADMIN)
+                : userRepository.findActiveUsersWithRole(RoleName.ADMIN);
+        admins.forEach(admin -> staffEmails.add(normalize(admin.getEmail())));
+        List<User> warehouseStaff = lockAdminRecipients
+                ? userRepository.findActiveUsersWithRoleForUpdate(RoleName.WAREHOUSE)
+                : userRepository.findActiveUsersWithRole(RoleName.WAREHOUSE);
+        warehouseStaff.forEach(wh -> staffEmails.add(normalize(wh.getEmail())));
         return List.copyOf(staffEmails);
     }
 

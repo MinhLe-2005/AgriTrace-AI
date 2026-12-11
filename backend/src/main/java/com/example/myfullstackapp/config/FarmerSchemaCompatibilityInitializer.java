@@ -39,6 +39,9 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("ALTER TABLE IF EXISTS agri_orders ALTER COLUMN refund_note TYPE TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS admin_support_requested BOOLEAN DEFAULT FALSE");
                     st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS admin_support_requested_at TIMESTAMPTZ");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS delivery_proof_photo_url TEXT");
+                    st.execute("ALTER TABLE IF EXISTS agri_shipment_tracking_events ADD COLUMN IF NOT EXISTS proof_photo_url TEXT");
+                    st.execute("ALTER TABLE IF EXISTS agri_shipment_receipts ADD COLUMN IF NOT EXISTS proof_photo_url TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_order_messages ALTER COLUMN image_url TYPE TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_order_messages ADD COLUMN IF NOT EXISTS channel VARCHAR(16) DEFAULT 'SHOP'");
                     st.execute("UPDATE agri_order_messages SET channel = 'ADMIN' WHERE (channel IS NULL OR channel = '') AND UPPER(sender_role) = 'ADMIN'");
@@ -62,6 +65,12 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("ALTER TABLE IF EXISTS agri_farming_logs ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS farm_code VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS base_price BIGINT");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS auto_expiry_discount_enabled BOOLEAN DEFAULT TRUE");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS expiry_discount_percent INT DEFAULT 0");
+                    st.execute("ALTER TABLE IF EXISTS agri_products ADD COLUMN IF NOT EXISTS expiry_discount_reason VARCHAR(255)");
+                    st.execute("UPDATE agri_products SET base_price = price WHERE base_price IS NULL");
+                    st.execute("UPDATE agri_products SET auto_expiry_discount_enabled = TRUE WHERE auto_expiry_discount_enabled IS NULL");
                     st.execute("ALTER TABLE IF EXISTS agri_farmer_certificates ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64)");
                     st.execute("UPDATE agri_harvest_lots SET owner_id = 'farmer_hung' WHERE owner_id IS NULL");
                     st.execute("UPDATE agri_farming_logs SET owner_id = 'farmer_hung' WHERE owner_id IS NULL");
@@ -93,17 +102,61 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                             + "WHERE client_message_id IS NOT NULL");
                     st.execute("ALTER TABLE IF EXISTS agri_reviews ALTER COLUMN comment TYPE TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS owner_email VARCHAR(254)");
+                    st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS min_tier VARCHAR(20) NOT NULL DEFAULT 'BRONZE'");
                     st.execute("CREATE TABLE IF NOT EXISTS user_vouchers (id BIGSERIAL PRIMARY KEY, user_email VARCHAR(254) NOT NULL, voucher_code VARCHAR(64) NOT NULL, saved_at TIMESTAMP NOT NULL DEFAULT NOW(), CONSTRAINT uk_user_voucher_email_code UNIQUE (user_email, voucher_code))");
-                    st.execute("INSERT INTO agri_vouchers (code, title, description, badge, badge_color, discount, min_order, exp, active) VALUES "
-                            + "('FREESHIP25', 'Miễn Phí Vận Chuyển Xe Lạnh Toàn Quốc', 'Giảm tối đa 25.000đ phí giao hàng xe lạnh bảo quản nông sản tươi', 'FREESHIP', 'bg-emerald-100 text-emerald-800', '25000', '100000', '31/12/2026', TRUE), "
-                            + "('MUAVU10', 'Ưu Đãi Trái Cây & Nông Sản Chính Vụ', 'Giảm 10% đơn hàng nông sản tươi vào vụ thu hoạch', 'Giảm 10%', 'bg-amber-100 text-amber-800', '10%', '150000', '31/12/2026', TRUE), "
-                            + "('CHAOBANMOI', 'Voucher Chào Mừng Khách Hàng Mới', 'Giảm trực tiếp 20.000đ cho khách hàng mới trên AgriTrace', 'Giảm 20K', 'bg-blue-100 text-blue-800', '20000', '120000', '31/12/2026', TRUE), "
-                            + "('VANGVIP5', 'Đặc Quyền Thành Viên Hạng Vàng & Kim Cương', 'Chiết khấu 5% dành cho hội viên thân thiết hạng Vàng trở lên', 'VIP -5%', 'bg-amber-100 text-amber-800', '5%', '300000', '31/12/2026', TRUE), "
-                            + "('RAUSACH50', 'Siêu Sale Nông Sản Đầu Tuần', 'Giảm 15% cho đơn hàng rau củ hữu cơ VietGAP', 'Giảm 15%', 'bg-rose-100 text-rose-800', '15%', '250000', '31/12/2026', TRUE), "
-                            + "('VIETGAP10', 'Khuyến Mãi Nông Sản VietGAP', 'Giảm 10% cho tất cả nông sản đạt chứng nhận VietGAP', 'VietGAP 10%', 'bg-emerald-100 text-emerald-800', '10%', '120000', '31/12/2026', TRUE), "
-                            + "('VIP-FREESHIP', 'Voucher Freeship Xe Lạnh Hội Viên', 'Đặc quyền miễn phí ship xe lạnh 2°C - 5°C hàng tháng', 'FREESHIP 25K', 'bg-emerald-100 text-emerald-800', '25000', '100000', '31/12/2026', TRUE), "
-                            + "('VIP-GOLD5', 'Voucher Giảm 5% Toàn Giỏ Hàng VIP', 'Chiết khấu độc quyền cho thành viên đạt hạng Vàng & Kim Cương', 'GIẢM 5%', 'bg-amber-100 text-amber-800', '5%', '300000', '31/12/2026', TRUE) "
-                            + "ON CONFLICT (code) DO NOTHING");
+                    st.execute("CREATE TABLE IF NOT EXISTS loyalty_rewards ("
+                            + "id BIGSERIAL PRIMARY KEY, "
+                            + "code_prefix VARCHAR(24) NOT NULL UNIQUE, "
+                            + "title VARCHAR(150) NOT NULL, "
+                            + "description VARCHAR(300), "
+                            + "tag VARCHAR(40), "
+                            + "points_cost INT NOT NULL, "
+                            + "discount VARCHAR(32) NOT NULL, "
+                            + "min_order VARCHAR(32) DEFAULT '0', "
+                            + "min_tier VARCHAR(20) NOT NULL DEFAULT 'BRONZE', "
+                            + "valid_days INT NOT NULL DEFAULT 30, "
+                            + "reward_type VARCHAR(20) NOT NULL DEFAULT 'DISCOUNT', "
+                            + "active BOOLEAN NOT NULL DEFAULT TRUE, "
+                            + "created_at TIMESTAMP NOT NULL DEFAULT NOW(), "
+                            + "updated_at TIMESTAMP NOT NULL DEFAULT NOW())");
+                    st.execute("ALTER TABLE IF EXISTS loyalty_rewards ALTER COLUMN created_at SET DEFAULT NOW()");
+                    st.execute("ALTER TABLE IF EXISTS loyalty_rewards ALTER COLUMN updated_at SET DEFAULT NOW()");
+                    st.execute("CREATE TABLE IF NOT EXISTS app_bootstrap_flags (flag_key VARCHAR(64) PRIMARY KEY, completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
+
+                    boolean seedVouchersNeeded;
+                    try (var rs = st.executeQuery("SELECT 1 FROM app_bootstrap_flags WHERE flag_key = 'SEED_STORE_VOUCHERS_V2'")) {
+                        seedVouchersNeeded = !rs.next();
+                    }
+                    if (seedVouchersNeeded) {
+                        st.execute("INSERT INTO agri_vouchers (code, title, description, badge, badge_color, discount, min_order, exp, min_tier, active) VALUES "
+                                + "('AGRI30', 'Mã Trợ Giá Nông Sản Vụ Mùa -30%', 'Ưu đãi trực tiếp từ quỹ hỗ trợ tiêu thụ nông sản sạch', 'GIẢM 30%', 'bg-rose-100 text-rose-800', '30%', '100000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('FREESHIP', 'Miễn Phí Vận Chuyển Xe Lạnh 25K', 'Giảm tối đa 25.000đ phí vận chuyển xe lạnh cho đơn từ 150.000đ', 'FREESHIP', 'bg-emerald-100 text-emerald-800', '25000', '150000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('FREESHIP25', 'Miễn Phí Vận Chuyển Xe Lạnh Toàn Quốc', 'Giảm tối đa 25.000đ phí giao hàng xe lạnh bảo quản nông sản tươi', 'FREESHIP', 'bg-emerald-100 text-emerald-800', '25000', '100000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('MUAVU10', 'Ưu Đãi Trái Cây & Nông Sản Chính Vụ', 'Giảm 10% đơn hàng nông sản tươi vào vụ thu hoạch', 'Giảm 10%', 'bg-amber-100 text-amber-800', '10%', '150000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('CHAOBANMOI', 'Voucher Chào Mừng Khách Hàng Mới', 'Giảm trực tiếp 20.000đ cho khách hàng mới trên AgriTrace', 'Giảm 20K', 'bg-blue-100 text-blue-800', '20000', '120000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('VANGVIP5', 'Đặc Quyền Thành Viên Hạng Vàng & Kim Cương', 'Chiết khấu 5% dành cho hội viên thân thiết hạng Vàng trở lên', 'VIP -5%', 'bg-amber-100 text-amber-800', '5%', '300000', '31/12/2026', 'GOLD', TRUE), "
+                                + "('RAUSACH50', 'Siêu Sale Nông Sản Đầu Tuần', 'Giảm 15% cho đơn hàng rau củ hữu cơ VietGAP', 'Giảm 15%', 'bg-rose-100 text-rose-800', '15%', '250000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('VIETGAP10', 'Khuyến Mãi Nông Sản VietGAP', 'Giảm 10% cho tất cả nông sản đạt chứng nhận VietGAP', 'VietGAP 10%', 'bg-emerald-100 text-emerald-800', '10%', '120000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('VIP-FREESHIP', 'Voucher Freeship Xe Lạnh Hội Viên', 'Đặc quyền miễn phí ship xe lạnh 2°C - 5°C hàng tháng', 'FREESHIP 25K', 'bg-emerald-100 text-emerald-800', '25000', '100000', '31/12/2026', 'BRONZE', TRUE), "
+                                + "('VIP-GOLD5', 'Voucher Giảm 5% Toàn Giỏ Hàng VIP', 'Chiết khấu độc quyền cho thành viên đạt hạng Vàng & Kim Cương', 'GIẢM 5%', 'bg-amber-100 text-amber-800', '5%', '300000', '31/12/2026', 'GOLD', TRUE) "
+                                + "ON CONFLICT (code) DO NOTHING");
+                        st.execute("UPDATE agri_vouchers SET min_tier = 'GOLD' WHERE UPPER(code) IN ('VANGVIP5', 'VIP-GOLD5') AND (min_tier IS NULL OR UPPER(min_tier) = 'BRONZE')");
+                        st.execute("INSERT INTO app_bootstrap_flags (flag_key) VALUES ('SEED_STORE_VOUCHERS_V2') ON CONFLICT (flag_key) DO NOTHING");
+                    }
+
+                    boolean seedRewardsNeeded;
+                    try (var rs = st.executeQuery("SELECT 1 FROM app_bootstrap_flags WHERE flag_key = 'SEED_LOYALTY_REWARDS_V1'")) {
+                        seedRewardsNeeded = !rs.next();
+                    }
+                    if (seedRewardsNeeded) {
+                        st.execute("INSERT INTO loyalty_rewards (code_prefix, title, description, tag, points_cost, discount, min_order, min_tier, valid_days, reward_type, active, created_at, updated_at) VALUES "
+                                + "('AGRI10K-', 'Voucher Giảm 10.000 đ', 'Áp dụng cho tất cả đơn hàng rau củ quả tươi', 'Phổ biến', 100, '10000', '0', 'BRONZE', 30, 'DISCOUNT', TRUE, NOW(), NOW()), "
+                                + "('FREESHIP-', 'Freeship Xe Lạnh 25.000 đ', 'Miễn phí vận chuyển bảo quản nhiệt độ chuẩn 2-5°C', 'Freeship', 200, '25000', '100000', 'BRONZE', 30, 'FREESHIP', TRUE, NOW(), NOW()), "
+                                + "('AGRI30K-', 'Voucher Giảm 30.000 đ', 'Áp dụng cho giỏ hàng trái cây & rau củ mùa vụ', 'Tiết kiệm', 280, '30000', '150000', 'SILVER', 30, 'DISCOUNT', TRUE, NOW(), NOW()), "
+                                + "('VIPGOLD-', 'Voucher Giảm 50.000 đ (Đặc quyền VIP)', 'Đặc quyền đổi điểm dành cho hội viên Hạng Vàng trở lên', 'Đặc quyền VIP', 500, '50000', '200000', 'GOLD', 30, 'DISCOUNT', TRUE, NOW(), NOW()) "
+                                + "ON CONFLICT (code_prefix) DO NOTHING");
+                        st.execute("INSERT INTO app_bootstrap_flags (flag_key) VALUES ('SEED_LOYALTY_REWARDS_V1') ON CONFLICT (flag_key) DO NOTHING");
+                    }
                     st.execute("UPDATE agri_vouchers v SET owner_email = u.email FROM users u WHERE v.owner_email IS NULL AND v.description ILIKE ('%dành cho ' || u.full_name) AND (SELECT COUNT(*) FROM users u2 WHERE LOWER(u2.full_name) = LOWER(u.full_name)) = 1");
                     st.execute("INSERT INTO user_vouchers (user_email, voucher_code, saved_at) SELECT LOWER(owner_email), UPPER(code), NOW() FROM agri_vouchers WHERE owner_email IS NOT NULL AND active = TRUE ON CONFLICT (user_email, voucher_code) DO NOTHING");
                     st.execute("DELETE FROM loyalty_transactions t1 USING loyalty_transactions t2 WHERE t1.user_id = t2.user_id AND t1.transaction_type = 'BONUS' AND t2.transaction_type = 'BONUS' AND t1.description = t2.description AND t1.description ILIKE '%Đánh giá đơn #%' AND (t1.created_at > t2.created_at OR (t1.created_at = t2.created_at AND t1.id > t2.id))");
@@ -115,6 +168,9 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("UPDATE agri_products SET harvest = 'Thu hoạch lứa chín mọng' WHERE name ILIKE '%Cà Chua%'");
                     st.execute("UPDATE agri_products SET harvest = 'Chính vụ thu hoạch tươi' WHERE name ILIKE '%Cam Sành%'");
                     st.execute("UPDATE agri_products SET harvest = 'Thu hoạch tươi theo đơn' WHERE harvest = 'Hôm nay, 05:30 Sáng' OR harvest IS NULL");
+                    st.execute("UPDATE agri_products p SET "
+                            + "reviews = COALESCE((SELECT COUNT(*)::int FROM agri_reviews r WHERE LOWER(TRIM(r.product_name)) = LOWER(TRIM(p.name))), 0), "
+                            + "rating = COALESCE((SELECT ROUND(AVG(r.rating)::numeric, 1)::double precision FROM agri_reviews r WHERE LOWER(TRIM(r.product_name)) = LOWER(TRIM(p.name))), 5.0)");
                     log.info("Database schema compatibility check & Sprint 3 column auto-migration completed.");
                 }
             }

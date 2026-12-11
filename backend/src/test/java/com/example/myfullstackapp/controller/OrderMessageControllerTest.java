@@ -195,4 +195,33 @@ class OrderMessageControllerTest {
         assertEquals("CHAT_REPORTED", saved.getMessageType());
         assertEquals("DISTRIBUTOR", saved.getSenderRole());
     }
+
+    @Test
+    void enforcesRealWorldDisplayNamesPerRole() {
+        sampleOrder.setDriverName("Nguyễn Văn Thắng");
+
+        var farmerReq = new OrderMessageController.SendMessageRequest();
+        farmerReq.setSenderRole("FARMER");
+        farmerReq.setSenderName("Tên Cá Nhân Chủ Vườn");
+        farmerReq.setChannel("SHOP");
+        farmerReq.setMessage("Vườn đã hái rau sáng nay ạ");
+        OrderMessage farmerMsg = controller.sendMessage("AGRI-101", farmerReq, farmerAuth).data();
+        assertEquals("Nông Trại Xanh Đà Lạt", farmerMsg.getSenderName());
+
+        var adminReq = new OrderMessageController.SendMessageRequest();
+        adminReq.setSenderRole("ADMIN");
+        adminReq.setSenderName("Tên Cá Nhân Admin");
+        adminReq.setChannel("ADMIN");
+        adminReq.setMessage("Tổng đài đã tiếp nhận hỗ trợ đơn");
+        OrderMessage adminMsg = controller.sendMessage("AGRI-101", adminReq, adminAuth).data();
+        assertEquals("CSKH AgriTrace", adminMsg.getSenderName());
+
+        var driverReq = new OrderMessageController.SendMessageRequest();
+        driverReq.setSenderRole("DISTRIBUTOR");
+        driverReq.setSenderName("Nick Tài Khoản Kho");
+        driverReq.setChannel("DELIVERY");
+        driverReq.setMessage("Em đang tới cổng giao hàng ạ");
+        OrderMessage driverMsg = controller.sendMessage("AGRI-101", driverReq, distributorAuth).data();
+        assertEquals("Nguyễn Văn Thắng", driverMsg.getSenderName());
+    }
 }

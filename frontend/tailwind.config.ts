@@ -10,9 +10,9 @@ const config: Config = {
         bento: "0 14px 36px -8px rgba(20, 83, 45, 0.09), 0 2px 8px -2px rgba(20, 83, 45, 0.04)",
       },
       fontFamily: {
-        sans: ["'Be Vietnam Pro'", "system-ui", "sans-serif"],
-        serif: ["'Lora'", "'Be Vietnam Pro'", "Georgia", "serif"],
-        mono: ["'JetBrains Mono'", "monospace"],
+        sans: ["var(--font-sans-vietnam)", "'Be Vietnam Pro'", "system-ui", "sans-serif"],
+        serif: ["var(--font-serif-noto)", "'Noto Serif'", "var(--font-sans-vietnam)", "'Be Vietnam Pro'", "'Times New Roman'", "serif"],
+        mono: ["var(--font-mono-jetbrains)", "'JetBrains Mono'", "monospace"],
       },
       colors: {
         background: "hsl(var(--background) / <alpha-value>)",

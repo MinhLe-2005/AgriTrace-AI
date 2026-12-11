@@ -70,7 +70,7 @@ export const distributorService = {
 
   async updateShipmentStatus(
     shipmentCode: string,
-    input: Pick<TrackingEvent, "status" | "location" | "temperatureC" | "humidityPercent" | "note">
+    input: Pick<TrackingEvent, "status" | "location" | "temperatureC" | "humidityPercent" | "note" | "proofPhotoUrl">
   ): Promise<DistributorShipment> {
     const { data } = await api.put<ApiPayload<DistributorShipment>>(
       `/distributor/shipments/${encodeURIComponent(shipmentCode)}/status`,

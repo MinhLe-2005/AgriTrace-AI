@@ -5,6 +5,11 @@ import { Flag, Headset, MessageSquare, Send } from "lucide-react";
 import { orderChatService, type OrderMessage } from "@/services/order-chat.service";
 import { useOrderChatSocket } from "@/features/order-chat/useOrderChatSocket";
 import { ReportChatModal, type ReportChatMode } from "@/features/order-chat/ReportChatModal";
+import {
+  formatOrderMessageSender,
+  formatTypingPartnerName,
+  resolveDriverDisplayName,
+} from "@/features/order-chat/chat-display";
 import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { getApiErrorMessage } from "@/lib/api";
@@ -22,7 +27,7 @@ export function DeliveryCustomerChatPanel({
   driverName,
 }: DeliveryCustomerChatPanelProps) {
   const user = useAuthStore((s) => s.user);
-  const senderDisplay = driverName?.trim() || user?.name?.trim() || "Tài xế / Giao hàng";
+  const senderDisplay = resolveDriverDisplayName(user?.name, driverName);
   const [activeChannel, setActiveChannel] = useState<"DELIVERY" | "ADMIN_DELIVERY">("DELIVERY");
   const [adminThreadActive, setAdminThreadActive] = useState(false);
   const [messages, setMessages] = useState<OrderMessage[]>([]);
@@ -113,7 +118,7 @@ export function DeliveryCustomerChatPanel({
               <p className="text-[11px] text-gray-500">
                 {isAdminChannel
                   ? `Riêng tư Giao hàng & Admin · Đơn #${orderCode}`
-                  : `Kênh 2 người Giao hàng & Khách · Đơn #${orderCode}`} · {connected ? "Trực tuyến" : "Đang kết nối"}
+                  : `Trao đổi trực tiếp với Khách hàng · Đơn #${orderCode}`} · {connected ? "Trực tuyến" : "Đang kết nối"}
               </p>
             </div>
           </div>
@@ -207,11 +212,10 @@ export function DeliveryCustomerChatPanel({
                 <div key={m.id} className={`group flex flex-col ${isDistributor ? "items-end" : "items-start"}`}>
                   <div className="flex items-center gap-2 mb-0.5 px-1">
                     <span className="text-[10px] text-gray-400">
-                      {isDistributor
-                        ? m.senderName
-                        : m.senderRole === "ADMIN"
-                        ? `Admin · ${m.senderName}`
-                        : `Khách · ${m.senderName}`}
+                      {formatOrderMessageSender(m, "DISTRIBUTOR", {
+                        driverName,
+                        customerName: receiverName,
+                      })}
                     </span>
                     {!isDistributor && !isAdminChannel && (
                       <button
@@ -267,7 +271,11 @@ export function DeliveryCustomerChatPanel({
 
         {typingUser && (
           <div className="px-4 py-1 text-[11px] italic text-gray-500 bg-gray-50 border-t border-gray-100">
-            {typingUser.senderName} đang soạn tin...
+            {formatTypingPartnerName(typingUser.senderName, activeChannel, "DISTRIBUTOR", {
+              driverName,
+              customerName: receiverName,
+            })}{" "}
+            đang soạn tin...
           </div>
         )}
 

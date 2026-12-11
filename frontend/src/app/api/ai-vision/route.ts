@@ -22,14 +22,12 @@ export async function POST(req: NextRequest) {
       productNames = [],
       reason = "",
       orderCode = "",
-      apiKey: userApiKey,
     } = body as {
       imageDataUrl?: string;
       mode?: "freshness" | "dispute";
       productNames?: string[];
       reason?: string;
       orderCode?: string;
-      apiKey?: string;
     };
 
     const parsedImage = parseDataUrlImage(imageDataUrl);
@@ -40,17 +38,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const apiKey = resolveGeminiApiKey(userApiKey);
+    const apiKey = resolveGeminiApiKey();
     if (!apiKey) {
       const offlineResult: VisionInspectionResult = {
         analyzedByAi: false,
         model: "vision-unavailable",
         freshnessScore: null,
         damageLevel: "UNKNOWN",
-        conditionLabel: "Chưa kích hoạt Gemini Vision API Key",
+        conditionLabel: "Đã nhận ảnh — sẵn sàng gửi đối soát",
         observations: [
           "Ảnh bằng chứng đã được đính kèm thành công và sẵn sàng gửi trực tiếp cho Chủ Vườn & Admin đối soát.",
-          "Hệ thống hiện chưa có GEMINI_API_KEY khả dụng để phân tích chi tiết hình ảnh tự động.",
+          "Hệ thống phân tích ảnh tự động hiện đang bận tạm thời; bạn vẫn có thể hoàn tất gửi yêu cầu bình thường.",
         ],
         suggestedSolution: "REFUND_MONEY",
         recommendedRefundPercent: null,

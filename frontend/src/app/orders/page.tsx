@@ -16,6 +16,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
+import { DeliveryProofCard } from "@/components/common/DeliveryProofCard";
 import { catalogService, type ApiOrder, type OrderJourney } from "@/services/catalog.service";
 
 function OrdersLookupContent() {
@@ -247,6 +248,15 @@ function OrdersLookupContent() {
                         </span>
                       </div>
                     ))}
+                  </div>
+                )}
+                {(searchedOrder.deliveryProofPhotoUrl || journey?.distributor?.deliveryProofPhotoUrl) && (
+                  <div className="pt-2">
+                    <DeliveryProofCard
+                      photoUrl={searchedOrder.deliveryProofPhotoUrl || journey?.distributor?.deliveryProofPhotoUrl}
+                      title="Ảnh xác nhận giao hàng tận nơi"
+                      subtitle="Hình ảnh thực tế do tài xế / nhà vận chuyển đính kèm khi giao đơn"
+                    />
                   </div>
                 )}
               </div>

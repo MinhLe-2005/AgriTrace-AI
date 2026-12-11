@@ -220,6 +220,7 @@ export function GeminiFloatingBubble() {
       {/* ── Chat Window Dialog ── */}
       {isOpen && (
         <div
+          data-ai-chat-widget="true"
           style={{
             position: "fixed",
             left: `${dialogLeft}px`,
@@ -240,6 +241,7 @@ export function GeminiFloatingBubble() {
 
       {/* ── Draggable Floating Bubble ── */}
       <div
+        data-ai-chat-widget="true"
         style={{
           position: "fixed",
           left: `${effectiveX}px`,

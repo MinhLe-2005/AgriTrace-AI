@@ -12,7 +12,7 @@ export function resolveGeminiApiKey(userApiKey?: string): string | null {
     process.env.GEMINI_API_KEY?.trim() ||
     process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim() ||
     "";
-  if (!rawKey || !rawKey.startsWith("AIza")) {
+  if (!rawKey || (!rawKey.startsWith("AIza") && !rawKey.startsWith("AQ."))) {
     return null;
   }
   return rawKey;
@@ -51,14 +51,34 @@ export async function callGeminiMultimodal(options: {
   timeoutMs?: number;
   models?: string[];
 }): Promise<{ text: string; model: string } | null> {
-  const candidateModels = options.models ?? ["gemini-2.0-flash", "gemini-1.5-flash"];
+  // Gemini requires conversation history to start with a "user" turn and alternate roles.
+  const sanitizedContents: GeminiContent[] = [];
+  for (const entry of options.contents) {
+    if (sanitizedContents.length === 0 && entry.role !== "user") {
+      continue;
+    }
+    const prev = sanitizedContents[sanitizedContents.length - 1];
+    if (prev && prev.role === entry.role) {
+      prev.parts = [...prev.parts, ...entry.parts];
+    } else {
+      sanitizedContents.push({ role: entry.role, parts: [...entry.parts] });
+    }
+  }
+  if (sanitizedContents.length === 0) return null;
+
+  const candidateModels = options.models ?? [
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-flash-lite-latest",
+  ];
   for (const model of candidateModels) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${options.apiKey}`;
       const payload: Record<string, unknown> = {
-        contents: options.contents,
+        contents: sanitizedContents,
         generationConfig: {
-          temperature: options.temperature ?? 0.5,
+          temperature: options.temperature ?? 0.4,
           maxOutputTokens: options.maxOutputTokens ?? 1000,
           ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
         },
@@ -74,7 +94,10 @@ export async function callGeminiMultimodal(options: {
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.warn(`Gemini model ${model} returned HTTP ${res.status}`);
+        continue;
+      }
       const data = await res.json();
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
       if (text) {

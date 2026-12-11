@@ -76,6 +76,9 @@ public class Order {
     @Column(length = 32)
     private String driverPhone;
 
+    @Column(columnDefinition = "TEXT")
+    private String deliveryProofPhotoUrl;
+
     @Builder.Default
     @Column(length = 32)
     private String status = "CONFIRMED";

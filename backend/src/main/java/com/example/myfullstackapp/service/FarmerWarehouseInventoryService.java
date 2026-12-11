@@ -50,12 +50,18 @@ public class FarmerWarehouseInventoryService {
     @Autowired(required = false)
     private StorageLocationRepository storageLocationRepository;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private ExpiryDiscountService expiryDiscountService;
+
     public record InventorySummary(
             int totalLotsInWarehouse,
             int totalProducts,
             double totalQuantityKg,
             double totalAvailableKg,
             double totalReservedKg,
+            double totalSoldKg,
+            double totalExpiredOrHeldKg,
             int lowStockProductsCount,
             int expiringSoonCount
     ) {}
@@ -231,7 +237,8 @@ public class FarmerWarehouseInventoryService {
                         status = "EXPIRED";
                     } else if (available <= 0) {
                         status = "OUT_OF_STOCK";
-                    } else if (daysLeft <= 3) {
+                    // Đánh dấu lô cận HSD (còn 0-10 ngày) đồng bộ với ngưỡng tự động giảm giá 15%-30%
+                    } else if (daysLeft <= 10) {
                         status = "EXPIRING_SOON";
                         expiringSoonLotIds.add(lotIdStr);
                     } else if (totalLotAvailable < 50.0) {
@@ -279,8 +286,15 @@ public class FarmerWarehouseInventoryService {
                             status
                     );
                     lotItems.add(item);
-                    String productKey = lot.getProductId() == null
-                            ? b.getProductId() : "SKU:" + lot.getProductId();
+                    // Chuẩn hóa tên sản phẩm trước khi gom nhóm theo (tên sản phẩm + mã nông trại) để không bị tách trùng 2 dòng
+                    String canonicalName = productName;
+                    Product resolvedProd = lot.getProductId() != null
+                            ? productById.get("SKU:" + lot.getProductId())
+                            : findMatchingProduct(productName, List.of(item), ownerProducts, productByNameLower);
+                    if (resolvedProd != null && resolvedProd.getName() != null) {
+                        canonicalName = resolvedProd.getName().trim();
+                    }
+                    String productKey = canonicalName.toLowerCase(Locale.ROOT) + "|" + fCode.trim().toLowerCase(Locale.ROOT);
                     groupedByProduct.computeIfAbsent(productKey, k -> new ArrayList<>()).add(item);
                 }
             } else {
@@ -301,9 +315,7 @@ public class FarmerWarehouseInventoryService {
         for (Map.Entry<String, List<LotInventoryItem>> entry : groupedByProduct.entrySet()) {
             List<LotInventoryItem> pLots = entry.getValue();
             String displayName = pLots.get(0).productName();
-            Product matchingProduct = entry.getKey().startsWith("SKU:")
-                    ? productById.get(entry.getKey())
-                    : findMatchingProduct(displayName, pLots, ownerProducts, productByNameLower);
+            Product matchingProduct = findMatchingProduct(displayName, pLots, ownerProducts, productByNameLower);
             if (matchingProduct != null) displayName = matchingProduct.getName();
             String unit = matchingProduct != null && matchingProduct.getUnit() != null ? matchingProduct.getUnit() : "kg";
             String fCode = pLots.get(0).farmCode();
@@ -318,11 +330,28 @@ public class FarmerWarehouseInventoryService {
                     .filter(l -> l.availableKg() > 0 && l.expiryDate() != null)
                     .map(LotInventoryItem::expiryDate)
                     .min(LocalDate::compareTo)
-                    .orElse(null);
+                    .orElseGet(() -> pLots.stream()
+                            .filter(l -> l.expiryDate() != null)
+                            .map(LotInventoryItem::expiryDate)
+                            .min(LocalDate::compareTo)
+                            .orElse(null));
+
+            // Phân biệt rõ hàng còn tồn vật lý nhưng hết hạn (EXPIRED) hoặc đang kiểm dịch (HELD) với hết hàng thật (OUT_OF_STOCK)
+            boolean allExpiredOrHeld = pAvail <= 0.001 && pInitial > 0.001;
+            boolean hasExpiredLot = pLots.stream().anyMatch(l -> "EXPIRED".equals(l.status()));
+            boolean hasHeldLot = pLots.stream().anyMatch(l -> "HELD".equals(l.status()));
 
             String pStatus;
             if (pAvail <= 0.001) {
-                pStatus = "OUT_OF_STOCK";
+                if (allExpiredOrHeld && hasExpiredLot && !hasHeldLot) {
+                    pStatus = "EXPIRED";
+                } else if (allExpiredOrHeld && hasHeldLot && !hasExpiredLot) {
+                    pStatus = "HELD";
+                } else if (allExpiredOrHeld) {
+                    pStatus = "EXPIRED";
+                } else {
+                    pStatus = "OUT_OF_STOCK";
+                }
                 lowStockCount++;
             } else if (pAvail < 50.0) {
                 pStatus = "LOW_STOCK";
@@ -397,12 +426,31 @@ public class FarmerWarehouseInventoryService {
             movementItems = movementItems.subList(0, 50);
         }
 
+        // Tính tổng lượng đã bán từ các giao dịch đơn hàng (trừ đi hoàn hủy đơn nếu có)
+        double totalSoldKg = 0.0;
+        for (MovementItem m : movementItems) {
+            if ("ORDER_SALE".equalsIgnoreCase(m.type())) {
+                totalSoldKg += Math.abs(m.deltaKg());
+            } else if ("ORDER_CANCEL".equalsIgnoreCase(m.type())) {
+                totalSoldKg -= Math.abs(m.deltaKg());
+            }
+        }
+        totalSoldKg = round3(Math.max(0.0, totalSoldKg));
+
+        // Tính riêng tổng khối lượng các lô đã hết hạn hoặc đang giữ kiểm dịch để không trộn vào tồn khả dụng
+        double totalExpiredOrHeldKg = round3(lotItems.stream()
+                .filter(l -> "EXPIRED".equals(l.status()) || "HELD".equals(l.status()))
+                .mapToDouble(LotInventoryItem::quantityKg)
+                .sum());
+
         InventorySummary summary = new InventorySummary(
                 (int) lotItems.stream().filter(lot -> lot.quantityKg() > 0).map(LotInventoryItem::lotId).distinct().count(),
                 productItems.size(),
                 round3(totalInitialQty),
                 round3(totalAvailableQty),
                 round3(totalReservedQty),
+                totalSoldKg,
+                totalExpiredOrHeldKg,
                 lowStockCount,
                 expiringSoonLotIds.size()
         );
@@ -435,6 +483,10 @@ public class FarmerWarehouseInventoryService {
                     batchEventStream.broadcastBatchChanged(lot, "WAREHOUSE_STOCK_SYNC", note, "WAREHOUSE");
                 }
             });
+        }
+        // Tự động tính lại giá giảm cận HSD ngay khi tồn kho thay đổi
+        if (expiryDiscountService != null) {
+            expiryDiscountService.recalculateAllProducts();
         }
     }
 

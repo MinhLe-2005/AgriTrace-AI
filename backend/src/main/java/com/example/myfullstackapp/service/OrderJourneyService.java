@@ -245,7 +245,8 @@ public class OrderJourneyService {
                     null,
                     null,
                     null,
-                    List.of()
+                    List.of(),
+                    trimToNull(order.getDeliveryProofPhotoUrl())
             );
         }
 
@@ -260,7 +261,8 @@ public class OrderJourneyService {
                         ev.getLongitude(),
                         ev.getStatus(),
                         ev.getNote(),
-                        ev.getEventTime()
+                        ev.getEventTime(),
+                        trimToNull(ev.getProofPhotoUrl())
                 ))
                 .toList();
 
@@ -269,6 +271,14 @@ public class OrderJourneyService {
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(shipment.getTemperatureC());
+
+        String deliveryProofPhotoUrl = Optional.ofNullable(trimToNull(order.getDeliveryProofPhotoUrl()))
+                .orElseGet(() -> stops.stream()
+                        .filter(stop -> "DELIVERED".equals(stop.status()) || "RECEIVED".equals(stop.status()))
+                        .map(TrackingStop::proofPhotoUrl)
+                        .filter(Objects::nonNull)
+                        .findFirst()
+                        .orElse(null));
 
         return new DistributorStage(
                 shipment.getShipmentCode(),
@@ -282,8 +292,13 @@ public class OrderJourneyService {
                 shipment.getDispatchTime(),
                 shipment.getEstimatedArrival(),
                 shipment.getActualArrival(),
-                stops
+                stops,
+                deliveryProofPhotoUrl
         );
+    }
+
+    private String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private Shipment findLinkedShipment(Order order) {

@@ -15,6 +15,7 @@ import { compressAvatarImage } from "@/utils/image-compress";
 import { OrderDisputeModal } from "./OrderDisputeModal";
 import { ReportChatModal, type ReportChatMode } from "./ReportChatModal";
 import { useOrderChatSocket } from "./useOrderChatSocket";
+import { formatOrderMessageSender, formatTypingPartnerName } from "./chat-display";
 import type { ApiOrder } from "@/services/catalog.service";
 
 interface FallbackOrder {
@@ -660,7 +661,7 @@ export function CustomerMessagesPanel({
                       : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  Nhà vườn (2 người)
+                  Nhà vườn
                 </button>
                 <button
                   type="button"
@@ -671,7 +672,7 @@ export function CustomerMessagesPanel({
                       : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  Giao nhận (2 người)
+                  Giao nhận
                 </button>
                 {hasAdminThread && (
                   <button
@@ -697,10 +698,10 @@ export function CustomerMessagesPanel({
             >
               <div className="max-w-lg mx-auto px-4 py-2 rounded-xl bg-white border border-stone-200/80 text-center text-[11px] text-stone-500">
                 {isAdminChannel
-                  ? `Hội thoại riêng 2 người giữa ${realCustomerName} và Quản trị viên (Admin) về đơn #${activeConv.orderCode}.`
+                  ? `Đang trao đổi trực tiếp với Quản trị viên (Admin) về đơn #${activeConv.orderCode}.`
                   : isDeliveryChannel
-                  ? `Hội thoại riêng 2 người giữa ${realCustomerName} và Giao nhận / Tài xế. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`
-                  : `Hội thoại riêng 2 người giữa ${realCustomerName} và ${activeConv.farmName}. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`}
+                  ? `Trao đổi trực tiếp với Giao nhận / Tài xế về đơn #${activeConv.orderCode}. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`
+                  : `Trao đổi trực tiếp với ${activeConv.farmName} về đơn #${activeConv.orderCode}. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`}
               </div>
 
               {messages.length === 0 && (
@@ -780,11 +781,11 @@ export function CustomerMessagesPanel({
                     {!isCustomer && (
                       <div className="flex items-center gap-2 mb-1 px-1">
                         <span className="text-[11px] font-semibold text-stone-500">
-                          {m.senderRole === "ADMIN"
-                            ? `Quản trị viên · ${m.senderName || "Tổng đài CSKH"}`
-                            : m.senderRole === "DISTRIBUTOR"
-                            ? `Giao nhận · ${m.senderName || "Tài xế xe lạnh"}`
-                            : m.senderName || activeConv.farmName}
+                          {formatOrderMessageSender(m, "CUSTOMER", {
+                            farmName: activeConv.farmName,
+                            driverName: activeConv.driverName,
+                            customerName: activeConv.customerName,
+                          })}
                         </span>
                         {!isAdminChannel && (
                           <button
@@ -872,7 +873,12 @@ export function CustomerMessagesPanel({
 
             {typingUser && (
               <div className="px-5 py-1.5 text-[11px] text-stone-500 italic bg-stone-50 border-t border-stone-100 shrink-0">
-                {typingUser.senderName || (isAdminChannel ? "Quản trị viên CSKH" : isDeliveryChannel ? "Tài xế / Giao hàng" : "Nhà vườn")} đang nhập tin nhắn...
+                {formatTypingPartnerName(typingUser.senderName, activeChannel, "CUSTOMER", {
+                  farmName: activeConv.farmName,
+                  driverName: activeConv.driverName,
+                  customerName: activeConv.customerName,
+                })}{" "}
+                đang nhập tin nhắn...
               </div>
             )}
 

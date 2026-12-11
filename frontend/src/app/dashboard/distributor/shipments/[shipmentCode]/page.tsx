@@ -24,6 +24,8 @@ import {
   shipmentTemperature,
 } from "@/components/distributor/distributor-ui";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
+import { DeliveryProofCard } from "@/components/common/DeliveryProofCard";
+import { DeliveryProofPicker } from "@/components/distributor/DeliveryProofPicker";
 import { DeliveryCustomerChatPanel } from "@/features/distributor/DeliveryCustomerChatPanel";
 import { DistributorShipmentChatPanel } from "@/features/distributor/DistributorShipmentChatPanel";
 import type {
@@ -99,6 +101,7 @@ export default function ShipmentDetailPage() {
   const [statusLocation, setStatusLocation] = useState("");
   const [statusTemp, setStatusTemp] = useState("");
   const [statusNote, setStatusNote] = useState("");
+  const [statusProofPhotoUrl, setStatusProofPhotoUrl] = useState<string | undefined>(undefined);
   const [trackingLocation, setTrackingLocation] = useState("");
   const [trackingTemp, setTrackingTemp] = useState("");
   const [trackingHumidity, setTrackingHumidity] = useState("");
@@ -339,6 +342,7 @@ export default function ShipmentDetailPage() {
       temperatureC: temp,
       status,
       note: statusNote.trim() || undefined,
+      proofPhotoUrl: status === "DELIVERED" ? statusProofPhotoUrl : undefined,
       eventTime: now,
     };
     try {
@@ -357,6 +361,7 @@ export default function ShipmentDetailPage() {
     } finally {
       setSavingStatus(false);
       setStatusNote("");
+      setStatusProofPhotoUrl(undefined);
     }
   }
 
@@ -627,6 +632,9 @@ export default function ShipmentDetailPage() {
                           {item.note}
                         </p>
                       )}
+                      {item.proofPhotoUrl && (
+                        <DeliveryProofCard compact photoUrl={item.proofPhotoUrl} title="Ảnh bàn giao tại điểm này" />
+                      )}
                     </li>
                   ))}
                 </ol>
@@ -789,6 +797,14 @@ export default function ShipmentDetailPage() {
                     placeholder="Mô tả việc cập nhật trạng thái"
                   />
                 </label>
+                {status === "DELIVERED" && (
+                  <DeliveryProofPicker
+                    value={statusProofPhotoUrl}
+                    onChange={setStatusProofPhotoUrl}
+                    accent="amber"
+                    disabled={savingStatus}
+                  />
+                )}
                 <button
                   disabled={savingStatus}
                   className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
@@ -816,6 +832,9 @@ export default function ShipmentDetailPage() {
               )}
               {shipment.receipt.note && (
                 <p className="mt-1 text-emerald-800">{shipment.receipt.note}</p>
+              )}
+              {shipment.receipt.proofPhotoUrl && (
+                <DeliveryProofCard compact photoUrl={shipment.receipt.proofPhotoUrl} title="Ảnh biên nhận giao hàng" />
               )}
             </section>
           )}

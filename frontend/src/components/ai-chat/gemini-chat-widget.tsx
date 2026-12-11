@@ -1,24 +1,13 @@
 "use client";
 
 import {
-  AlertCircle,
+  ArrowRight,
   Bot,
   Camera,
-  Check,
-  ChevronRight,
-  ExternalLink,
-  Key,
-  MessageSquare,
-  RefreshCw,
-  Send,
-  Settings,
-  Sparkles,
-  Trash2,
-  User,
-  X,
-  ShoppingBag,
-  ArrowRight,
   RotateCcw,
+  Send,
+  Sparkles,
+  X,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -26,6 +15,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 import { compressAvatarImage } from "@/utils/image-compress";
+import { collectLiveWebPageContext } from "./page-context";
 
 interface ActionLink {
   label: string;
@@ -39,7 +29,7 @@ interface Message {
   imageUrl?: string;
 }
 
-const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v4";
+const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v7";
 
 function parseMessageContent(raw: string): { cleanText: string; actions: ActionLink[] } {
   const actions: ActionLink[] = [];
@@ -58,7 +48,7 @@ const INITIAL_MESSAGES: Message[] = [
   {
     role: "assistant",
     content:
-      "Xin chào! Tôi là **Trợ lý AI Nông Sản AgriTrace**.\nTôi đồng hành cùng bạn 24/7 để cập nhật liên tục giá bán tại vườn, tiêu chuẩn an toàn VietGAP và trạng thái bảo quản chuỗi lạnh:\n\n- 🍓 **Dâu tây New Zealand Mộc Châu**: **170.100 đ** / Hộp 500g *(Trợ giá -19%, gốc 210.000 đ)*\n- 🍊 **Cam sành Hàm Yên tép vàng**: **45.000 đ** / KG *(Giảm -18%, gốc 55.000 đ)*\n- 🥬 **Xà lách thủy canh & Cải Kale**: **33.600 đ – 60.000 đ** / KG *(Vụ mùa tươi mới)*\n- 🥑 **Bơ sáp 034 Cao Nguyên**: **74.700 đ** / KG *(Xả kho -17%, gốc 90.000 đ)*\n- 📜 **Cam kết an toàn**: 100% chứng nhận VietGAP / GlobalGAP, kiểm định Quatest dư lượng BVTV = 0\n\nBạn muốn tìm hiểu thêm về loại nông sản nào, công thức món ngon hay đặt mua giao xe lạnh hôm nay ạ?\n\n[[ACTION: ⚡ Mua Ngay Dâu Tây (170.100đ) | /products?search=Dâu+Tây&buy=LOT-DT-2026-11]]\n[[ACTION: ⚡ Mua Ngay Cam Sành (45.000đ) | /products?search=Cam+Sành&buy=SP-CS-03]]\n[[ACTION: 🥬 Mua Rau Củ Thủy Canh | /products?cat=rau_la]]\n[[ACTION: 🔍 Tra Cứu Lô Dâu Tây LOT-DT-2026-11 | /traceability?batch=LOT-DT-2026-11]]\n[[ACTION: 🎁 Ví Voucher & Điểm Thưởng | /dashboard/customer?tab=vouchers]]",
+      "Xin chào! Tôi là **Trợ lý AI AgriTrace** — hỗ trợ tư vấn nông sản tươi sạch, kiểm tra tồn kho theo thời gian thực và tra cứu đơn hàng 24/7.\n\nBạn có thể hỏi tôi bất kỳ lúc nào về:\n- **Nông sản đang mở bán hôm nay**, giá tại vườn & chứng nhận VietGAP\n- **Kiểm tra trạng thái đơn hàng**, tài xế giao lạnh & điểm hội viên **AgriClub**\n- **Chụp/gửi ảnh rau củ quả** để AI kiểm tra độ tươi nhanh\n\n[[ACTION: 🛒 Xem Nông Sản Hôm Nay | /products]]\n[[ACTION: 📦 Đơn Hàng Của Tôi | /dashboard/customer?tab=orders]]\n[[ACTION: 🔍 Quét Mã Truy Xuất QR | /traceability]]\n[[ACTION: 🎁 Ví Voucher & Điểm Thưởng | /dashboard/customer?tab=vouchers]]",
     time: "Vừa xong",
   },
 ];
@@ -92,18 +82,15 @@ export function GeminiChatWidget({
   const [input, setInput] = useState("");
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [customKey, setCustomKey] = useState("");
   const [isClientLoaded, setIsClientLoaded] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 1. Load saved messages & custom API Key from localStorage on client mount
+  // 1. Load saved messages from localStorage on client mount
   useEffect(() => {
     if (typeof window !== "undefined") {
       try {
-        const savedKey = localStorage.getItem("agritrace_gemini_api_key")?.trim() || "";
-        if (savedKey) setCustomKey(savedKey);
+        localStorage.removeItem("agritrace_gemini_api_key");
 
         const savedHistory = localStorage.getItem(CHAT_STORAGE_KEY);
         if (savedHistory) {
@@ -154,21 +141,6 @@ export function GeminiChatWidget({
     if (isFloating && onClose) {
       onClose();
     }
-  };
-
-  const handleSaveKey = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = customKey.trim();
-    if (!clean) {
-      localStorage.removeItem("agritrace_gemini_api_key");
-      setCustomKey("");
-      toast.info("Đã xóa API Key tùy chỉnh. Hệ thống sẽ sử dụng key từ tệp .env.local.");
-    } else {
-      localStorage.setItem("agritrace_gemini_api_key", clean);
-      setCustomKey(clean);
-      toast.success("Đã lưu Google Gemini API Key thành công!");
-    }
-    setShowSettings(false);
   };
 
   const handleClearHistory = () => {
@@ -224,6 +196,7 @@ export function GeminiChatWidget({
     setLoading(true);
 
     try {
+      const pageContext = collectLiveWebPageContext();
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -233,11 +206,10 @@ export function GeminiChatWidget({
             content: m.content,
             imageDataUrl: m.imageUrl,
           })),
-          apiKey: customKey || undefined,
           authToken: accessToken || undefined,
-          userEmail: user?.email || undefined,
           userName: user?.name || undefined,
           imageDataUrl: imageToSend || undefined,
+          pageContext,
         }),
       });
 
@@ -278,19 +250,40 @@ export function GeminiChatWidget({
   const formatMarkdown = (text: string, isUser = false) => {
     const lines = text.split("\n");
     return lines.map((line, idx) => {
-      const formattedLine = line
+      const trimmed = line.trim();
+      if (trimmed === "---" || trimmed === "***") {
+        return <hr key={idx} className="my-2 border-stone-200/80" />;
+      }
+      const escaped = line
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+      const formattedLine = escaped
         .replace(
           /\*\*(.*?)\*\*/g,
           isUser ? '<strong class="font-bold text-white">$1</strong>' : '<strong class="font-bold text-stone-900">$1</strong>'
         )
+        .replace(
+          /\*(.*?)\*/g,
+          isUser ? '<em class="italic text-emerald-100">$1</em>' : '<em class="italic text-stone-600">$1</em>'
+        )
         .replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[11px] font-mono border border-emerald-200">$1</code>');
-      if (line.trim().startsWith("- ") || line.trim().startsWith("+ ") || line.trim().startsWith("* ")) {
+      if (/^#{1,3}\s+/.test(trimmed)) {
+        return (
+          <p
+            key={idx}
+            className={`pt-1 text-[13px] font-bold leading-snug ${isUser ? "text-white" : "text-emerald-950"}`}
+            dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^\s*#{1,3}\s+/, "") }}
+          />
+        );
+      }
+      if (trimmed.startsWith("- ") || trimmed.startsWith("+ ") || trimmed.startsWith("* ")) {
         return (
           <div key={idx} className="flex items-start gap-2 ml-1 my-1">
             <span className={isUser ? "text-emerald-200 text-xs mt-0.5 shrink-0" : "text-emerald-600 text-xs mt-0.5 shrink-0"}>✦</span>
             <span
               className={`flex-1 text-[12.5px] leading-relaxed ${isUser ? "text-white" : "text-stone-800"}`}
-              dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^[-+*]\s/, "") }}
+              dangerouslySetInnerHTML={{ __html: formattedLine.replace(/^\s*[-+*]\s/, "") }}
             />
           </div>
         );
@@ -307,6 +300,7 @@ export function GeminiChatWidget({
 
   return (
     <div
+      data-ai-chat-widget="true"
       style={minHeight ? { minHeight } : undefined}
       className={`flex flex-col h-full w-full bg-[#FBF9F5] overflow-hidden relative ${className}`}
     >
@@ -338,15 +332,6 @@ export function GeminiChatWidget({
           >
             <RotateCcw size={14} />
           </button>
-          <button
-            onClick={() => setShowSettings(!showSettings)}
-            className={`p-1.5 rounded-xl active:scale-95 transition-all cursor-pointer ${
-              showSettings ? "bg-white/20 text-white" : "text-emerald-300/80 hover:text-white hover:bg-white/10"
-            }`}
-            title="Cài đặt API Key"
-          >
-            <Settings size={14} />
-          </button>
           {isFloating && onClose && (
             <button
               onClick={onClose}
@@ -358,41 +343,6 @@ export function GeminiChatWidget({
           )}
         </div>
       </div>
-
-      {/* ── Settings Drawer (For API Key) ── */}
-      {showSettings && (
-        <div className="p-3 bg-white border-b border-[#EBE7DF] text-xs space-y-2 shrink-0 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between text-[11px] font-bold text-emerald-950">
-            <span className="flex items-center gap-1.5">
-              <Key size={12} className="text-emerald-700" /> Cấu Hình Google Gemini API Key
-            </span>
-            <a
-              href="https://aistudio.google.com/app/apikey"
-              target="_blank"
-              rel="noreferrer"
-              className="text-emerald-700 hover:text-emerald-900 underline flex items-center gap-0.5"
-            >
-              Lấy Key miễn phí <ExternalLink size={10} />
-            </a>
-          </div>
-
-          <form onSubmit={handleSaveKey} className="flex gap-1.5">
-            <input
-              type="password"
-              value={customKey}
-              onChange={(e) => setCustomKey(e.target.value)}
-              placeholder="Dán key AIzaSy... (hoặc để trống dùng mặc định)"
-              className="flex-1 px-3 py-1.5 rounded-lg border border-gray-300 focus:outline-none focus:border-emerald-600 font-mono text-[11px] bg-white shadow-2xs"
-            />
-            <button
-              type="submit"
-              className="px-3.5 py-1.5 bg-[#16261E] hover:bg-emerald-800 text-white font-bold rounded-lg text-[11px] transition-colors cursor-pointer shrink-0 shadow-2xs"
-            >
-              Lưu
-            </button>
-          </form>
-        </div>
-      )}
 
       {/* ── Message Area (Gentle on the eyes, warm botanical tones) ── */}
       <div className="flex-1 min-h-0 p-3.5 overflow-y-auto space-y-3 bg-[#FBF9F5]">
@@ -640,17 +590,20 @@ export function GeminiChatWidget({
 
         {/* Loading state */}
         {loading && (
-          <div className="flex gap-2 justify-start animate-in fade-in duration-150">
+          <div
+            className="flex gap-2 justify-start animate-in fade-in duration-150"
+            role="status"
+            aria-live="polite"
+            aria-label="Trợ lý AI đang soạn phản hồi"
+          >
             <div className="w-6 h-6 rounded-lg bg-[#16261E] text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
               <Bot size={13} />
             </div>
-            <div className="bg-white border border-[#EBE7DF] p-3 rounded-2xl rounded-tl-xs text-xs text-gray-500 shadow-2xs flex items-center gap-2">
-              <span className="flex gap-1 items-center">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce" />
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:0.2s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:0.4s]" />
-              </span>
-              <span className="text-[11px] text-gray-500 font-medium">AgriTrace AI đang tra cứu dữ liệu...</span>
+            <div className="bg-white border border-[#EBE7DF] px-3.5 py-3 rounded-2xl rounded-tl-xs shadow-2xs flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600/85 animate-bounce" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600/85 animate-bounce [animation-delay:0.16s]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600/85 animate-bounce [animation-delay:0.32s]" />
+              <span className="sr-only">Đang soạn phản hồi...</span>
             </div>
           </div>
         )}

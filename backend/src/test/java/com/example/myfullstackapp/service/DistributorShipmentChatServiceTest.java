@@ -54,6 +54,7 @@ class DistributorShipmentChatServiceTest {
         var response = service.send("SHIP-10", new CreateDistributorChatMessageRequest("Giao gấp trước 5h", UUID.randomUUID()), "admin@example.com", true);
 
         assertEquals("ADMIN", response.senderRole());
+        assertEquals("Điều phối viên AgriTrace", response.senderName());
         verify(notifications).notifyDistributor("driver@example.com", DistributorNotificationType.NEW_MESSAGE,
                 "Admin vừa nhắn tin", "Chuyến SHIP-10: Giao gấp trước 5h", "SHIP-10");
         verify(reads).saveAll(anyList());
@@ -247,6 +248,47 @@ class DistributorShipmentChatServiceTest {
 
         assertEquals(existing.getId(), response.id());
         assertEquals(clientMessageId, response.clientMessageId());
+    }
+
+    @Test
+    void typingDispatchUsesAuthorizedRecipientsWithoutPersistingAnything() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        DistributorShipmentMessageRepository messages = mock(DistributorShipmentMessageRepository.class);
+        DistributorShipmentMessageReadRepository reads = mock(DistributorShipmentMessageReadRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments, messages, reads, users,
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        User admin = User.builder().email("admin@example.com").fullName("Admin").build();
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(users.findByEmailIgnoreCase("admin@example.com")).thenReturn(Optional.of(admin));
+
+        var dispatch = service.typingDispatch("SHIP-10", "admin@example.com", true, true);
+
+        assertEquals("ADMIN", dispatch.signal().senderRole());
+        assertEquals(List.of("driver@example.com"), dispatch.recipientEmails());
+        verifyNoInteractions(messages, reads);
+    }
+
+    @Test
+    void distributorTypingUsesNonLockingAdminLookupInReadOnlyTransaction() {
+        ShipmentRepository shipments = mock(ShipmentRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        DistributorShipmentChatService service = new DistributorShipmentChatService(shipments,
+                mock(DistributorShipmentMessageRepository.class), mock(DistributorShipmentMessageReadRepository.class), users,
+                mock(DistributorNotificationService.class), mock(ApplicationEventPublisher.class), mock(DistributorShipmentChatRateLimiter.class));
+        Shipment shipment = Shipment.builder().shipmentCode("SHIP-10").distributorEmail("driver@example.com").build();
+        User distributor = User.builder().email("driver@example.com").fullName("Driver").build();
+        User admin = User.builder().email("admin@example.com").fullName("Admin").build();
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-10")).thenReturn(Optional.of(shipment));
+        when(users.findByEmailIgnoreCase("driver@example.com")).thenReturn(Optional.of(distributor));
+        when(users.findActiveUsersWithRole(com.example.myfullstackapp.entity.RoleName.ADMIN)).thenReturn(List.of(admin));
+
+        var dispatch = service.typingDispatch("SHIP-10", "driver@example.com", false, true);
+
+        assertEquals(List.of("admin@example.com"), dispatch.recipientEmails());
+        verify(users).findActiveUsersWithRole(com.example.myfullstackapp.entity.RoleName.ADMIN);
+        verify(users, never()).findActiveUsersWithRoleForUpdate(any());
     }
 
     private DistributorShipmentMessage incomingMessage(String shipmentCode, String senderEmail) {

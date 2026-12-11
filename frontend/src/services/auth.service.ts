@@ -48,7 +48,7 @@ export const authService = {
     const { data } = await api.post<ApiResponse<void>>("/auth/change-password", payload);
     return unpack(data);
   },
-  async updateProfile(payload: { fullName: string; phone?: string; companyName?: string; address?: string }) {
+  async updateProfile(payload: { fullName: string; phone?: string; companyName?: string; address?: string; avatarUrl?: string }) {
     const { data } = await api.patch<ApiResponse<BackendUser>>("/auth/profile", payload);
     return normalizeUser(unpack(data));
   },

@@ -54,10 +54,6 @@ export function OrderDisputeModal({
     if (!imageDataUrl || isInspectingAi) return;
     setIsInspectingAi(true);
     try {
-      const savedKey =
-        typeof window !== "undefined"
-          ? localStorage.getItem("agritrace_gemini_api_key")?.trim() || undefined
-          : undefined;
       const res = await fetch("/api/ai-vision", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -67,7 +63,6 @@ export function OrderDisputeModal({
           orderCode: (order?.orderCode || "").replace(/^#/, "").trim(),
           productNames: (order?.items || []).map((i) => i.name).filter(Boolean),
           reason,
-          apiKey: savedKey,
         }),
       });
       if (!res.ok) throw new Error("Không thể phân tích ảnh");

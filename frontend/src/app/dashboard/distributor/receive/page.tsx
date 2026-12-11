@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { DistributorPageHeader, ShipmentStatusBadge, shipmentTemperature } from "@/components/distributor/distributor-ui";
+import { DeliveryProofPicker } from "@/components/distributor/DeliveryProofPicker";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
 import type { DistributorShipment, ShipmentReceipt } from "@/features/distributor/types";
 import { getApiErrorMessage } from "@/lib/api";
@@ -44,6 +45,7 @@ export default function DistributorReceivePage() {
   const [receiverName, setReceiverName] = useState(user?.name ?? "");
   const [receiverPhone, setReceiverPhone] = useState(user?.phone ?? "");
   const [note, setNote] = useState("");
+  const [proofPhotoUrl, setProofPhotoUrl] = useState<string | undefined>(undefined);
   const [isReceiving, setIsReceiving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -258,6 +260,7 @@ export default function DistributorReceivePage() {
       receiverPhone: receiverPhone.trim() || undefined,
       note: note.trim() || undefined,
       qrValue: qrValue || `AGRITRACE-${selectedShipment.shipmentCode}`,
+      proofPhotoUrl,
       receivedAt: new Date().toISOString(),
     };
 
@@ -300,6 +303,13 @@ export default function DistributorReceivePage() {
             {selectedShipment ? <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 text-xs"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-mono font-bold text-amber-900">{selectedShipment.shipmentCode}</p><p className="font-semibold text-gray-900 mt-1">{selectedShipment.productSummary}</p></div><ShipmentStatusBadge status={selectedShipment.status} /></div><div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-gray-600"><p>Điểm giao: <strong className="text-gray-800">{selectedShipment.destination}</strong></p><p>Tài xế: <strong className="text-gray-800">{selectedShipment.driverName}</strong></p><p>Lô: <strong className="font-mono text-gray-800">{selectedShipment.lotCode || "—"}</strong></p><p>Nhiệt độ hiện tại: <strong className="text-blue-700">{shipmentTemperature(selectedShipment)}</strong></p></div><Link href={`/dashboard/distributor/shipments/${encodeURIComponent(selectedShipment.shipmentCode)}`} className="inline-block mt-3 text-[11px] font-bold text-amber-700 hover:underline">Xem hành trình trước khi nhận →</Link></div> : <div className="rounded-xl border border-dashed border-gray-200 p-5 text-center text-xs text-gray-500">Chưa có chuyến nào được chọn.</div>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><Input label="Người tiếp nhận *" value={receiverName} onChange={setReceiverName} placeholder="Họ và tên người nhận" required /><Input label="Số điện thoại *" value={receiverPhone} onChange={setReceiverPhone} placeholder="09xx xxx xxx" required type="tel" /></div>
             <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">Ghi chú biên nhận</span><textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} placeholder="Ví dụ: Nhận đủ hàng, bao bì nguyên vẹn, nhiệt độ đạt yêu cầu." className="field h-auto py-2 resize-y" /></label>
+            <DeliveryProofPicker
+              value={proofPhotoUrl}
+              onChange={setProofPhotoUrl}
+              accent="emerald"
+              label="Ảnh bàn giao thực tế (tùy chọn · tự nén nhỏ)"
+              disabled={isReceiving || !selectedShipment}
+            />
             <button disabled={isReceiving || !selectedShipment} className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"><CheckCircle2 size={15} />{isReceiving ? "Đang xác nhận..." : "Xác nhận tiếp nhận hàng"}</button>
           </form>
         </section>

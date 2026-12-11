@@ -206,8 +206,7 @@ public class DistributorShipmentService {
     public List<TrackingEventResponse> tracking(String shipmentCode, String actorEmail, boolean isAdmin) {
         Shipment shipment = findVisibleShipment(shipmentCode, actorEmail, isAdmin);
         return trackingEventRepository.findByShipmentIdOrderByEventTimeDesc(shipment.getId()).stream()
-                .map(event -> new TrackingEventResponse(event.getId(), event.getLocation(), event.getTemperatureC(), event.getHumidityPercent(),
-                        event.getLatitude(), event.getLongitude(), event.getAccuracyMeters(), event.getStatus(), event.getNote(), event.getEventTime()))
+                .map(this::toTrackingEventResponse)
                 .toList();
     }
 
@@ -339,8 +338,9 @@ public class DistributorShipmentService {
         Shipment shipment = lockVisibleShipment(shipmentCode, actorEmail, isAdmin);
         String status = normalizeStatus(request.status());
         if ("RECEIVED".equals(status)) throw new IllegalArgumentException("Chỉ có thể xác nhận đã tiếp nhận bằng quét QR bàn giao");
+        String proofPhotoUrl = sanitizeProofPhotoUrl(request.proofPhotoUrl());
         validateStatusChange(shipment, status);
-        synchronizeOrderStatuses(shipment, status);
+        synchronizeOrderStatuses(shipment, status, proofPhotoUrl);
         Instant now = Instant.now();
         shipment.setStatus(status);
         if ("IN_TRANSIT".equals(status) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
@@ -349,7 +349,7 @@ public class DistributorShipmentService {
         if (actualArrival != null) shipment.setActualArrival(actualArrival);
         if (("DELIVERED".equals(status) || "RECEIVED".equals(status)) && shipment.getActualArrival() == null) shipment.setActualArrival(now);
         recordEvent(shipment, Optional.ofNullable(optionalText(request.location())).orElse(shipment.getDestination()), request.temperatureC(), request.humidityPercent(),
-                request.latitude(), request.longitude(), request.accuracyMeters(), status, optionalText(request.note()), now);
+                request.latitude(), request.longitude(), request.accuracyMeters(), status, optionalText(request.note()), proofPhotoUrl, now);
         notifyStatusChange(shipment, status, isAdmin);
         publishLotSync(shipment, status, Optional.ofNullable(optionalText(request.location())).orElse(shipment.getDestination()),
                 request.temperatureC(), request.humidityPercent(), optionalText(request.note()), actorEmail);
@@ -364,16 +364,19 @@ public class DistributorShipmentService {
             throw new IllegalArgumentException("Tọa độ giả lập không được ghi vào hành trình thật.");
         String suppliedStatus = optionalText(request.status());
         String eventStatus = suppliedStatus == null ? shipment.getStatus() : normalizeTrackingOrShipmentStatus(suppliedStatus);
+        String proofPhotoUrl = sanitizeProofPhotoUrl(request.proofPhotoUrl());
         Instant now = Instant.now();
         boolean lifecycleChanged = false;
         if (suppliedStatus != null && VALID_STATUSES.contains(eventStatus)) {
             if ("RECEIVED".equals(eventStatus)) throw new IllegalArgumentException("Chỉ có thể xác nhận đã tiếp nhận bằng quét QR bàn giao");
             if (!Objects.equals(shipment.getStatus(), eventStatus)) {
                 validateStatusChange(shipment, eventStatus);
-                synchronizeOrderStatuses(shipment, eventStatus);
+                synchronizeOrderStatuses(shipment, eventStatus, proofPhotoUrl);
                 shipment.setStatus(eventStatus);
                 lifecycleChanged = true;
                 if ("IN_TRANSIT".equals(eventStatus) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
+            } else if ("DELIVERED".equals(eventStatus) && proofPhotoUrl != null) {
+                synchronizeOrderStatuses(shipment, eventStatus, proofPhotoUrl);
             }
         }
         Optional<ShipmentTrackingEvent> duplicateGpsEvent = lifecycleChanged
@@ -392,7 +395,7 @@ public class DistributorShipmentService {
         if (request.temperatureC() != null) shipment.setTemperatureC(request.temperatureC());
         if (("DELIVERED".equals(eventStatus) || "RECEIVED".equals(eventStatus)) && shipment.getActualArrival() == null) shipment.setActualArrival(now);
         recordEvent(shipment, request.location().trim(), request.temperatureC(), request.humidityPercent(),
-                request.latitude(), request.longitude(), request.accuracyMeters(), eventStatus, optionalText(request.note()), now);
+                request.latitude(), request.longitude(), request.accuracyMeters(), eventStatus, optionalText(request.note()), proofPhotoUrl, now);
         if ("INCIDENT".equals(eventStatus) && !isAdmin) {
             notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED,
                     "Distributor báo sự cố", "Chuyến " + shipment.getShipmentCode() + ": " + Optional.ofNullable(optionalText(request.note())).orElse("Cần kiểm tra ngay."), shipment.getShipmentCode());
@@ -443,7 +446,8 @@ public class DistributorShipmentService {
                 && optionalText(shipment.getLotCode()) != null && !linked(shipment, WarehouseDocument.Type.OUTBOUND)))
             throw new ConflictException("Chuyến chở hàng về kho phải được kho đích xác nhận bằng phiếu nhập.");
         assertStatusTransition(shipment.getStatus(), "RECEIVED");
-        synchronizeOrderStatuses(shipment, "RECEIVED");
+        String proofPhotoUrl = sanitizeProofPhotoUrl(request.proofPhotoUrl());
+        synchronizeOrderStatuses(shipment, "RECEIVED", proofPhotoUrl);
         Instant receivedAt = parseInstant(request.receivedAt());
         if (receivedAt == null) receivedAt = Instant.now();
         ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
@@ -452,13 +456,15 @@ public class DistributorShipmentService {
         receipt.setReceiverPhone(optionalText(request.receiverPhone()));
         receipt.setNote(optionalText(request.note()));
         receipt.setQrValue(optionalText(request.qrValue()));
+        if (proofPhotoUrl != null) receipt.setProofPhotoUrl(proofPhotoUrl);
         receipt.setReceivedAt(receivedAt);
         shipmentReceiptRepository.save(receipt);
 
         shipment.setStatus("RECEIVED");
         if (shipment.getActualArrival() == null) shipment.setActualArrival(receivedAt);
         recordEvent(shipment, shipment.getDestination(), shipment.getTemperatureC(), null, null, null, null, "RECEIVED",
-                "Tiếp nhận QR bởi " + receipt.getReceiverName() + (receipt.getNote() == null ? "" : ": " + receipt.getNote()), receivedAt);
+                "Tiếp nhận QR bởi " + receipt.getReceiverName() + (receipt.getNote() == null ? "" : ": " + receipt.getNote()),
+                Optional.ofNullable(proofPhotoUrl).orElse(receipt.getProofPhotoUrl()), receivedAt);
         if (!isAdmin) {
             notificationService.notifyAdmins(DistributorNotificationType.QR_RECEIVED,
                     "Chuyến hàng đã được tiếp nhận", "Chuyến " + shipment.getShipmentCode() + " đã có biên nhận QR.", shipment.getShipmentCode());
@@ -531,6 +537,12 @@ public class DistributorShipmentService {
 
     private ShipmentTrackingEvent recordEvent(Shipment shipment, String location, Double temperatureC, Double humidityPercent,
                                                Double latitude, Double longitude, Double accuracyMeters, String status, String note, Instant eventTime) {
+        return recordEvent(shipment, location, temperatureC, humidityPercent, latitude, longitude, accuracyMeters, status, note, null, eventTime);
+    }
+
+    private ShipmentTrackingEvent recordEvent(Shipment shipment, String location, Double temperatureC, Double humidityPercent,
+                                               Double latitude, Double longitude, Double accuracyMeters, String status, String note,
+                                               String proofPhotoUrl, Instant eventTime) {
         return trackingEventRepository.save(ShipmentTrackingEvent.builder()
                 .shipment(shipment)
                 .location(location)
@@ -541,6 +553,7 @@ public class DistributorShipmentService {
                 .accuracyMeters(accuracyMeters)
                 .status(status)
                 .note(note)
+                .proofPhotoUrl(proofPhotoUrl)
                 .eventTime(eventTime)
                 .build());
     }
@@ -560,6 +573,10 @@ public class DistributorShipmentService {
     }
 
     private void synchronizeOrderStatuses(Shipment shipment, String shipmentStatus) {
+        synchronizeOrderStatuses(shipment, shipmentStatus, null);
+    }
+
+    private void synchronizeOrderStatuses(Shipment shipment, String shipmentStatus, String proofPhotoUrl) {
         if (!Set.of("IN_TRANSIT", "DELIVERED", "RECEIVED").contains(shipmentStatus)) return;
         var linked = lockedOrders(shipment);
         if (linked.size() != splitCodes(shipment.getOrderCodes()).size())
@@ -569,8 +586,14 @@ public class DistributorShipmentService {
         boolean canStart = linked.isEmpty();
         for (Order order : linked) {
             String current = OrderStatusRules.normalize(order.getStatus());
-            if (Set.of("CANCELLED", "CANCELED", "REFUNDED", "DELIVERED", "COMPLETED").contains(current))
+            if (Set.of("CANCELLED", "CANCELED", "REFUNDED").contains(current))
                 continue;
+            if (Set.of("DELIVERED", "COMPLETED").contains(current)) {
+                if (!starting && proofPhotoUrl != null && !warehouseOrders.hasUndeliveredWarehousePortions(order.getId(), shipment.getId())) {
+                    order.setDeliveryProofPhotoUrl(proofPhotoUrl);
+                }
+                continue;
+            }
             if (starting) {
                 if ((PayOSService.isPayos(order) && !PayOSService.isVerifiedPayos(order))
                         || (!OrderStatusRules.canTransition(current, next)
@@ -588,16 +611,27 @@ public class DistributorShipmentService {
                     order.setStatus("SHIPPING");
                 } else {
                     order.setStatus(next);
+                    if (proofPhotoUrl != null) {
+                        order.setDeliveryProofPhotoUrl(proofPhotoUrl);
+                    }
                     if (order.getPaidAt() == null) {
                         order.setPaidAt(LocalDateTime.now());
                     }
+                    if (order.getPaymentRef() == null && "COD".equalsIgnoreCase(order.getPaymentMethod())) {
+                        order.setPaymentRef("COD-PAID-" + order.getOrderCode());
+                    }
                     if (loyaltyService != null) {
-                        loyaltyService.awardOrderPoints(
-                                order.getUserEmail(),
-                                order.getTotal() != null ? order.getTotal() : 0L,
-                                order.getOrderCode(),
-                                order.getPointsAwarded() != null && order.getPointsAwarded() > 0 ? order.getPointsAwarded() : 20
-                        );
+                        int basePts = order.getPointsAwarded() != null && order.getPointsAwarded() > 0
+                                ? order.getPointsAwarded()
+                                : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());
+                        if (basePts > 0) {
+                            loyaltyService.awardOrderPoints(
+                                    order.getUserEmail(),
+                                    order.getTotal() != null ? order.getTotal() : 0L,
+                                    order.getOrderCode(),
+                                    basePts
+                            );
+                        }
                     }
                 }
             }
@@ -701,11 +735,11 @@ public class DistributorShipmentService {
             if (preparation.containsKey(code)) shipmentPreparation.put(code, preparation.get(code));
         }
         List<TrackingEventResponse> trackingEvents = trackingEventRepository.findByShipmentIdOrderByEventTimeAsc(shipment.getId()).stream()
-                .map(event -> new TrackingEventResponse(event.getId(), event.getLocation(), event.getTemperatureC(), event.getHumidityPercent(),
-                        event.getLatitude(), event.getLongitude(), event.getAccuracyMeters(), event.getStatus(), event.getNote(), event.getEventTime()))
+                .map(this::toTrackingEventResponse)
                 .toList();
         ShipmentReceiptResponse receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
-                .map(item -> new ShipmentReceiptResponse(item.getReceiverName(), item.getReceiverPhone(), item.getNote(), item.getQrValue(), item.getReceivedAt()))
+                .map(item -> new ShipmentReceiptResponse(item.getReceiverName(), item.getReceiverPhone(), item.getNote(),
+                        item.getQrValue(), item.getReceivedAt(), item.getProofPhotoUrl()))
                 .orElse(null);
         return new ShipmentResponse(
                 shipment.getId(), shipment.getShipmentCode(), orderCodes, shipment.getDriverName(), shipment.getDriverPhone(),
@@ -814,6 +848,31 @@ public class DistributorShipmentService {
                 }
             }
         }
+    }
+
+    private TrackingEventResponse toTrackingEventResponse(ShipmentTrackingEvent event) {
+        return new TrackingEventResponse(
+                event.getId(),
+                event.getLocation(),
+                event.getTemperatureC(),
+                event.getHumidityPercent(),
+                event.getLatitude(),
+                event.getLongitude(),
+                event.getAccuracyMeters(),
+                event.getStatus(),
+                event.getNote(),
+                event.getEventTime(),
+                event.getProofPhotoUrl()
+        );
+    }
+
+    private String sanitizeProofPhotoUrl(String raw) {
+        String cleaned = optionalText(raw);
+        if (cleaned == null) return null;
+        if (!ShipmentValidation.isValidProofPhotoUrlOrDataUri(cleaned)) {
+            throw new IllegalArgumentException("Ảnh chứng minh giao hàng không hợp lệ hoặc vượt quá giới hạn dung lượng nén.");
+        }
+        return cleaned;
     }
 
     private String optionalText(String value) {

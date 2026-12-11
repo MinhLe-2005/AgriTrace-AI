@@ -39,6 +39,9 @@ public class ShipmentTrackingEvent {
     @Column(columnDefinition = "TEXT")
     private String note;
 
+    @Column(columnDefinition = "TEXT")
+    private String proofPhotoUrl;
+
     @Column(nullable = false)
     private Instant eventTime;
 }

@@ -71,7 +71,7 @@ public class DistributorQrService {
             throw new IllegalArgumentException("QR chưa được gắn với chuyến vận chuyển hoặc thiếu shipmentCode");
         }
         return distributorShipmentService.receive(shipmentCode, new ReceiveShipmentRequest(
-                request.receiverName(), request.receiverPhone(), request.note(), qrValue, request.receivedAt()
+                request.receiverName(), request.receiverPhone(), request.note(), qrValue, request.receivedAt(), request.proofPhotoUrl()
         ), actorEmail, isAdmin);
     }
 

@@ -29,7 +29,6 @@ import {
   Star,
   Store,
   Ticket,
-  TrendingUp,
   Truck,
   Users,
   Warehouse,
@@ -70,8 +69,6 @@ const farmerNavigation: NavItem[] = [
   { href: "/dashboard/farmer", label: "Quản Lý Nông Trại", icon: Leaf },
   { href: "/dashboard/farmer?tab=messages", label: "Hộp Thư & Khiếu Nại", icon: MessageSquare },
   { href: "/dashboard/farmer?tab=reviews", label: "Đánh Giá Khách Hàng", icon: Star },
-  { href: "/dashboard/farmer?tab=seasons", label: "Mùa Vụ Canh Tác", icon: CalendarRange },
-  { href: "/dashboard/farmer?tab=forecast", label: "AI Dự Báo Nhu Cầu", icon: TrendingUp },
   { href: "/traceability", label: "Cấp Mã QR Lô Hàng", icon: QrCode },
   { href: "/products", label: "Xem Gian Hàng", icon: Store },
 ];
@@ -109,6 +106,7 @@ const adminNavigation: NavItem[] = [
   { href: "/dashboard/warehouse?tab=network", label: "Mạng Lưới Kho & Khu Vực", icon: Warehouse, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/distributor/messages", label: "Hộp Thư Điều Phối Xe", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=messages", label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, group: "Vận hành & Khách hàng" },
+  { href: "/dashboard/admin?tab=transport-messages", label: "Trao Đổi Vận Chuyển", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=loyalty", label: "Quản Lý Hội Viên AgriClub", icon: Crown, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=events", label: "Quản Lý Sự Kiện & Mùa Vụ", icon: CalendarRange, group: "Marketing & Nội dung" },
   { href: "/dashboard/admin?tab=vouchers", label: "Quản Lý Voucher & Ưu Đãi", icon: Ticket, group: "Marketing & Nội dung" },
@@ -168,7 +166,7 @@ function SidebarNavItems({
               (!currentTab ||
                 (pathname !== "/dashboard/admin" &&
                   pathname !== "/dashboard/warehouse" &&
-                  !(pathname === "/dashboard/farmer" && ["messages", "reviews", "seasons", "forecast"].includes(currentTab))));
+                  !(pathname === "/dashboard/farmer" && ["messages", "reviews"].includes(currentTab))));
         const Icon = item.icon;
         const showGroup = item.group && item.group !== navItems[index - 1]?.group;
         return (
