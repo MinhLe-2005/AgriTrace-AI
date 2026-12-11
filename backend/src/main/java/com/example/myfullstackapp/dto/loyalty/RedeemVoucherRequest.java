@@ -1,7 +1,6 @@
 package com.example.myfullstackapp.dto.loyalty;
 
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -13,13 +12,14 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class RedeemVoucherRequest {
 
-    @Min(value = 10, message = "Số điểm đổi tối thiểu là 10 điểm")
-    private int pointsCost;
+    private Long rewardId;
 
-    @NotBlank(message = "Loại voucher không được để trống")
-    private String voucherType; // DISCOUNT10, FREESHIP, DISCOUNT30, DISCOUNT50
+    private Integer pointsCost;
 
-    @NotBlank(message = "Tiêu đề voucher không được để trống")
+    @Size(max = 32)
+    private String voucherType;
+
+    @Size(max = 150)
     private String title;
 
     private String userEmail;

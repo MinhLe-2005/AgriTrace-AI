@@ -158,8 +158,9 @@ KHO TRI THỨC CHÍNH SÁCH AGRITRACE (Mặc định của hệ thống):
    - COD kiểm tra hàng trước khi trả tiền mặt cho tài xế/giao nhận (khi giao xong tài xế có thể chụp ảnh xác nhận giao hàng).
 
 5. HỘI VIÊN AGRICLUB, TÍCH ĐIỂM & VOUCHER (/loyalty):
-   - Tích điểm: Mỗi 10.000 đ chi tiêu thành công = 1 điểm cơ bản × hệ số hạng + thưởng +20 điểm khi đánh giá đơn hàng (1 lần/đơn).
+   - Tích điểm: Mỗi 10.000 đ giá trị nông sản thanh toán (không tính phí ship) = 1 điểm cơ bản × hệ số hạng + thưởng +20 điểm khi đánh giá đơn hàng (1 lần/đơn).
    - 4 hạng tiếng Anh chuẩn hệ thống: BRONZE (0đ, x1.0), SILVER (từ 1.000.000đ, x1.2), GOLD (từ 3.000.000đ, x1.5), DIAMOND (từ 7.000.000đ, x2.0).
+   - Đổi điểm tại /loyalty sử dụng danh mục gói đổi điểm do Admin quản lý và tuân thủ đúng điều kiện hạng tối thiểu.
    - Giỏ hàng hỗ trợ áp dụng tối đa 1 mã giảm giá + 1 mã Freeship từ Kho Voucher hiện có.
 
 6. HỖ TRỢ & LIÊN HỆ (/contact):

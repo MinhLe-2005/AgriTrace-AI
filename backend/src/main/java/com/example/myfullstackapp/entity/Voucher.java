@@ -43,6 +43,11 @@ public class Voucher {
     @Column(name = "owner_email", length = 254)
     private String ownerEmail;
 
+    /** Hạng hội viên tối thiểu để lưu/dùng voucher: BRONZE, SILVER, GOLD, DIAMOND. */
+    @Column(name = "min_tier", length = 20)
+    @Builder.Default
+    private String minTier = "BRONZE";
+
     @Builder.Default
     private Boolean active = true;
 }

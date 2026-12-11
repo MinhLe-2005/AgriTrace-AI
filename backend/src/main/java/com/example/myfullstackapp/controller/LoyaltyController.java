@@ -3,8 +3,10 @@ package com.example.myfullstackapp.controller;
 import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.loyalty.AdminBonusPointsRequest;
 import com.example.myfullstackapp.dto.loyalty.LoyaltyProfileResponse;
+import com.example.myfullstackapp.dto.loyalty.LoyaltyRewardRequest;
 import com.example.myfullstackapp.dto.loyalty.RedeemVoucherRequest;
 import com.example.myfullstackapp.entity.LoyaltyMembership;
+import com.example.myfullstackapp.entity.LoyaltyReward;
 import com.example.myfullstackapp.entity.LoyaltyTransaction;
 import com.example.myfullstackapp.entity.Voucher;
 import com.example.myfullstackapp.service.LoyaltyService;
@@ -113,6 +115,11 @@ public class LoyaltyController {
         return ApiResponse.ok("Lấy thông tin hội viên thành công", resp);
     }
 
+    @GetMapping("/rewards")
+    public ApiResponse<List<LoyaltyReward>> getPublicRewards() {
+        return ApiResponse.ok("Danh sách gói đổi điểm đang mở", loyaltyService.getPublicRewards());
+    }
+
     @PostMapping("/redeem")
     public ApiResponse<Voucher> redeemVoucher(
             @Valid @RequestBody RedeemVoucherRequest req,
@@ -121,7 +128,7 @@ public class LoyaltyController {
         // Chỉ đổi điểm cho chính tài khoản đang đăng nhập (admin được chỉ định email khác)
         String email = resolveEmail(req.getUserEmail(), authentication);
 
-        Voucher voucher = loyaltyService.redeemVoucher(email, req.getPointsCost(), req.getVoucherType(), req.getTitle());
+        Voucher voucher = loyaltyService.redeemReward(email, req.getRewardId(), req.getVoucherType());
         return ApiResponse.ok("Đổi voucher thành công! Mã ưu đãi của bạn: " + voucher.getCode(), voucher);
     }
 
@@ -167,5 +174,39 @@ public class LoyaltyController {
     public ApiResponse<String> adminAddBonus(@Valid @RequestBody AdminBonusPointsRequest req) {
         loyaltyService.adminAddBonusPoints(req.getUserId(), req.getPoints(), req.getReason());
         return ApiResponse.ok("Cập nhật điểm thưởng thành công", (req.getPoints() > 0 ? "Đã cộng " : "Đã trừ ") + Math.abs(req.getPoints()) + " điểm");
+    }
+
+    @GetMapping("/admin/rewards")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<List<LoyaltyReward>> getAdminRewards() {
+        return ApiResponse.ok("Danh sách gói đổi điểm (Admin)", loyaltyService.getAdminRewards());
+    }
+
+    @PostMapping("/admin/rewards")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<LoyaltyReward> createReward(@Valid @RequestBody LoyaltyRewardRequest req) {
+        LoyaltyReward created = loyaltyService.createReward(req);
+        return ApiResponse.ok("Tạo gói đổi điểm [" + created.getTitle() + "] thành công", created);
+    }
+
+    @PutMapping("/admin/rewards/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<LoyaltyReward> updateReward(@PathVariable Long id, @Valid @RequestBody LoyaltyRewardRequest req) {
+        LoyaltyReward updated = loyaltyService.updateReward(id, req);
+        return ApiResponse.ok("Cập nhật gói đổi điểm thành công", updated);
+    }
+
+    @PatchMapping("/admin/rewards/{id}/toggle")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<LoyaltyReward> toggleReward(@PathVariable Long id) {
+        LoyaltyReward updated = loyaltyService.toggleReward(id);
+        return ApiResponse.ok(Boolean.TRUE.equals(updated.getActive()) ? "Đã mở lại gói đổi điểm" : "Đã tạm dừng gói đổi điểm", updated);
+    }
+
+    @DeleteMapping("/admin/rewards/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Void> deleteReward(@PathVariable Long id) {
+        loyaltyService.deleteReward(id);
+        return ApiResponse.ok("Đã xóa gói đổi điểm", null);
     }
 }

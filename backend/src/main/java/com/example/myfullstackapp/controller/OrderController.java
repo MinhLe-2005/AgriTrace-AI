@@ -192,7 +192,7 @@ public class OrderController {
         long total = (req.getTotal() != null && req.getTotal() > 0L)
                 ? req.getTotal()
                 : Math.max(0L, subtotal + shippingFee - discount);
-        int points = Math.max(1, (int) (total / 10000L)); // 1 điểm cho mỗi 10.000đ
+        int points = com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(total, shippingFee);
 
         Order order = Order.builder()
                 .orderCode(orderCode)
@@ -259,12 +259,17 @@ public class OrderController {
         // For PENDING_PAYMENT (VietQR) points are awarded upon payment confirmation;
         // For COD points are awarded upon successful delivery & payment confirmation.
         if ("PAID".equalsIgnoreCase(saved.getStatus())) {
-            loyaltyService.awardOrderPoints(
-                    email,
-                    saved.getTotal() != null ? saved.getTotal() : 0L,
-                    saved.getOrderCode(),
-                    saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0 ? saved.getPointsAwarded() : 20
-            );
+            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
+                    ? saved.getPointsAwarded()
+                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            if (basePts > 0) {
+                loyaltyService.awardOrderPoints(
+                        email,
+                        saved.getTotal() != null ? saved.getTotal() : 0L,
+                        saved.getOrderCode(),
+                        basePts
+                );
+            }
         }
 
         return ResponseEntity.ok(saved);
@@ -376,12 +381,17 @@ public class OrderController {
         }
         if ("PAID".equals(newStatus) || "DELIVERED".equals(newStatus)
                 || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
-            loyaltyService.awardOrderPoints(
-                    saved.getUserEmail(),
-                    saved.getTotal() != null ? saved.getTotal() : 0L,
-                    saved.getOrderCode(),
-                    saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0 ? saved.getPointsAwarded() : 20
-            );
+            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
+                    ? saved.getPointsAwarded()
+                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            if (basePts > 0) {
+                loyaltyService.awardOrderPoints(
+                        saved.getUserEmail(),
+                        saved.getTotal() != null ? saved.getTotal() : 0L,
+                        saved.getOrderCode(),
+                        basePts
+                );
+            }
         }
         return ApiResponse.ok("Cập nhật trạng thái đơn hàng thành công", saved);
     }

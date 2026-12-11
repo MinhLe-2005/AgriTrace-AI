@@ -47,6 +47,7 @@ export type ApiVoucher = {
   badgeColor: string;
   discount: string;
   minOrder: string;
+  minTier?: string;
   exp: string;
   ownerEmail?: string | null;
   active: boolean;

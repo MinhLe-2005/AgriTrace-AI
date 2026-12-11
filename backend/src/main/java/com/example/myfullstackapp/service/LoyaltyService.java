@@ -1,11 +1,15 @@
 package com.example.myfullstackapp.service;
 
+import com.example.myfullstackapp.dto.loyalty.LoyaltyRewardRequest;
 import com.example.myfullstackapp.entity.LoyaltyMembership;
+import com.example.myfullstackapp.entity.LoyaltyReward;
 import com.example.myfullstackapp.entity.LoyaltyTransaction;
 import com.example.myfullstackapp.entity.User;
 import com.example.myfullstackapp.entity.UserVoucher;
 import com.example.myfullstackapp.entity.Voucher;
+import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.repository.LoyaltyMembershipRepository;
+import com.example.myfullstackapp.repository.LoyaltyRewardRepository;
 import com.example.myfullstackapp.repository.LoyaltyTransactionRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import com.example.myfullstackapp.repository.UserVoucherRepository;
@@ -31,6 +35,7 @@ public class LoyaltyService {
     private final UserRepository userRepository;
     private final VoucherRepository voucherRepository;
     private final UserVoucherRepository userVoucherRepository;
+    private final LoyaltyRewardRepository loyaltyRewardRepository;
 
     private static final BigDecimal TIER_SILVER_THRESHOLD = BigDecimal.valueOf(1_000_000);
     private static final BigDecimal TIER_GOLD_THRESHOLD = BigDecimal.valueOf(3_000_000);
@@ -200,73 +205,244 @@ public class LoyaltyService {
         }
     }
 
+    public static String normalizeTier(String tier) {
+        if (tier == null || tier.isBlank()) return "BRONZE";
+        return switch (tier.trim().toUpperCase(Locale.ROOT)) {
+            case "SILVER", "BẠC", "BAC" -> "SILVER";
+            case "GOLD", "VÀNG", "VANG" -> "GOLD";
+            case "DIAMOND", "KIM CƯƠNG", "KIM CUONG" -> "DIAMOND";
+            default -> "BRONZE";
+        };
+    }
+
+    public static int tierRank(String tier) {
+        return switch (normalizeTier(tier)) {
+            case "SILVER" -> 2;
+            case "GOLD" -> 3;
+            case "DIAMOND" -> 4;
+            default -> 1;
+        };
+    }
+
+    public static boolean meetsTier(String userTier, String requiredMinTier) {
+        return tierRank(userTier) >= tierRank(requiredMinTier);
+    }
+
+    public static String tierLabel(String tier) {
+        return switch (normalizeTier(tier)) {
+            case "SILVER" -> "SILVER (Bạc)";
+            case "GOLD" -> "GOLD (Vàng)";
+            case "DIAMOND" -> "DIAMOND (Kim Cương)";
+            default -> "BRONZE (Đồng)";
+        };
+    }
+
+    /** Tính điểm cơ bản theo giá trị tiền hàng thực trả (không tính phí giao hàng): 10.000 đ = 1 điểm. */
+    public static int computeBasePointsFromOrder(Long total, Long shippingFee) {
+        long safeTotal = total != null ? total : 0L;
+        long safeShip = shippingFee != null ? shippingFee : 0L;
+        long eligibleProductAmount = Math.max(0L, safeTotal - safeShip);
+        if (eligibleProductAmount <= 0L) return 0;
+        return Math.max(1, (int) (eligibleProductAmount / 10000L));
+    }
+
+    public static void validateDiscountFormat(String discount) {
+        if (discount == null || discount.isBlank()) {
+            throw new IllegalArgumentException("Mức giảm không được để trống");
+        }
+        String d = discount.trim();
+        if (d.endsWith("%")) {
+            try {
+                double pct = Double.parseDouble(d.replace("%", "").trim());
+                if (pct > 0 && pct <= 100) return;
+            } catch (NumberFormatException ignored) {
+                // fall through
+            }
+            throw new IllegalArgumentException("Mức giảm phần trăm phải trong khoảng 1-100%");
+        }
+        String digits = d.replaceAll("[^0-9]", "");
+        if (digits.isEmpty() || Long.parseLong(digits) <= 0) {
+            throw new IllegalArgumentException("Mức giảm phải là phần trăm (VD: 10%) hoặc số tiền dương (VD: 20000)");
+        }
+    }
+
+    public List<LoyaltyReward> getPublicRewards() {
+        return loyaltyRewardRepository.findByActiveTrueOrderByPointsCostAsc();
+    }
+
+    public List<LoyaltyReward> getAdminRewards() {
+        return loyaltyRewardRepository.findAllByOrderByPointsCostAsc();
+    }
+
     @Transactional
-    public Voucher redeemVoucher(String email, int requestedCost, String voucherType, String title) {
+    public LoyaltyReward createReward(LoyaltyRewardRequest req) {
+        String prefix = normalizeCodePrefix(req.getCodePrefix());
+        if (loyaltyRewardRepository.existsByCodePrefixIgnoreCase(prefix)) {
+            throw new ConflictException("Tiền tố mã gói đổi điểm [" + prefix + "] đã tồn tại");
+        }
+        validateDiscountFormat(req.getDiscount());
+        String rewardType = "FREESHIP".equalsIgnoreCase(req.getRewardType()) ? "FREESHIP" : "DISCOUNT";
+
+        LoyaltyReward reward = LoyaltyReward.builder()
+                .codePrefix(prefix)
+                .title(req.getTitle().trim())
+                .description(req.getDescription() != null ? req.getDescription().trim() : "")
+                .tag(req.getTag() != null && !req.getTag().isBlank() ? req.getTag().trim() : "Đổi điểm")
+                .pointsCost(req.getPointsCost())
+                .discount(req.getDiscount().trim())
+                .minOrder(normalizeMinOrder(req.getMinOrder()))
+                .minTier(normalizeTier(req.getMinTier()))
+                .validDays(req.getValidDays() != null ? req.getValidDays() : 30)
+                .rewardType(rewardType)
+                .active(req.getActive() == null || req.getActive())
+                .createdAt(LocalDateTime.now())
+                .updatedAt(LocalDateTime.now())
+                .build();
+        return loyaltyRewardRepository.save(reward);
+    }
+
+    @Transactional
+    public LoyaltyReward updateReward(Long id, LoyaltyRewardRequest req) {
+        LoyaltyReward existing = loyaltyRewardRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy gói đổi điểm ID: " + id));
+        String prefix = normalizeCodePrefix(req.getCodePrefix());
+        loyaltyRewardRepository.findByCodePrefixIgnoreCase(prefix)
+                .filter(other -> !other.getId().equals(id))
+                .ifPresent(other -> {
+                    throw new ConflictException("Tiền tố mã gói đổi điểm [" + prefix + "] đã tồn tại");
+                });
+        validateDiscountFormat(req.getDiscount());
+
+        existing.setCodePrefix(prefix);
+        existing.setTitle(req.getTitle().trim());
+        existing.setDescription(req.getDescription() != null ? req.getDescription().trim() : "");
+        existing.setTag(req.getTag() != null && !req.getTag().isBlank() ? req.getTag().trim() : "Đổi điểm");
+        existing.setPointsCost(req.getPointsCost());
+        existing.setDiscount(req.getDiscount().trim());
+        existing.setMinOrder(normalizeMinOrder(req.getMinOrder()));
+        existing.setMinTier(normalizeTier(req.getMinTier()));
+        existing.setValidDays(req.getValidDays() != null ? req.getValidDays() : 30);
+        existing.setRewardType("FREESHIP".equalsIgnoreCase(req.getRewardType()) ? "FREESHIP" : "DISCOUNT");
+        if (req.getActive() != null) {
+            existing.setActive(req.getActive());
+        }
+        existing.setUpdatedAt(LocalDateTime.now());
+        return loyaltyRewardRepository.save(existing);
+    }
+
+    @Transactional
+    public LoyaltyReward toggleReward(Long id) {
+        LoyaltyReward reward = loyaltyRewardRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy gói đổi điểm ID: " + id));
+        reward.setActive(!Boolean.TRUE.equals(reward.getActive()));
+        reward.setUpdatedAt(LocalDateTime.now());
+        return loyaltyRewardRepository.save(reward);
+    }
+
+    @Transactional
+    public void deleteReward(Long id) {
+        if (!loyaltyRewardRepository.existsById(id)) {
+            throw new IllegalArgumentException("Không tìm thấy gói đổi điểm ID: " + id);
+        }
+        loyaltyRewardRepository.deleteById(id);
+    }
+
+    private static String normalizeCodePrefix(String rawPrefix) {
+        String p = rawPrefix.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_-]", "");
+        if (p.isEmpty()) {
+            throw new IllegalArgumentException("Tiền tố mã không hợp lệ");
+        }
+        return (p.endsWith("-") || p.endsWith("_")) ? p : p + "-";
+    }
+
+    private static String normalizeMinOrder(String rawMinOrder) {
+        if (rawMinOrder == null || rawMinOrder.isBlank()) return "0";
+        String digits = rawMinOrder.replaceAll("[^0-9]", "");
+        return digits.isEmpty() ? "0" : digits;
+    }
+
+    private static String computeRewardBadge(String rewardType, String discount) {
+        if ("FREESHIP".equalsIgnoreCase(rewardType)) return "FREESHIP";
+        String d = discount.trim();
+        if (d.endsWith("%")) return "-" + d;
+        String digits = d.replaceAll("[^0-9]", "");
+        if (!digits.isEmpty()) {
+            long val = Long.parseLong(digits);
+            if (val >= 1000 && val % 1000 == 0) {
+                return "-" + (val / 1000) + "K";
+            }
+            return "-" + val + "đ";
+        }
+        return "-ƯU ĐÃI";
+    }
+
+    @Transactional
+    public Voucher redeemReward(String email, Long rewardId, String legacyVoucherType) {
         LoyaltyMembership membership = getOrCreateMembership(email);
         if (membership == null) {
             throw new IllegalArgumentException("Không tìm thấy thông tin hội viên của bạn.");
         }
 
-        String normType = voucherType != null ? voucherType.trim().toUpperCase(Locale.ROOT) : "DISCOUNT10";
-        int pointsCost = switch (normType) {
-            case "FREESHIP" -> 200;
-            case "DISCOUNT30" -> 280;
-            case "DISCOUNT50" -> 500;
-            case "DISCOUNT10" -> 100;
-            default -> Math.max(10, requestedCost);
-        };
+        LoyaltyReward reward;
+        if (rewardId != null) {
+            reward = loyaltyRewardRepository.findById(rewardId)
+                    .orElseThrow(() -> new IllegalArgumentException("Gói đổi điểm không tồn tại hoặc đã bị Admin gỡ bỏ."));
+        } else {
+            String legacyPrefix = switch (legacyVoucherType != null ? legacyVoucherType.trim().toUpperCase(Locale.ROOT) : "") {
+                case "FREESHIP" -> "FREESHIP-";
+                case "DISCOUNT30" -> "AGRI30K-";
+                case "DISCOUNT50" -> "VIPGOLD-";
+                case "DISCOUNT10" -> "AGRI10K-";
+                default -> throw new IllegalArgumentException("Vui lòng chọn gói đổi điểm hợp lệ từ danh sách hiện có.");
+            };
+            reward = loyaltyRewardRepository.findByCodePrefixIgnoreCase(legacyPrefix)
+                    .orElseThrow(() -> new IllegalArgumentException("Gói đổi điểm [" + legacyPrefix + "] hiện không còn mở."));
+        }
 
+        if (!Boolean.TRUE.equals(reward.getActive())) {
+            throw new IllegalArgumentException("Gói đổi điểm [" + reward.getTitle() + "] hiện đang tạm dừng.");
+        }
+
+        String userTier = normalizeTier(membership.getTier());
+        String requiredTier = normalizeTier(reward.getMinTier());
+        if (!meetsTier(userTier, requiredTier)) {
+            throw new IllegalArgumentException(String.format(
+                    "Gói \"%s\" chỉ dành cho hội viên từ %s trở lên (Hạng hiện tại của bạn: %s).",
+                    reward.getTitle(), tierLabel(requiredTier), tierLabel(userTier)
+            ));
+        }
+
+        int pointsCost = reward.getPointsCost();
         int currentPts = membership.getCurrentPoints() != null ? membership.getCurrentPoints() : 0;
         if (currentPts < pointsCost) {
-            throw new IllegalArgumentException(String.format("Bạn không đủ điểm! Cần %d điểm (Số dư hiện tại: %d điểm).",
-                    pointsCost, currentPts));
+            throw new IllegalArgumentException(String.format(
+                    "Bạn không đủ điểm! Cần %d điểm (Số dư hiện tại: %d điểm).",
+                    pointsCost, currentPts
+            ));
         }
 
         String ownerEmail = membership.getUser().getEmail().trim().toLowerCase(Locale.ROOT);
         membership.setCurrentPoints(currentPts - pointsCost);
         loyaltyMembershipRepository.save(membership);
 
-        String randomSuffix = UUID.randomUUID().toString().substring(0, 4).toUpperCase(Locale.ROOT);
-        String prefix = switch (normType) {
-            case "FREESHIP" -> "FREESHIP-";
-            case "DISCOUNT30" -> "AGRI30K-";
-            case "DISCOUNT50" -> "VIPGOLD-";
-            default -> "AGRI10K-";
-        };
-        String code = prefix + randomSuffix;
+        String code = reward.getCodePrefix() + UUID.randomUUID().toString().substring(0, 4).toUpperCase(Locale.ROOT);
+        while (voucherRepository.existsByCodeIgnoreCase(code)) {
+            code = reward.getCodePrefix() + UUID.randomUUID().toString().substring(0, 4).toUpperCase(Locale.ROOT);
+        }
 
-        String discount = switch (normType) {
-            case "FREESHIP" -> "25000";
-            case "DISCOUNT30" -> "30000";
-            case "DISCOUNT50" -> "50000";
-            default -> "10000";
-        };
-
-        String minOrder = switch (normType) {
-            case "FREESHIP" -> "100000";
-            case "DISCOUNT30" -> "150000";
-            case "DISCOUNT50" -> "200000";
-            default -> "0";
-        };
-
-        String badge = switch (normType) {
-            case "FREESHIP" -> "FREESHIP";
-            case "DISCOUNT30" -> "-30K";
-            case "DISCOUNT50" -> "-50K";
-            default -> "-10K";
-        };
-
-        LocalDate expDate = LocalDate.now().plusDays(30);
-        String expStr = expDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        int validDays = reward.getValidDays() != null && reward.getValidDays() > 0 ? reward.getValidDays() : 30;
+        String expStr = LocalDate.now().plusDays(validDays).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+        String badge = computeRewardBadge(reward.getRewardType(), reward.getDiscount());
 
         Voucher voucher = Voucher.builder()
                 .code(code)
-                .title(title)
+                .title(reward.getTitle())
                 .description("Mã ưu đãi đổi từ " + pointsCost + " điểm AgriClub dành cho " + membership.getUser().getFullName())
                 .badge(badge)
                 .badgeColor("bg-emerald-100 text-emerald-800")
-                .discount(discount)
-                .minOrder(minOrder)
+                .discount(reward.getDiscount())
+                .minOrder(reward.getMinOrder() != null ? reward.getMinOrder() : "0")
+                .minTier(requiredTier)
                 .exp(expStr)
                 .ownerEmail(ownerEmail)
                 .active(true)
@@ -278,7 +454,7 @@ public class LoyaltyService {
                 .user(membership.getUser())
                 .points(-pointsCost)
                 .transactionType("REDEEMED")
-                .description("Đổi " + pointsCost + " điểm nhận mã [" + code + "]: " + title)
+                .description("Đổi " + pointsCost + " điểm nhận mã [" + code + "]: " + reward.getTitle())
                 .build());
 
         userVoucherRepository.save(UserVoucher.builder()
@@ -287,8 +463,8 @@ public class LoyaltyService {
                 .savedAt(LocalDateTime.now())
                 .build());
 
-        log.info("User {} redeemed and saved voucher [{}] with exact cost {} points (remaining: {})",
-                ownerEmail, code, pointsCost, membership.getCurrentPoints());
+        log.info("User {} redeemed reward [{}] -> voucher [{}] for {} points (tier: {}, remaining: {})",
+                ownerEmail, reward.getTitle(), code, pointsCost, userTier, membership.getCurrentPoints());
         return savedVoucher;
     }
 
@@ -301,11 +477,23 @@ public class LoyaltyService {
         String cleanCode = voucherCode.trim().toUpperCase(Locale.ROOT);
 
         Voucher voucher = voucherRepository.findByCodeIgnoreCaseAndActiveTrue(cleanCode)
-                .orElseThrow(() -> new IllegalArgumentException("Mã voucher [" + cleanCode + "] không tồn tại hoặc đã hết hạn"));
+                .orElseThrow(() -> new IllegalArgumentException("Mã voucher [" + cleanCode + "] không tồn tại, đang tạm dừng hoặc đã hết hạn"));
 
         if (voucher.getOwnerEmail() != null && !voucher.getOwnerEmail().isBlank()
                 && !voucher.getOwnerEmail().equalsIgnoreCase(cleanEmail)) {
             throw new IllegalArgumentException("Mã voucher [" + cleanCode + "] thuộc tài khoản hội viên khác");
+        }
+
+        String requiredTier = normalizeTier(voucher.getMinTier());
+        if (tierRank(requiredTier) > 1) {
+            LoyaltyMembership membership = getOrCreateMembership(cleanEmail);
+            String userTier = membership != null ? normalizeTier(membership.getTier()) : "BRONZE";
+            if (!meetsTier(userTier, requiredTier)) {
+                throw new IllegalArgumentException(String.format(
+                        "Mã voucher [%s] chỉ dành cho hội viên từ %s trở lên (Hạng hiện tại: %s).",
+                        cleanCode, tierLabel(requiredTier), tierLabel(userTier)
+                ));
+            }
         }
 
         if (!userVoucherRepository.existsByUserEmailIgnoreCaseAndVoucherCodeIgnoreCase(cleanEmail, cleanCode)) {

@@ -35,7 +35,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import { computePaymentRemainingSeconds, formatPaymentHoldClock, PAYMENT_HOLD_SECONDS } from "@/lib/payment-hold";
+import { calculateAgriClubPoints } from "@/lib/loyalty-points";
 import { catalogService, type ApiProduct } from "@/services/catalog.service";
+import { loyaltyService } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useNotificationStore } from "@/stores/notification-store";
@@ -103,6 +105,7 @@ export function QuickBuyModal({
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(PAYMENT_HOLD_SECONDS); // 30 minutes = 1800 seconds
   const [activeVouchers, setActiveVouchers] = useState<{ code: string; label: string; desc: string }[]>(QUICK_VOUCHERS);
   const [hasCopiedContent, setHasCopiedContent] = useState(false);
+  const [pointsMultiplier, setPointsMultiplier] = useState<number>(1.0);
 
   // Sync state when product opens
   useEffect(() => {
@@ -129,23 +132,21 @@ export function QuickBuyModal({
         setUsedVoucherCodes(used);
       }).catch(() => {});
 
-      // Fetch active vouchers from backend to show live redeemed vouchers too
-      catalogService.getVouchers().then((list) => {
+      loyaltyService.getLoyaltyMe(user?.email).then((lp) => {
+        setPointsMultiplier(lp?.pointsMultiplier && lp.pointsMultiplier > 0 ? lp.pointsMultiplier : 1.0);
+      }).catch(() => setPointsMultiplier(1.0));
+
+      // Fetch live active vouchers from backend (respects Admin toggles/deletions)
+      catalogService.getVouchers(user?.email).then((list) => {
         if (list && list.length > 0) {
           const mapped = list.map((v) => ({
             code: v.code,
-            label: v.badge || (v.code.includes("10K") ? "-10k" : v.code),
+            label: v.badge || (v.code.includes("10K") ? "-10K" : v.discount.includes("%") ? `-${v.discount}` : v.code),
             desc: v.title || v.description,
           }));
-          const seen = new Set<string>();
-          const merged: { code: string; label: string; desc: string }[] = [];
-          for (const item of [...mapped, ...QUICK_VOUCHERS]) {
-            if (!seen.has(item.code)) {
-              seen.add(item.code);
-              merged.push(item);
-            }
-          }
-          setActiveVouchers(merged);
+          setActiveVouchers(mapped);
+        } else {
+          setActiveVouchers([]);
         }
       }).catch(() => {});
     }
@@ -228,7 +229,8 @@ export function QuickBuyModal({
     : 0;
 
   const total = Math.max(0, subtotal + shippingFee - (appliedVoucher?.type === "discount" ? appliedVoucher.discount : 0));
-  const pointsEarned = Math.max(10, Math.round(total / 5000));
+  const eligibleProductTotal = Math.max(0, total - shippingFee);
+  const pointsEarned = calculateAgriClubPoints(eligibleProductTotal, pointsMultiplier);
 
   function formatCountdown(sec: number) {
     return formatPaymentHoldClock(sec);
@@ -1402,12 +1404,17 @@ export function QuickBuyModal({
               </div>
 
               {/* Loyalty points banner */}
-              <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 flex items-center justify-between shadow-2xs">
-                <div className="flex items-center gap-2">
+              <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 flex items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-2 min-w-0">
                   <Sparkles size={16} className="text-amber-600 shrink-0" />
-                  <span className="font-medium">Tích lũy điểm thưởng đơn này:</span>
+                  <div className="min-w-0">
+                    <span className="font-medium block">Tích lũy điểm thưởng đơn này:</span>
+                    <span className="text-[10px] text-amber-800/80 block">
+                      10.000đ tiền hàng = 1đ × {pointsMultiplier}x hạng (không tính phí ship)
+                    </span>
+                  </div>
                 </div>
-                <strong className="text-amber-800 font-extrabold">+{pointsEarned} điểm AgriClub</strong>
+                <strong className="text-amber-800 font-extrabold shrink-0">+{pointsEarned} điểm AgriClub</strong>
               </div>
 
               {/* ── BẢNG TỔNG KẾT THANH TOÁN CHI TIẾT ── */}

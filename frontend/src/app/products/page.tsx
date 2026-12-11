@@ -61,6 +61,7 @@ import {
   ApiCategory,
 } from "@/services/catalog.service";
 import { loyaltyService, type LoyaltyProfile } from "@/services/loyalty.service";
+import { calculateAgriClubPoints } from "@/lib/loyalty-points";
 import { reviewService, type ApiReview } from "@/services/review.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCampaignStore } from "@/stores/campaign-store";
@@ -1259,7 +1260,9 @@ function ProductsContent() {
                           {/* Loyalty Points Pill */}
                           <div className="text-[10px] text-stone-400 flex items-center gap-1 pt-0.5">
                             <Sparkles size={11} className="text-amber-500 shrink-0" />
-                            <span>Tích +{Math.round((p.price / 10000) * (loyaltyProfile?.pointsMultiplier || 1.5))} điểm AgriClub</span>
+                            <span>
+                              Tích +{calculateAgriClubPoints(p.price, loyaltyProfile?.pointsMultiplier ?? 1.0)} điểm AgriClub
+                            </span>
                           </div>
                         </div>
                       </div>
