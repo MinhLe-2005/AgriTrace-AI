@@ -10,10 +10,13 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocument, UUID> {
-    @Query("select d from WarehouseDocument d left join fetch d.handoverShipment where d.warehouseId=:warehouseId and d.type=:type order by d.createdAt desc")
+    @Query(
+            "select d from WarehouseDocument d left join fetch d.handoverShipment where"
+                    + " d.warehouseId=:warehouseId and d.type=:type order by d.createdAt desc")
     List<WarehouseDocument> findByWarehouseIdAndTypeOrderByCreatedAtDesc(
             UUID warehouseId, WarehouseDocument.Type type, Pageable page);
 
@@ -43,6 +46,9 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
 
     Optional<WarehouseDocument> findByIdAndWarehouseId(UUID id, UUID warehouseId);
 
+    List<WarehouseDocument> findByReservationIdAndStatus(
+            UUID reservationId, WarehouseDocument.Status status);
+
     boolean existsByHandoverShipmentIdAndTypeAndStatusNot(
             Long shipmentId, WarehouseDocument.Type type, WarehouseDocument.Status status);
 
@@ -52,7 +58,9 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
         String getKind();
     }
 
-    @Query(value = """
+    @Query(
+            value =
+                    """
             select 'TRANSFER_NO_SHIPMENT' as kind, cast(d.id as text) as reference
             from wh_documents d
             where d.warehouse_id=:warehouseId and d.type='TRANSFER' and d.status='IN_TRANSIT'
@@ -66,9 +74,14 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
             select 'SHIPMENT_NO_HANDOVER', s.shipment_code
             from agri_shipments s
             where s.status in ('IN_TRANSIT','DELIVERED','RECEIVED')
+              and (s.origin_warehouse_id=:warehouseId or s.origin_warehouse_id is null)
               and exists (
                   select 1 from agri_orders o join wh_reservations r on r.order_id=o.id
-                  where o.shipment_code=s.shipment_code and r.warehouse_id=:warehouseId
+                  where r.warehouse_id=:warehouseId
+                    and r.status in ('ACTIVE', 'CONSUMED')
+                    and (o.shipment_code=s.shipment_code
+                         or (s.order_codes is not null
+                             and o.order_code = any(string_to_array(replace(s.order_codes, ' ', ''), ','))))
                     and not exists (
                         select 1 from wh_reservations related join wh_documents d on d.reservation_id=related.id
                         where related.order_id=o.id and d.warehouse_id=r.warehouse_id
@@ -89,7 +102,8 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
               and w.id=:warehouseId
               and (s.destination_warehouse_id<>w.id
                    or (s.destination_warehouse_id is null and lower(trim(s.destination))<>lower(trim(w.name))))
-            """, nativeQuery = true)
+            """,
+            nativeQuery = true)
     List<LogisticsDiscrepancy> logisticsDiscrepancies(
             @Param("warehouseId") UUID warehouseId, @Param("cutoff") java.time.Instant cutoff);
 
@@ -114,6 +128,30 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
 
     long countByWarehouseIdAndStatus(UUID warehouseId, WarehouseDocument.Status status);
 
+    long countByTargetWarehouseIdAndTypeAndStatus(
+            UUID targetWarehouseId, WarehouseDocument.Type type, WarehouseDocument.Status status);
+
     long countByWarehouseIdAndStatusAndCreatedAtBefore(
             UUID warehouseId, WarehouseDocument.Status status, java.time.Instant cutoff);
+
+    @Query(
+            "select d.warehouseId, count(d) from WarehouseDocument d where d.warehouseId in"
+                    + " :warehouseIds and d.status = :status group by d.warehouseId")
+    List<Object[]> countByWarehouseIdInAndStatusGrouped(
+            @Param("warehouseIds") Collection<UUID> warehouseIds,
+            @Param("status") WarehouseDocument.Status status);
+
+    @Query(
+            "select d.targetWarehouseId, count(d) from WarehouseDocument d where"
+                    + " d.targetWarehouseId in :warehouseIds and d.type = :type and d.status ="
+                    + " :status group by d.targetWarehouseId")
+    List<Object[]> countByTargetWarehouseIdInAndTypeAndStatusGrouped(
+            @Param("warehouseIds") Collection<UUID> warehouseIds,
+            @Param("type") WarehouseDocument.Type type,
+            @Param("status") WarehouseDocument.Status status);
+
+    @Query(
+            "select coalesce(sum(l.damagedKg), 0) from WarehouseDocumentLine l join l.document d"
+                    + " where l.lotId = :lotId and d.type = 'INBOUND' and d.status = 'CONFIRMED'")
+    BigDecimal totalConfirmedDamagedKg(@Param("lotId") String lotId);
 }

@@ -168,6 +168,15 @@ public class WarehouseLotQuery {
         if (lot.expiryDate().isBefore(com.example.myfullstackapp.service.InventoryService.today()))
             throw new ConflictException("Lô đã hết hạn sử dụng.");
         var enriched = enrichWithLogistics(List.of(lot), warehouse).getFirst();
+        if (warehouse != null && enriched.targetWarehouseId() != null
+                && !warehouse.getId().equals(enriched.targetWarehouseId())) {
+            String targetLabel = enriched.targetWarehouseName() != null && !enriched.targetWarehouseName().isBlank()
+                    ? enriched.targetWarehouseName()
+                    : enriched.targetWarehouseId().toString();
+            throw new ConflictException(
+                    "Lô " + enriched.lotCode() + " được nông trại gửi riêng đến " + targetLabel
+                            + ", không thuộc phạm vi tiếp nhận của " + warehouse.getName() + ".");
+        }
         if (enriched.remainingReceivableKg() != null && enriched.remainingReceivableKg().signum() == 0)
             throw new ConflictException("Lô đã được nhập đủ số lượng.");
         return enriched;
@@ -213,6 +222,11 @@ public class WarehouseLotQuery {
                 }
                 var candidates = page.stream().filter(lot -> !lot.expiryDate().isBefore(today)).toList();
                 for (var lot : enrichWithLogistics(candidates, warehouse)) {
+                    if (warehouse != null
+                            && lot.targetWarehouseId() != null
+                            && !warehouse.getId().equals(lot.targetWarehouseId())) {
+                        continue;
+                    }
                     if (lot.remainingReceivableKg() == null || lot.remainingReceivableKg().signum() > 0)
                         eligible.add(lot);
                 }
@@ -253,22 +267,84 @@ public class WarehouseLotQuery {
             }
         }
 
+        Map<String, BigDecimal> damagedByLotId = new HashMap<>();
+        if (hasTable("wh_document_lines") && hasTable("wh_documents")) {
+            for (int offset = 0; offset < lotIds.size(); offset += 500) {
+                var batch = lotIds.subList(offset, Math.min(lotIds.size(), offset + 500));
+                try {
+                    jdbc.query(
+                            "select l.lot_id, coalesce(sum(coalesce((to_jsonb(l)->>'damaged_kg')::numeric, 0)), 0) as damaged_kg"
+                                    + " from wh_document_lines l join wh_documents d on d.id = l.document_id"
+                                    + " where d.type='INBOUND' and d.status='CONFIRMED' and l.lot_id in ("
+                                    + String.join(",", Collections.nCopies(batch.size(), "?"))
+                                    + ") group by l.lot_id",
+                            rs -> {
+                                damagedByLotId.put(rs.getString("lot_id"), rs.getBigDecimal("damaged_kg"));
+                            },
+                            batch.toArray());
+                } catch (DataAccessException ignored) {
+                    // Column may not exist yet on older test schemas
+                }
+            }
+        }
+
         Map<String, String> transportStatusByLotId = new HashMap<>();
+        Map<String, String> transportDestByLotId = new HashMap<>();
+        Map<String, UUID> targetWarehouseByLotId = new HashMap<>();
         if (hasTable("agri_harvest_lots")) {
             for (int offset = 0; offset < lotIds.size(); offset += 500) {
                 var batch = lotIds.subList(offset, Math.min(lotIds.size(), offset + 500));
                 jdbc.query(
-                        "select id::text as lot_id, to_jsonb(l)->>'transport_status' as transport_status"
+                        "select id::text as lot_id,"
+                                + " to_jsonb(l)->>'transport_status' as transport_status,"
+                                + " to_jsonb(l)->>'transport_destination' as transport_destination,"
+                                + " nullif(to_jsonb(l)->>'target_warehouse_id', '') as target_warehouse_id"
                                 + " from agri_harvest_lots l where id::text in ("
                                 + String.join(",", Collections.nCopies(batch.size(), "?"))
                                 + ")",
                         rs -> {
+                            String id = rs.getString("lot_id");
                             String ts = rs.getString("transport_status");
                             if (ts != null && !ts.isBlank()) {
-                                transportStatusByLotId.put(rs.getString("lot_id"), ts.trim());
+                                transportStatusByLotId.put(id, ts.trim());
+                            }
+                            String td = rs.getString("transport_destination");
+                            if (td != null && !td.isBlank()) {
+                                transportDestByLotId.put(id, td.trim());
+                            }
+                            String tw = rs.getString("target_warehouse_id");
+                            if (tw != null && !tw.isBlank()) {
+                                try {
+                                    targetWarehouseByLotId.put(id, UUID.fromString(tw.trim()));
+                                } catch (IllegalArgumentException ignored) {
+                                }
                             }
                         },
                         batch.toArray());
+            }
+        }
+
+        record WarehouseMeta(UUID id, String code, String name, String province, String location) {}
+        List<WarehouseMeta> activeWarehouses = new ArrayList<>();
+        Map<UUID, String> warehouseNameById = new HashMap<>();
+        if (hasTable("warehouses")) {
+            try {
+                jdbc.query(
+                        "select id, to_jsonb(w)->>'code' as code, name, to_jsonb(w)->>'province' as province, location"
+                                + " from warehouses w where active = true",
+                        rs -> {
+                            UUID wid = rs.getObject("id", UUID.class);
+                            String name = rs.getString("name");
+                            activeWarehouses.add(
+                                    new WarehouseMeta(
+                                            wid,
+                                            rs.getString("code"),
+                                            name,
+                                            rs.getString("province"),
+                                            rs.getString("location")));
+                            warehouseNameById.put(wid, name);
+                        });
+            } catch (DataAccessException ignored) {
             }
         }
 
@@ -323,8 +399,34 @@ public class WarehouseLotQuery {
                 .map(lot -> {
                     BigDecimal initialKg = initialKg(lot);
                     BigDecimal received = receivedByLotId.getOrDefault(lot.id(), BigDecimal.ZERO);
-                    BigDecimal remaining = initialKg == null ? null : initialKg.subtract(received).max(BigDecimal.ZERO);
+                    BigDecimal damaged = damagedByLotId.getOrDefault(lot.id(), BigDecimal.ZERO);
+                    BigDecimal accounted = received.add(damaged);
+                    BigDecimal remaining = initialKg == null ? null : initialKg.subtract(accounted).max(BigDecimal.ZERO);
                     String transportStatus = transportStatusByLotId.get(lot.id());
+                    UUID intendedWhId = targetWarehouseByLotId.get(lot.id());
+                    String transportDest = transportDestByLotId.get(lot.id());
+                    if (intendedWhId == null && transportDest != null && !transportDest.isBlank()) {
+                        String normDest = normalizeText(transportDest);
+                        if (!normDest.contains("luu tai kho bao quan nong trai")) {
+                            List<UUID> matched = new ArrayList<>();
+                            for (var wm : activeWarehouses) {
+                                String normName = normalizeText(wm.name());
+                                String normCode = normalizeText(wm.code());
+                                String normProv = normalizeText(wm.province());
+                                if ((!normName.isEmpty() && (normDest.equals(normName) || normDest.contains(normName) || normName.contains(normDest)))
+                                        || (!normCode.isEmpty() && normDest.contains(normCode))
+                                        || (!normProv.isEmpty() && normProv.length() >= 4 && normDest.contains(normProv))) {
+                                    matched.add(wm.id());
+                                }
+                            }
+                            if (matched.size() == 1) {
+                                intendedWhId = matched.getFirst();
+                            }
+                        }
+                    }
+                    String intendedWhName = intendedWhId != null
+                            ? warehouseNameById.getOrDefault(intendedWhId, transportDest)
+                            : transportDest;
                     String codeKey = lot.lotCode() == null ? null : lot.lotCode().trim().toLowerCase(Locale.ROOT);
                     InboundShipment shipment = codeKey == null ? null : shipmentByLotCode.get(codeKey);
                     if (shipment != null && shipment.remainingKg() != null)
@@ -346,9 +448,37 @@ public class WarehouseLotQuery {
                             remaining,
                             transportStatus,
                             shipment == null ? null : shipment.code(),
-                            shipment == null ? null : shipment.status(), lot.productName());
+                            shipment == null ? null : shipment.status(),
+                            lot.productName(),
+                            damaged,
+                            intendedWhId,
+                            intendedWhName);
                 })
                 .toList();
+    }
+
+    public void assertLotRoutedToWarehouse(String lotId, Warehouse warehouse) {
+        if (lotId == null || warehouse == null) return;
+        LotSummary base = get(lotId);
+        LotSummary enriched = enrichWithLogistics(List.of(base), warehouse).getFirst();
+        if (enriched.targetWarehouseId() != null && !warehouse.getId().equals(enriched.targetWarehouseId())) {
+            String targetLabel = enriched.targetWarehouseName() != null && !enriched.targetWarehouseName().isBlank()
+                    ? enriched.targetWarehouseName()
+                    : enriched.targetWarehouseId().toString();
+            throw new ConflictException(
+                    "Lô " + enriched.lotCode() + " được nông trại gửi riêng đến " + targetLabel
+                            + ", không thuộc phạm vi tiếp nhận của " + warehouse.getName() + ".");
+        }
+    }
+
+    private static String normalizeText(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String nfd = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD);
+        return nfd.replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .replace('đ', 'd')
+                .replace('Đ', 'd')
+                .toLowerCase(Locale.ROOT)
+                .trim();
     }
 
     private boolean hasTable(String tableName) {

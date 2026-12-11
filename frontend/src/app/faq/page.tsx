@@ -1,33 +1,6 @@
 "use client";
 
-import {
-  AlertCircle,
-  ArrowLeft,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  CreditCard,
-  ExternalLink,
-  FileText,
-  Gift,
-  HelpCircle,
-  Leaf,
-  MessageSquare,
-  PhoneCall,
-  QrCode,
-  RotateCcw,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  ThumbsDown,
-  ThumbsUp,
-  Truck,
-  Users,
-  Wallet,
-  X,
-  Zap,
-} from "lucide-react";
+import { ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, CreditCard, ExternalLink, FileText, Gift, HelpCircle, MessageSquare, PhoneCall, QrCode, RotateCcw, Search, ShieldCheck, Sparkles, ThumbsDown, ThumbsUp, Truck, X } from "lucide-react";
 import Link from "next/link";
 import { useState, useMemo } from "react";
 import { toast } from "@/stores/toast-store";

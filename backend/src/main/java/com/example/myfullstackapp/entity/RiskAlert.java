@@ -28,7 +28,7 @@ public class RiskAlert {
     private UUID ruleId;
     private UUID deviceId;
 
-    @Column(length = 40)
+    @Column(length = 255)
     private String lotId;
 
     @Column(nullable = false, length = 150)

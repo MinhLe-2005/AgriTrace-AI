@@ -12,6 +12,11 @@ export interface LocationCoordinates {
 }
 export interface HeatmapCell {
   locationId: string;
+  zoneId?: string | null;
+  zoneCode?: string | null;
+  zoneName?: string | null;
+  zoneType?: string | null;
+  zoneColorHex?: string | null;
   code: string;
   name: string;
   active: boolean;
@@ -29,7 +34,7 @@ export interface HeatmapCell {
   temperature: HeatmapSignal;
   overall: HeatmapSignal;
   reading: SensorReading | null;
-  measurementScope: "LOCATION" | "WAREHOUSE" | "NONE";
+  measurementScope: "LOCATION" | "ZONE" | "WAREHOUSE" | "NONE";
   temperaturePolicy: string;
   lots: Balance[];
   alerts: RiskAlert[];

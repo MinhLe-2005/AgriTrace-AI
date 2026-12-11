@@ -1,35 +1,6 @@
 "use client";
 
-import {
-  AlertCircle,
-  ArrowLeft,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Copy,
-  CreditCard,
-  ExternalLink,
-  FileText,
-  Leaf,
-  Loader2,
-  Lock,
-  MapPin,
-  Minus,
-  Package,
-  Phone,
-  Plus,
-  QrCode,
-  RotateCcw,
-  Scale,
-  ShieldCheck,
-  Sparkles,
-  Tag,
-  Truck,
-  User,
-  X,
-  Zap,
-} from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, CheckCircle2, ChevronRight, Clock, Copy, CreditCard, ExternalLink, FileText, Leaf, Loader2, Lock, MapPin, Minus, Package, Phone, Plus, QrCode, RotateCcw, ShieldCheck, Sparkles, Tag, Truck, User, X, Zap } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -42,6 +13,7 @@ import { paymentService, type PaymentLinkResponse } from "@/services/payment.ser
 import { useAuthStore } from "@/stores/auth-store";
 import { useNotificationStore } from "@/stores/notification-store";
 import { toast } from "@/stores/toast-store";
+import { StockOverflowModal, type StockOverflowPrompt } from "@/components/cart/stock-overflow-modal";
 import { cn } from "@/utils/cn";
 
 type QuickBuyModalProps = {
@@ -75,6 +47,7 @@ export function QuickBuyModal({
   const { addNotification } = useNotificationStore();
 
   const [qty, setQty] = useState(initialQty);
+  const [stockOverflowPrompt, setStockOverflowPrompt] = useState<StockOverflowPrompt | null>(null);
   const [receiverName, setReceiverName] = useState(user?.name || "Lê Quang Minh");
   const [receiverPhone, setReceiverPhone] = useState(user?.phone || "0988776655");
   const [receiverAddress, setReceiverAddress] = useState(
@@ -214,6 +187,7 @@ export function QuickBuyModal({
       }
     }, 2000);
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosQr, completedOrderCode, onClose, router, addNotification]);
 
   if (!isOpen || !product) return null;
@@ -346,6 +320,37 @@ export function QuickBuyModal({
 
   async function handleConfirmQuickOrder() {
     if (!product) return;
+    if (product.stockLeft <= 0) {
+      setStockOverflowPrompt({
+        productName: product.name,
+        unit: product.unit || "kg",
+        requestedQty: qty,
+        availableQty: 0,
+        onBuyRemaining: () => setStockOverflowPrompt(null),
+        onCancelSwitch: () => {
+          setStockOverflowPrompt(null);
+          onClose();
+        },
+      });
+      return;
+    }
+    if (qty > product.stockLeft) {
+      setStockOverflowPrompt({
+        productName: product.name,
+        unit: product.unit || "kg",
+        requestedQty: qty,
+        availableQty: product.stockLeft,
+        onBuyRemaining: () => {
+          setQty(product.stockLeft);
+          setStockOverflowPrompt(null);
+        },
+        onCancelSwitch: () => {
+          setStockOverflowPrompt(null);
+          onClose();
+        },
+      });
+      return;
+    }
 
     if (!agreeTerms) {
       toast.error("Vui lòng tích chọn đồng ý với Điều khoản mua bán & Chính sách bảo quản nông sản.");
@@ -1103,7 +1108,27 @@ export function QuickBuyModal({
                   <span className="w-8 text-center text-xs font-black text-gray-900 border-x border-gray-200">{qty}</span>
                   <button
                     type="button"
-                    onClick={() => setQty((q) => q + 1)}
+                    onClick={() => {
+                      const nextQty = qty + 1;
+                      if (product.stockLeft > 0 && nextQty > product.stockLeft) {
+                        setStockOverflowPrompt({
+                          productName: product.name,
+                          unit: product.unit || "kg",
+                          requestedQty: nextQty,
+                          availableQty: product.stockLeft,
+                          onBuyRemaining: () => {
+                            setQty(product.stockLeft);
+                            setStockOverflowPrompt(null);
+                          },
+                          onCancelSwitch: () => {
+                            setStockOverflowPrompt(null);
+                            onClose();
+                          },
+                        });
+                        return;
+                      }
+                      setQty(nextQty);
+                    }}
                     className="w-8 h-8 flex items-center justify-center hover:bg-gray-100 text-gray-700 transition-colors cursor-pointer"
                   >
                     <Plus size={13} />
@@ -1694,6 +1719,11 @@ export function QuickBuyModal({
           </div>
         )}
       </div>
+
+      <StockOverflowModal
+        prompt={stockOverflowPrompt}
+        onClose={() => setStockOverflowPrompt(null)}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Size;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
@@ -27,6 +28,11 @@ import java.util.*;
 public class StockReservationController {
     private final StockReservationService reservations;
     private final WarehouseWeightService weights;
+
+    @Autowired(required = false)
+    private WarehouseCustomerOrderSyncService customerOrderSync;
+
+    public record RejectOrderRequest(@NotBlank @Size(max = 300) String reason) {}
 
     @GetMapping("/eligible-orders/expired-paid")
     public ApiResponse<List<EligibleOrder>> expiredPaidOrders(@PathVariable UUID warehouseId) {
@@ -77,6 +83,22 @@ public class StockReservationController {
     public ApiResponse<ReservationView> reconcile(
             @PathVariable UUID warehouseId, @PathVariable UUID id) {
         return ApiResponse.ok("Reservation reallocated", reservations.reconcile(warehouseId, id));
+    }
+
+    @PostMapping("/reservations/{id}/reject-order")
+    public ApiResponse<WarehouseCustomerOrderSyncService.RejectOrderResult> rejectOrder(
+            @PathVariable UUID warehouseId,
+            @PathVariable UUID id,
+            @Valid @RequestBody RejectOrderRequest request,
+            Principal actor) {
+        if (customerOrderSync == null) {
+            throw new IllegalStateException("Dịch vụ đồng bộ hủy đơn khách hàng chưa sẵn sàng.");
+        }
+        String actorName = actor != null ? actor.getName() : "warehouse";
+        return ApiResponse.ok(
+                "Đã từ chối xuất & hủy đơn hàng, thông báo đã gửi về Khách hàng",
+                customerOrderSync.rejectOrderFromWarehouse(
+                        warehouseId, id, request.reason(), actorName));
     }
 
     @GetMapping("/unit-conversions")

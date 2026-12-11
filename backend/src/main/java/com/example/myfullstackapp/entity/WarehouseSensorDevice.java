@@ -19,6 +19,8 @@ public class WarehouseSensorDevice {
     @Column(nullable = false)
     private UUID warehouseId;
 
+    private UUID zoneId;
+
     private UUID locationId;
 
     @Column(nullable = false, length = 100)

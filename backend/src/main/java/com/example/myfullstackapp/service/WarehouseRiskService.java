@@ -7,6 +7,7 @@ import com.example.myfullstackapp.repository.*;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
@@ -26,6 +27,9 @@ public class WarehouseRiskService {
     private final AlertActionRepository actions;
     private final StockMovementRepository movements;
     private final ApplicationEventPublisher events;
+
+    @Autowired(required = false)
+    private WarehouseAdvisoryLockService advisoryLocks;
 
     @Transactional(readOnly = true)
     public RuleInput rule(UUID warehouseId) {
@@ -68,7 +72,9 @@ public class WarehouseRiskService {
 
     @Transactional
     public List<AlertView> refresh(UUID warehouseId) {
-        inventory.lock(warehouseId, null);
+        if (advisoryLocks != null && !advisoryLocks.tryLockTransaction("wh_risk", warehouseId)) {
+            return list(warehouseId);
+        }
         var rule = rule(warehouseId);
         var stock = inventory.getBalances(warehouseId);
         var existing = alerts.findByWarehouseIdOrderByUpdatedAtDesc(warehouseId);
@@ -103,7 +109,9 @@ public class WarehouseRiskService {
                                         : ": còn " + days + " ngày đến hạn")
                                 + ", tồn "
                                 + kilograms(b.quantityKg())
-                                + " kg");
+                                + " kg",
+                        b.locationId(),
+                        b.lotId());
             if (b.receivedAt().isBefore(staleCutoff))
                 stageUpsert(
                         warehouseId,
@@ -116,7 +124,9 @@ public class WarehouseRiskService {
                         "STALE:" + b.id(),
                         "STALE",
                         "MEDIUM",
-                        b.lotCode() + ": tồn tại vị trí từ " + b.receivedAt());
+                        b.lotCode() + ": tồn tại vị trí từ " + b.receivedAt(),
+                        b.locationId(),
+                        b.lotId());
             if (b.held())
                 stageUpsert(
                         warehouseId,
@@ -129,12 +139,30 @@ public class WarehouseRiskService {
                         "HOLD:" + b.id(),
                         "QUALITY_HOLD",
                         "HIGH",
-                        b.lotCode() + ": hàng đang bị giữ để kiểm tra chất lượng");
+                        b.lotCode() + ": hàng đang bị giữ để kiểm tra chất lượng",
+                        b.locationId(),
+                        b.lotId());
         }
         // Low-stock is scoped per known product, including zero balances so stock-outs remain
         // visible.
         Map<String, BigDecimal> totals = new HashMap<>();
-        for (var b : stock) totals.merge(b.productId(), b.availableKg(), BigDecimal::add);
+        Map<String, String> displayNames = new HashMap<>();
+        for (var b : stock) {
+            totals.merge(b.productId(), b.availableKg(), BigDecimal::add);
+            if (b.productName() != null
+                    && !b.productName().isBlank()
+                    && !b.productName().equals(b.productId())) {
+                displayNames.putIfAbsent(b.productId(), b.productName());
+            }
+        }
+        var unresolved =
+                totals.keySet().stream().filter(k -> !displayNames.containsKey(k)).toList();
+        if (!unresolved.isEmpty()) {
+            var resolved = inventory.resolveProductNames(unresolved);
+            if (resolved != null) {
+                displayNames.putAll(resolved);
+            }
+        }
         for (var product : totals.entrySet())
             if (product.getValue().compareTo(rule.lowStockKg()) < 0)
                 stageUpsert(
@@ -150,10 +178,12 @@ public class WarehouseRiskService {
                                         product.getKey().getBytes(StandardCharsets.UTF_8)),
                         "LOW_STOCK",
                         "MEDIUM",
-                        product.getKey()
+                        displayNames.getOrDefault(product.getKey(), product.getKey())
                                 + ": còn "
                                 + kilograms(product.getValue())
-                                + " kg khả dụng");
+                                + " kg khả dụng",
+                        null,
+                        null);
         for (var alert : existing) {
             if (Set.of("EXPIRY", "STALE", "QUALITY_HOLD", "LOW_STOCK").contains(alert.getType())
                     && !live.contains(alert.getFingerprint())
@@ -169,12 +199,14 @@ public class WarehouseRiskService {
                 newActions.add(action);
             }
         }
-        if (!dirtyAlerts.isEmpty()) alerts.saveAllAndFlush(dirtyAlerts);
-        if (!newActions.isEmpty()) actions.saveAll(newActions);
-        for (var opened : openedEvents) events.publishEvent(opened);
-        events.publishEvent(
-                new com.example.myfullstackapp.dto.warehouse.WarehouseMonitoring.Changed(
-                        warehouseId, "ALERTS"));
+        if (!dirtyAlerts.isEmpty()) {
+            alerts.saveAllAndFlush(dirtyAlerts);
+            if (!newActions.isEmpty()) actions.saveAll(newActions);
+            for (var opened : openedEvents) events.publishEvent(opened);
+            events.publishEvent(
+                    new com.example.myfullstackapp.dto.warehouse.WarehouseMonitoring.Changed(
+                            warehouseId, "ALERTS"));
+        }
         return list(warehouseId);
     }
 
@@ -194,7 +226,9 @@ public class WarehouseRiskService {
             String fingerprint,
             String type,
             String severity,
-            String message) {
+            String message,
+            UUID locationId,
+            String lotId) {
         live.add(fingerprint);
         var alert = byFingerprint.get(fingerprint);
         boolean fresh = alert == null;
@@ -203,11 +237,21 @@ public class WarehouseRiskService {
             byFingerprint.put(fingerprint, alert);
         }
         boolean reopen = "RESOLVED".equals(alert.getStatus());
+        boolean changed =
+                fresh
+                        || reopen
+                        || !Objects.equals(alert.getSeverity(), severity)
+                        || !Objects.equals(alert.getMessage(), message)
+                        || !Objects.equals(alert.getLocationId(), locationId)
+                        || !Objects.equals(alert.getLotId(), lotId);
+        if (!changed) return;
         alert.setWarehouseId(warehouseId);
         alert.setFingerprint(fingerprint);
         alert.setType(type);
         alert.setSeverity(severity);
         alert.setMessage(message);
+        alert.setLocationId(locationId);
+        alert.setLotId(lotId);
         alert.setUpdatedAt(now);
         if (reopen) alert.setStatus("OPEN");
         dirtyAlerts.add(alert);
@@ -285,11 +329,15 @@ public class WarehouseRiskService {
     public List<Forecast> forecast(UUID warehouseId) {
         var stock = inventory.getBalances(warehouseId);
         Map<String, String> lotProducts = new HashMap<>();
+        Map<String, String> productDisplayNames = new HashMap<>();
         Map<String, BigDecimal> available = new HashMap<>(), outbound = new HashMap<>();
         Map<String, Long> observations = new HashMap<>();
         Map<String, LocalDate> expiry = new HashMap<>();
         for (var b : stock) {
             lotProducts.put(b.lotId(), b.productId());
+            if (b.productName() != null && !b.productName().isBlank()) {
+                productDisplayNames.putIfAbsent(b.productId(), b.productName());
+            }
             available.merge(b.productId(), b.availableKg(), BigDecimal::add);
             if (b.availableKg().signum() > 0)
                 expiry.merge(b.productId(), b.expiryDate(), (a, c) -> a.isBefore(c) ? a : c);
@@ -340,7 +388,8 @@ public class WarehouseRiskService {
                                     days,
                                     nearest,
                                     enough ? "14_DAY_AVERAGE" : "INSUFFICIENT_HISTORY",
-                                    recommendation);
+                                    recommendation,
+                                    productDisplayNames.getOrDefault(product, product));
                         })
                 .toList();
     }

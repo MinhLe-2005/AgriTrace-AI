@@ -98,6 +98,14 @@ export const distributorService = {
     return payload(data);
   },
 
+  async reconcileShortage(shipmentCode: string, reason: string): Promise<DistributorShipment> {
+    const { data } = await api.post<ApiPayload<DistributorShipment>>(
+      `/distributor/shipments/${encodeURIComponent(shipmentCode)}/reconcile-shortage`,
+      { reason }
+    );
+    return payload(data);
+  },
+
   async getHistory(): Promise<DistributorShipment[]> {
     const { data } = await api.get<ApiPayload<DistributorShipment[]>>("/distributor/shipments/history");
     return payload(data);

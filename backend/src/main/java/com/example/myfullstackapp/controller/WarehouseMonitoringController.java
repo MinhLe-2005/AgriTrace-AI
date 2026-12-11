@@ -30,6 +30,7 @@ public class WarehouseMonitoringController {
     private final WarehouseMonitoringEvaluator evaluator;
     private final WarehouseMonitoringStream stream;
     private final WarehouseNotificationService notifications;
+    private final WarehouseTelemetryService telemetry;
 
     @GetMapping("/settings")
     public ApiResponse<SettingsView> settings(@PathVariable UUID warehouseId) {
@@ -117,6 +118,17 @@ public class WarehouseMonitoringController {
                 "Sensor history retrieved",
                 monitoring.readings(
                         warehouseId, deviceId, from == null ? end.minusSeconds(3600) : from, end));
+    }
+
+    @PostMapping("/readings/manual")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<ReadingView> recordManualReading(
+            @PathVariable UUID warehouseId,
+            @Valid @RequestBody ManualReadingInput input,
+            Principal actor) {
+        return ApiResponse.ok(
+                "Đã ghi nhận số đo cảm biến",
+                telemetry.recordManual(warehouseId, input, actor.getName()));
     }
 
     @GetMapping("/status")

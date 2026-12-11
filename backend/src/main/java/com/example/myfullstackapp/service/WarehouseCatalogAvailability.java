@@ -22,28 +22,60 @@ public class WarehouseCatalogAvailability {
     private final WarehouseWeightService weights;
     private final ProductRepository catalog;
 
-    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:true}")
-    private boolean fallbackFarmStock = true;
+    // Mặc định tắt fallback tồn tại vườn để gian hàng luôn đối chiếu đúng tồn kho thực tế trong Warehouse
+    @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:false}")
+    private boolean fallbackFarmStock = false;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<Product> apply(List<Product> products) {
         if (products.isEmpty()) return products;
         var keys = new java.util.HashSet<String>();
         Map<String, String> aliases = new HashMap<>();
+        var candidateNames =
+                products.stream()
+                        .map(Product::getName)
+                        .filter(name -> name != null && !name.isBlank() && !name.startsWith("SKU:"))
+                        .distinct()
+                        .toList();
         Map<String, Long> nameCounts = new HashMap<>();
+        if (!candidateNames.isEmpty()) {
+            var grouped = catalog.countNamesIn(candidateNames);
+            if (grouped != null && !grouped.isEmpty()) {
+                for (Object[] row : grouped) {
+                    if (row[0] instanceof String name && row[1] instanceof Number count) {
+                        nameCounts.put(name, count.longValue());
+                    }
+                }
+            } else {
+                for (String name : candidateNames) {
+                    nameCounts.put(name, catalog.countByName(name));
+                }
+            }
+        }
         for (Product product : products) {
             keys.add("SKU:" + product.getId());
-            if (!product.getName().startsWith("SKU:") && nameCounts.computeIfAbsent(product.getName(), catalog::countByName) == 1) {
-                keys.add(product.getName());
-                aliases.put(product.getId(), product.getName());
+            String name = product.getName();
+            if (name != null
+                    && !name.startsWith("SKU:")
+                    && nameCounts.getOrDefault(name, 0L) == 1L) {
+                keys.add(name);
+                aliases.put(product.getId(), name);
             }
         }
         var rows = balances.findByProductIdIn(keys);
         var warehouseManagedKeys = new java.util.HashSet<String>();
-        rows.forEach(row -> warehouseManagedKeys.add(row.getProductId()));
+        var nonZeroRows = new java.util.ArrayList<com.example.myfullstackapp.entity.StockBalance>();
+        for (var row : rows) {
+            warehouseManagedKeys.add(row.getProductId());
+            if (row.getQuantityKg() != null && row.getQuantityKg().signum() > 0) {
+                nonZeroRows.add(row);
+            }
+        }
         Map<String, BigDecimal> available = new HashMap<>();
-        inventory.lotViews(rows).values().forEach(row ->
-                available.merge(row.productId(), row.availableKg(), BigDecimal::add));
+        if (!nonZeroRows.isEmpty()) {
+            inventory.lotViews(nonZeroRows).values().forEach(row ->
+                    available.merge(row.productId(), row.availableKg(), BigDecimal::add));
+        }
         for (Product product : products) {
             String key = "SKU:" + product.getId();
             String alias = aliases.get(product.getId());

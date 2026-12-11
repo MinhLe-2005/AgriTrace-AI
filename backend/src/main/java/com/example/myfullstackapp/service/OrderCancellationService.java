@@ -39,7 +39,8 @@ public class OrderCancellationService {
         order.setCancelledAt(LocalDateTime.now());
         order.setCancelReason(reason);
 
-        boolean hadWarehouseReservation = stockReservations.hasAnyReservation(order.getId());
+        java.util.Set<String> reservedKeys = stockReservations.reservedProductKeys(order.getId());
+        boolean hadWarehouseReservation = !reservedKeys.isEmpty() || stockReservations.hasAnyReservation(order.getId());
         stockReservations.releaseForClosedOrder(order.getId());
         if (wasPaid && (order.getPaymentRef() == null || !order.getPaymentRef().startsWith("REFUND-"))) {
             order.setPaymentRef("REFUND-VIETQR-" + order.getOrderCode());
@@ -47,7 +48,7 @@ public class OrderCancellationService {
         warehouseInventoryService.restoreToWarehouseOnOrderCancel(order.getOrderCode());
         if (order.getItems() != null) {
             order.getItems().stream()
-                    .filter(item -> item.getProductId() == null || !hadWarehouseReservation)
+                    .filter(item -> isFarmOnlyOrderItem(item, reservedKeys, hadWarehouseReservation))
                     .sorted(Comparator.comparing(OrderItem::getName, Comparator.nullsLast(String::compareTo)))
                     .forEach(item -> restoreProductStock(item.getProductId(), item.getName(), item.getQty()));
         }
@@ -86,6 +87,18 @@ public class OrderCancellationService {
         }
         applyCancellation(locked, EXPIRED_PAYMENT_CANCEL_REASON);
         orderRepository.save(locked);
+        return true;
+    }
+
+    private boolean isFarmOnlyOrderItem(OrderItem item, java.util.Set<String> reservedKeys, boolean hadWarehouseReservation) {
+        if (item == null) return false;
+        if (item.getProductId() == null || item.getProductId().isBlank()) return true;
+        if (!hadWarehouseReservation) return true;
+        if (reservedKeys == null || reservedKeys.isEmpty()) return false;
+        String skuKey = "SKU:" + item.getProductId().trim();
+        if (reservedKeys.contains(skuKey)) return false;
+        if (item.getLegacyStockName() != null && reservedKeys.contains(item.getLegacyStockName())) return false;
+        if (item.getName() != null && reservedKeys.contains(item.getName())) return false;
         return true;
     }
 

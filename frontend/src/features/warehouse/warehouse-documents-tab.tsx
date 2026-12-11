@@ -19,6 +19,8 @@ import type { DocumentType, WarehouseDocument } from "@/types/warehouse";
 interface Props {
   warehouseId: string;
   warehouseName?: string;
+  warehouseActive?: boolean;
+  warehouseNamesById?: Map<string, string>;
   documents: WarehouseDocument[];
   error: unknown;
   busy: boolean;
@@ -40,6 +42,8 @@ interface Props {
 export function WarehouseDocumentsTab({
   warehouseId,
   warehouseName,
+  warehouseActive = true,
+  warehouseNamesById,
   documents,
   error,
   busy,
@@ -103,6 +107,7 @@ export function WarehouseDocumentsTab({
               key={t}
               size="sm"
               variant="secondary"
+              disabled={!warehouseActive}
               className="h-8 whitespace-nowrap px-3 text-xs"
               onClick={() => onCreateDocument(t)}
             >
@@ -171,11 +176,31 @@ export function WarehouseDocumentsTab({
             </td>
             <td>
               {DOC_TYPE_LABELS[d.type]}
+              {d.type === "INBOUND" && (() => {
+                const goodTotal = d.lines.reduce((n, l) => n + l.quantityKg, 0);
+                const dmgTotal = d.lines.reduce((n, l) => n + (l.damagedKg ?? 0), 0);
+                const reason = d.lines.map((l) => l.defectReason).filter(Boolean).join("; ");
+                return (
+                  <div className="text-xs text-slate-500">
+                    Đạt {quantity(goodTotal)} kg
+                    {dmgTotal > 0 && (
+                      <span
+                        className="ml-1.5 inline-flex rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-800"
+                        title={reason || undefined}
+                      >
+                        Lỗi {quantity(dmgTotal)} kg
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
               {d.type === "TRANSFER" && (
                 <div className="text-xs text-slate-500">
-                  {d.targetWarehouseId === warehouseId
-                    ? "Chuyển đến"
-                    : "Chuyển đi"}
+                  {d.warehouseId === warehouseId && d.targetWarehouseId === warehouseId
+                    ? "Chuyển khu / đổi kệ nội bộ"
+                    : d.targetWarehouseId === warehouseId
+                      ? `Chuyển đến từ ${warehouseNamesById?.get(d.warehouseId) ?? "kho khác"}`
+                      : `Chuyển đi → ${d.targetWarehouseId ? warehouseNamesById?.get(d.targetWarehouseId) ?? "kho khác" : "kho khác"}`}
                   {" · Đã nhận "}
                   {quantity(
                     d.lines.reduce((n, l) => n + (l.receivedKg ?? 0), 0)
@@ -251,10 +276,10 @@ export function WarehouseDocumentsTab({
                         : "Nhận hàng"}
                     </Button>
                   )}
-                {(d.type === "OUTBOUND" || d.type === "TRANSFER") &&
+                {((d.type === "OUTBOUND" && d.status === "CONFIRMED") ||
+                  (d.type === "TRANSFER" && d.status === "IN_TRANSIT")) &&
                   d.warehouseId === warehouseId &&
-                  !d.handoverReference &&
-                  (d.status === "CONFIRMED" || d.status === "IN_TRANSIT") && (
+                  !d.handoverReference && (
                     <Button
                       size="sm"
                       variant="secondary"

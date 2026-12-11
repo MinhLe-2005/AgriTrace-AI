@@ -270,7 +270,7 @@ class WarehouseHeatmapIntegrationTest {
                                 true),
                         "manager");
         assertEquals("WARNING", cell().temperature().state());
-        assertTrue(cell().reading().simulated());
+        assertFalse(cell().reading().simulated());
         var alert = new RiskAlert();
         alert.setWarehouseId(warehouseId);
         alert.setFingerprint("RULE:" + rule.id());

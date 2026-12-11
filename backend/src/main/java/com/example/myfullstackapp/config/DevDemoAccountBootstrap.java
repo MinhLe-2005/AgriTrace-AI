@@ -3,10 +3,15 @@ package com.example.myfullstackapp.config;
 import com.example.myfullstackapp.entity.Role;
 import com.example.myfullstackapp.entity.RoleName;
 import com.example.myfullstackapp.entity.User;
+import com.example.myfullstackapp.entity.Warehouse;
+import com.example.myfullstackapp.entity.WarehouseUserAssignment;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.RoleRepository;
 import com.example.myfullstackapp.repository.UserRepository;
+import com.example.myfullstackapp.repository.WarehouseRepository;
+import com.example.myfullstackapp.repository.WarehouseUserAssignmentRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -41,6 +46,12 @@ public class DevDemoAccountBootstrap implements ApplicationRunner {
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
 
+    @Autowired(required = false)
+    private WarehouseRepository warehouseRepository;
+
+    @Autowired(required = false)
+    private WarehouseUserAssignmentRepository warehouseUserAssignmentRepository;
+
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
@@ -63,7 +74,24 @@ public class DevDemoAccountBootstrap implements ApplicationRunner {
             user.setSelfLocked(false);
             user.setAdminLocked(false);
             user.setLockReason(null);
-            userRepository.save(user);
+            User saved = userRepository.save(user);
+            if (account.role() == RoleName.WAREHOUSE
+                    && warehouseRepository != null
+                    && warehouseUserAssignmentRepository != null
+                    && saved != null
+                    && saved.getId() != null
+                    && warehouseUserAssignmentRepository.findByUserId(saved.getId()).isEmpty()
+                    && warehouseRepository.findByManagerId(saved.getId()).isEmpty()) {
+                for (Warehouse w : warehouseRepository.findAll()) {
+                    warehouseUserAssignmentRepository.save(
+                            WarehouseUserAssignment.builder()
+                                    .userId(saved.getId())
+                                    .warehouseId(w.getId())
+                                    .accessRole(WarehouseUserAssignment.AccessRole.MANAGER)
+                                    .assignedBy("DEV_BOOTSTRAP")
+                                    .build());
+                }
+            }
         }
     }
 

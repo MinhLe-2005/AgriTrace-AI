@@ -50,7 +50,13 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
   const user = useAuthStore((state) => state.user);
   const myRoleLabel = user?.roles?.some((role) => ["ADMIN", "ROLE_ADMIN"].includes(String(role)))
     ? "Quản trị viên"
-    : "Nhà phân phối";
+    : user?.roles?.some((role) =>
+          ["WAREHOUSE", "ROLE_WAREHOUSE", "WAREHOUSE_STAFF", "ROLE_WAREHOUSE_STAFF"].includes(
+            String(role)
+          )
+        )
+      ? "Thủ kho"
+      : "Nhà phân phối";
   const [messages, setMessages] = useState<DistributorChatMessage[]>([]);
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [input, setInput] = useState("");
@@ -251,7 +257,7 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
           <MessageSquare size={17} className="shrink-0 text-amber-700" />
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-gray-900">Trao đổi điều phối</h2>
-            <p className="truncate text-[11px] text-gray-500">Kênh riêng Admin ↔ Nhà phân phối · {shipmentCode}</p>
+            <p className="truncate text-[11px] text-gray-500">Kênh điều phối Admin / Kho ↔ Nhà phân phối · {shipmentCode}</p>
           </div>
         </div>
         <span className={`rounded-full border px-2 py-1 text-[10px] font-bold ${connectionStatus === "connected" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-900"}`}>

@@ -1,31 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import {
-  MessageSquare,
-  Search,
-  AlertTriangle,
-  CheckCircle2,
-  XCircle,
-  Send,
-  Phone,
-  User,
-  Package,
-  Calendar,
-  Sparkles,
-  Store,
-  RefreshCw,
-  Image as ImageIcon,
-  Clock,
-  ShieldAlert,
-  ArrowRight,
-  DollarSign,
-  Gift,
-  Check,
-  X,
-  ShieldCheck,
-  Headset,
-} from "lucide-react";
+import { Search, AlertTriangle, RefreshCw, X } from "lucide-react";
 import {
   orderChatService,
   type ChatChannel,
@@ -151,6 +127,7 @@ export function AdminMessagesPanel({
     }, 3500);
 
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterDispute, selectedOrderCode, selectedChannel]);
 
   async function loadInbox() {
@@ -192,6 +169,7 @@ export function AdminMessagesPanel({
     if (selectedOrderCode) {
       loadMessages(selectedOrderCode, selectedChannel);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedOrderCode, selectedChannel]);
 
   useEffect(() => {

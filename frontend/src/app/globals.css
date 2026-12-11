@@ -196,17 +196,7 @@ button[aria-label*="Turbopack"],
   box-shadow: 0 12px 24px rgba(0,0,0,0.08);
 }
 
-/* ??? Warehouse Classic Google Sheets Scope ??? */
-.warehouse-sheet button,
-.warehouse-sheet input,
-.warehouse-sheet select,
-.warehouse-sheet textarea {
-  border-radius: 2px;
-}
-.warehouse-sheet [role="dialog"] > section {
-  border-radius: 0px;
-  border-color: #cbd5e1;
-}
+/* Warehouse portal inherits the standard Warm Botanical rounded design system. */
 
 /* ??? Isolated Warehouse Voucher Print ??? */
 @media print {

@@ -17,7 +17,7 @@ import java.util.List;
 /** Inbox summaries for the Admin ↔ Distributor shipment-chat threads. */
 @RestController
 @RequestMapping("/api/v1/distributor/chat")
-@PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN')")
+@PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
 @RequiredArgsConstructor
 public class DistributorShipmentChatInboxController {
     private final DistributorShipmentChatService chatService;
@@ -29,7 +29,7 @@ public class DistributorShipmentChatInboxController {
             Authentication authentication
     ) {
         return ApiResponse.ok("Shipment chat inbox retrieved",
-                chatService.inbox(actor(authentication), isAdmin(authentication), q, unreadOnly));
+                chatService.inbox(actor(authentication), isStaffAllAccess(authentication), q, unreadOnly));
     }
 
     private String actor(Authentication authentication) {
@@ -39,8 +39,9 @@ public class DistributorShipmentChatInboxController {
         return authentication.getName();
     }
 
-    private boolean isAdmin(Authentication authentication) {
+    private boolean isStaffAllAccess(Authentication authentication) {
         return authentication.getAuthorities().stream()
-                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority())
+                        || "ROLE_WAREHOUSE".equals(authority.getAuthority()));
     }
 }

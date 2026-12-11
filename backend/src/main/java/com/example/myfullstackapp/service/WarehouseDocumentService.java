@@ -22,6 +22,9 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class WarehouseDocumentService {
+    @Autowired(required = false)
+    private WarehouseCustomerOrderSyncService customerOrderSync;
+
     private final InventoryService inventory;
     private final FefoAllocationService fefo;
     private final StockReservationService reservationService;
@@ -47,9 +50,13 @@ public class WarehouseDocumentService {
             throw new IllegalArgumentException("Transfer destination is required");
         if (type != Type.OUTBOUND && input.reservationId() != null)
             throw new IllegalArgumentException("Reservations are only used for outbound");
-        if ((type == Type.COUNT || type == Type.ADJUSTMENT)
+        if ((type == Type.COUNT
+                        || type == Type.ADJUSTMENT
+                        || type == Type.RETURN_IN
+                        || type == Type.DISPOSAL)
                 && (input.note() == null || input.note().isBlank()))
-            throw new IllegalArgumentException("Count and adjustment require a reason");
+            throw new IllegalArgumentException(
+                    "Count, adjustment, return-in and disposal require a reason");
         var document = new WarehouseDocument();
         document.setWarehouseId(warehouseId);
         document.setTargetWarehouseId(input.targetWarehouseId());
@@ -57,30 +64,53 @@ public class WarehouseDocumentService {
         document.setReservationId(input.reservationId());
         document.setNote(input.note());
         document.setCreatedBy(actor);
-        if (type == Type.TRANSFER && Boolean.TRUE.equals(input.inTransit())) {
+        if (type == Type.TRANSFER
+                && Boolean.TRUE.equals(input.inTransit())
+                && !warehouseId.equals(input.targetWarehouseId())) {
             document.setInTransit(true);
         }
         if (input.shipmentCode() != null && !input.shipmentCode().isBlank()) {
             if (type == Type.TRANSFER && Boolean.TRUE.equals(input.inTransit())
                     && !warehouseId.equals(input.targetWarehouseId())) {
                 document.setHandoverShipment(shipmentForHandover(document, input.shipmentCode()));
+            } else if (type == Type.RETURN_IN) {
+                document.setHandoverShipment(requireShipment(input.shipmentCode().trim()));
             } else if (type != Type.INBOUND) {
-                throw new ConflictException("Chỉ phiếu nhập và chuyển kho có vận chuyển mới được gắn chuyến.");
+                throw new ConflictException(
+                        "Chỉ phiếu nhập, hoàn nhập và chuyển kho có vận chuyển mới được gắn chuyến.");
             }
         }
         Set<String> keys = new HashSet<>();
         for (var inputLine : input.lines()) {
             boolean count = type == Type.COUNT || type == Type.ADJUSTMENT;
-            if (!count && inputLine.quantityKg().signum() <= 0)
+            boolean allowExpiredOrHeld = count || type == Type.RETURN_IN || type == Type.DISPOSAL;
+            boolean requireActiveLocation = !count && type != Type.DISPOSAL;
+            BigDecimal damaged = inputLine.safeDamagedKg();
+            if (damaged.signum() > 0 && type != Type.INBOUND)
+                throw new IllegalArgumentException("Số lượng hàng hỏng/lỗi chỉ áp dụng cho phiếu nhập kho");
+            if (type == Type.INBOUND) {
+                if (inputLine.quantityKg().signum() < 0 || damaged.signum() < 0
+                        || inputLine.quantityKg().add(damaged).signum() <= 0)
+                    throw new IllegalArgumentException(
+                            "Phiếu nhập cần có tổng khối lượng thực nhận và hàng hỏng lớn hơn 0");
+                if (damaged.signum() > 0
+                        && (inputLine.defectReason() == null || inputLine.defectReason().isBlank())
+                        && (input.note() == null || input.note().isBlank()))
+                    throw new IllegalArgumentException(
+                            "Khi có hàng hư hỏng/lỗi, vui lòng nhập rõ lý do để gửi thông báo cho Nông trại");
+            } else if (!count && inputLine.quantityKg().signum() <= 0)
                 throw new IllegalArgumentException("Movement quantity must be positive");
-            inventory.location(warehouseId, inputLine.locationId(), !count);
+            inventory.location(warehouseId, inputLine.locationId(), requireActiveLocation);
             var lot =
-                    count
+                    allowExpiredOrHeld
                             ? countLot(warehouseId, inputLine.locationId(), inputLine.lotId())
                             : lots.get(inputLine.lotId());
+            if (type == Type.INBOUND) {
+                lots.assertLotRoutedToWarehouse(lot.id(), inventory.requireWarehouse(warehouseId));
+            }
             if (!keys.add(key(inputLine.locationId(), lot.id())))
                 throw new IllegalArgumentException("Duplicate lot/location line");
-            if (!count) requireEligible(lot);
+            if (!allowExpiredOrHeld) requireEligible(lot);
             if (type == Type.TRANSFER) {
                 if (inputLine.targetLocationId() == null)
                     throw new IllegalArgumentException("Destination location is required");
@@ -98,6 +128,15 @@ public class WarehouseDocumentService {
             line.setLocationId(inputLine.locationId());
             line.setTargetLocationId(inputLine.targetLocationId());
             line.setQuantityKg(inputLine.quantityKg());
+            line.setDamagedKg(damaged);
+            line.setDefectReason(
+                    inputLine.defectReason() != null && !inputLine.defectReason().isBlank()
+                            ? inputLine.defectReason().trim()
+                            : (damaged.signum() > 0 && input.note() != null ? input.note().trim() : null));
+            line.setDefectEvidenceUrl(
+                    damaged.signum() > 0 && inputLine.defectEvidenceUrl() != null && !inputLine.defectEvidenceUrl().isBlank()
+                            ? inputLine.defectEvidenceUrl().trim()
+                            : null);
             if (count) {
                 var balance = inventory.find(warehouseId, line.getLocationId(), line.getLotId());
                 line.setExpectedKg(
@@ -160,6 +199,7 @@ public class WarehouseDocumentService {
         Type type = document.getType();
         if (type != Type.COUNT
                 && type != Type.ADJUSTMENT
+                && type != Type.DISPOSAL
                 && !inventory.requireWarehouse(warehouseId).isActive())
             throw new ConflictException("Warehouse is inactive");
         Map<String, LotSummary> lotData = new HashMap<>();
@@ -170,7 +210,7 @@ public class WarehouseDocumentService {
                         .distinct()
                         .sorted()
                         .toList()) {
-            if (type != Type.COUNT && type != Type.ADJUSTMENT) {
+            if (type == Type.INBOUND || type == Type.OUTBOUND || type == Type.TRANSFER) {
                 lotData.put(
                         lotId, type == Type.INBOUND ? lots.lockForReceipt(lotId) : lots.get(lotId));
             }
@@ -181,7 +221,13 @@ public class WarehouseDocumentService {
             requireInboundMatch(inboundShipment, lotData.values().iterator().next().lotCode(),
                     inventory.requireWarehouse(warehouseId));
         }
-        if (type == Type.INBOUND) validateInboundQuantities(document, lotData, inboundShipment);
+        if (type == Type.INBOUND) {
+            Warehouse currentWh = inventory.requireWarehouse(warehouseId);
+            for (String lotId : lotData.keySet()) {
+                lots.assertLotRoutedToWarehouse(lotId, currentWh);
+            }
+            validateInboundQuantities(document, lotData, inboundShipment);
+        }
         if (type == Type.OUTBOUND) validateOutbound(document, lotData);
         if (type == Type.TRANSFER) {
             if (document.getHandoverShipment() != null) {
@@ -203,8 +249,13 @@ public class WarehouseDocumentService {
                             line.getTargetLocationId(), line.getQuantityKg(), BigDecimal::add);
                 }
                 for (var entry : targetLocationDemands.entrySet()) {
-                    inventory.checkCapacity(
-                            document.getTargetWarehouseId(), entry.getKey(), entry.getValue());
+                    if (interWarehouse) {
+                        inventory.checkCapacity(
+                                document.getTargetWarehouseId(), entry.getKey(), entry.getValue());
+                    } else {
+                        inventory.checkLocationCapacity(
+                                document.getTargetWarehouseId(), entry.getKey(), entry.getValue());
+                    }
                 }
             }
         }
@@ -214,15 +265,17 @@ public class WarehouseDocumentService {
             switch (type) {
                 case INBOUND -> {
                     requireEligible(lot);
-                    inventory.change(
-                            warehouseId,
-                            line.getLocationId(),
-                            lot,
-                            quantity,
-                            id,
-                            "INBOUND",
-                            actor,
-                            null);
+                    if (quantity.signum() > 0) {
+                        inventory.change(
+                                warehouseId,
+                                line.getLocationId(),
+                                lot,
+                                quantity,
+                                id,
+                                "INBOUND",
+                                actor,
+                                null);
+                    }
                 }
                 case OUTBOUND -> {
                     requireEligible(lot);
@@ -293,6 +346,48 @@ public class WarehouseDocumentService {
                                 null);
                     }
                 }
+                case RETURN_IN -> {
+                    lot = countLot(warehouseId, line.getLocationId(), line.getLotId());
+                    lotData.putIfAbsent(line.getLotId(), lot);
+                    var returnedBalance =
+                            inventory.change(
+                                    warehouseId,
+                                    line.getLocationId(),
+                                    lot,
+                                    quantity,
+                                    id,
+                                    "RETURN_IN",
+                                    actor,
+                                    null);
+                    // Returned goods MUST pass KCS before becoming allocatable to customer orders.
+                    if (!returnedBalance.isHeld()) {
+                        returnedBalance.setHeld(true);
+                        balances.saveAndFlush(returnedBalance);
+                    }
+                    var inspection = new QualityInspection();
+                    inspection.setWarehouseId(warehouseId);
+                    inspection.setBalanceId(returnedBalance.getId());
+                    inspection.setHeld(true);
+                    inspection.setNote(
+                            "Hoàn nhập giao thất bại/trả hàng (RETURN_IN) — tự động giữ chờ kiểm"
+                                    + " định KCS: "
+                                    + document.getNote());
+                    inspection.setActor(actor);
+                    inspections.save(inspection);
+                }
+                case DISPOSAL -> {
+                    lot = countLot(warehouseId, line.getLocationId(), line.getLotId());
+                    lotData.putIfAbsent(line.getLotId(), lot);
+                    inventory.change(
+                            warehouseId,
+                            line.getLocationId(),
+                            lot,
+                            quantity.negate(),
+                            id,
+                            "DISPOSAL",
+                            actor,
+                            null);
+                }
             }
         }
         if (document.getReservationId() != null) {
@@ -339,18 +434,74 @@ public class WarehouseDocumentService {
                     .toList();
             if (!lotCodes.isEmpty()) {
                 if (type == Type.INBOUND) {
-                    var fullyReceived = lotData.values().stream()
-                            .filter(lot -> movements.totalReceived(lot.id()).compareTo(initialKg(lot)) >= 0)
-                            .map(LotSummary::lotCode).filter(Objects::nonNull).distinct().toList();
+                    List<WarehouseLotInboundEvent.LotReceiptSummary> summaries = new ArrayList<>();
+                    List<String> fullyReceived = new ArrayList<>();
+                    for (LotSummary lot : lotData.values()) {
+                        if (lot.lotCode() == null || lot.lotCode().isBlank()) continue;
+                        BigDecimal declared = initialKg(lot);
+                        BigDecimal receiptGood = BigDecimal.ZERO;
+                        BigDecimal receiptDamaged = BigDecimal.ZERO;
+                        List<String> reasons = new ArrayList<>();
+                        List<String> racks = new ArrayList<>();
+                        String evidenceUrl = null;
+                        for (var line : saved.getLines()) {
+                            if (!lot.id().equals(line.getLotId())) continue;
+                            receiptGood = receiptGood.add(line.getQuantityKg());
+                            if (line.getDamagedKg() != null) {
+                                receiptDamaged = receiptDamaged.add(line.getDamagedKg());
+                            }
+                            if (line.getDefectReason() != null && !line.getDefectReason().isBlank()) {
+                                reasons.add(line.getDefectReason().trim());
+                            }
+                            if (evidenceUrl == null && line.getDefectEvidenceUrl() != null && !line.getDefectEvidenceUrl().isBlank()) {
+                                evidenceUrl = line.getDefectEvidenceUrl().trim();
+                            }
+                            try {
+                                var loc = inventory.location(warehouseId, line.getLocationId(), false);
+                                String zLabel = loc.getZone() != null ? "[" + loc.getZone().getCode() + "] " : "";
+                                racks.add(zLabel + loc.getCode());
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        BigDecimal totalGood = movements.totalReceived(lot.id());
+                        if (totalGood == null) totalGood = receiptGood;
+                        BigDecimal totalDamaged = documents.totalConfirmedDamagedKg(lot.id());
+                        if (totalDamaged == null) totalDamaged = receiptDamaged;
+                        boolean complete = totalGood.add(totalDamaged).compareTo(declared) >= 0;
+                        if (complete) fullyReceived.add(lot.lotCode());
+                        String reason = reasons.isEmpty()
+                                ? (saved.getNote() != null ? saved.getNote().trim() : null)
+                                : String.join("; ", reasons.stream().distinct().toList());
+                        String rackSummary = racks.isEmpty() ? null : String.join(", ", racks.stream().distinct().toList());
+                        summaries.add(
+                                new WarehouseLotInboundEvent.LotReceiptSummary(
+                                        lot.lotCode(),
+                                        declared,
+                                        receiptGood,
+                                        receiptDamaged,
+                                        totalGood,
+                                        totalDamaged,
+                                        reason,
+                                        rackSummary,
+                                        complete,
+                                        evidenceUrl));
+                    }
+                    fullyReceived = fullyReceived.stream().distinct().toList();
                     if (inboundShipment != null && inboundShipment.getPlannedQuantityKg() != null) {
                         distributorShipments.recordPlannedWarehouseReceipt(inboundShipment, warehouseName,
-                                inboundQuantity(saved), saved.getId());
+                                inboundAccountedQuantity(saved), saved.getId());
                     } else {
                         completeInboundShipments(saved, inventory.requireWarehouse(warehouseId), fullyReceived);
                     }
                     if (eventPublisher != null)
-                        eventPublisher.publishEvent(new WarehouseLotInboundEvent(warehouseName, actor, lotCodes, fullyReceived));
-                } else if (eventPublisher != null && (type == Type.OUTBOUND || type == Type.TRANSFER)) {
+                        eventPublisher.publishEvent(
+                                new WarehouseLotInboundEvent(
+                                        warehouseName, actor, lotCodes, fullyReceived, summaries));
+                } else if (eventPublisher != null
+                        && (type == Type.OUTBOUND
+                                || type == Type.TRANSFER
+                                || type == Type.RETURN_IN
+                                || type == Type.DISPOSAL)) {
                     String targetName = type == Type.TRANSFER && document.getTargetWarehouseId() != null
                             ? inventory.requireWarehouse(document.getTargetWarehouseId()).getName()
                             : null;
@@ -365,16 +516,24 @@ public class WarehouseDocumentService {
     private void validateInboundQuantities(WarehouseDocument receipt, Map<String, LotSummary> lotData,
             Shipment shipment) {
         boolean planned = shipment != null && shipment.getPlannedQuantityKg() != null;
-        if (planned && inboundQuantity(receipt).add(shipment.getReceivedQuantityKg())
+        if (planned && inboundAccountedQuantity(receipt).add(shipment.getReceivedQuantityKg())
                 .compareTo(shipment.getPlannedQuantityKg()) > 0)
-            throw new ConflictException("Số lượng nhập vượt phần còn lại của chuyến.");
+            throw new ConflictException("Số lượng nhập (kể cả hàng hỏng) vượt phần còn lại của chuyến.");
 
         Map<String, BigDecimal> quantityByLot = new HashMap<>();
-        for (var line : receipt.getLines())
-            quantityByLot.merge(line.getLotId(), line.getQuantityKg(), BigDecimal::add);
+        for (var line : receipt.getLines()) {
+            BigDecimal lineAccounted =
+                    line.getQuantityKg()
+                            .add(line.getDamagedKg() == null ? BigDecimal.ZERO : line.getDamagedKg());
+            quantityByLot.merge(line.getLotId(), lineAccounted, BigDecimal::add);
+        }
         for (var entry : quantityByLot.entrySet()) {
             LotSummary lot = lotData.get(entry.getKey());
-            BigDecimal remaining = initialKg(lot).subtract(movements.totalReceived(lot.id()));
+            BigDecimal alreadyReceived = movements.totalReceived(lot.id());
+            if (alreadyReceived == null) alreadyReceived = BigDecimal.ZERO;
+            BigDecimal alreadyDamaged = documents.totalConfirmedDamagedKg(lot.id());
+            if (alreadyDamaged == null) alreadyDamaged = BigDecimal.ZERO;
+            BigDecimal remaining = initialKg(lot).subtract(alreadyReceived.add(alreadyDamaged));
             if (entry.getValue().compareTo(remaining) > 0)
                 throw new ConflictException("Total receipts exceed the Farmer lot initial quantity");
             if (!planned) {
@@ -385,8 +544,12 @@ public class WarehouseDocumentService {
         }
     }
 
-    private BigDecimal inboundQuantity(WarehouseDocument receipt) {
-        return receipt.getLines().stream().map(WarehouseDocumentLine::getQuantityKg)
+    private BigDecimal inboundAccountedQuantity(WarehouseDocument receipt) {
+        return receipt.getLines().stream()
+                .map(
+                        l ->
+                                l.getQuantityKg()
+                                        .add(l.getDamagedKg() == null ? BigDecimal.ZERO : l.getDamagedKg()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
@@ -751,8 +914,14 @@ public class WarehouseDocumentService {
             publishHandover(saved, actor);
             return view(saved);
         }
-        if (document.getStatus() != Status.CONFIRMED && document.getStatus() != Status.IN_TRANSIT)
+        if (document.getType() == Type.TRANSFER) {
+            if (document.getStatus() != Status.IN_TRANSIT) {
+                throw new ConflictException(
+                        "Chỉ phiếu chuyển kho liên kho đang vận chuyển mới được ghi nhận bàn giao.");
+            }
+        } else if (document.getStatus() != Status.CONFIRMED) {
             throw new ConflictException("Confirm document before handover");
+        }
         Shipment shipment = shipmentForHandover(document, input.shipmentCode());
         if (shipment != null) document.setHandoverShipment(shipment);
         document.setHandoverReference(input.reference().trim());
@@ -812,6 +981,18 @@ public class WarehouseDocumentService {
             if (saved.getHandoverShipment() != null) {
                 distributorShipments.recordWarehouseHandover(
                         saved.getHandoverShipment(), warehouseName, saved.getHandoverReference(), lotCodes);
+            }
+            if (customerOrderSync != null
+                    && saved.getType() == Type.OUTBOUND
+                    && saved.getReservationId() != null) {
+                customerOrderSync.onWarehouseOutboundHandedOver(
+                        saved.getWarehouseId(),
+                        warehouseName,
+                        saved.getReservationId(),
+                        saved.getHandoverReference(),
+                        shipmentCode,
+                        lotCodes,
+                        actor);
             }
             if (eventPublisher != null && !lotCodes.isEmpty()) {
                 eventPublisher.publishEvent(new WarehouseLotLifecycleEvent(
@@ -1006,7 +1187,10 @@ public class WarehouseDocumentService {
                                                 l.getTargetLocationId(),
                                                 l.getQuantityKg(),
                                                 l.getExpectedKg(),
-                                                l.getReceivedQuantityKg()))
+                                                l.getReceivedQuantityKg(),
+                                                l.getDamagedKg() == null ? BigDecimal.ZERO : l.getDamagedKg(),
+                                                l.getDefectReason(),
+                                                l.getDefectEvidenceUrl()))
                         .toList(),
                 d.getHandoverBy(),
                 d.getHandedOverAt(),

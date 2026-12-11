@@ -1,19 +1,6 @@
 "use client";
 
-import {
-  FileText,
-  ShieldCheck,
-  Truck,
-  RotateCcw,
-  CheckCircle2,
-  Lock,
-  ChevronRight,
-  ArrowLeft,
-  Sparkles,
-  Leaf,
-  Scale,
-  PhoneCall,
-} from "lucide-react";
+import { Truck, RotateCcw, Lock, ChevronRight, ArrowLeft, Leaf, Scale, PhoneCall } from "lucide-react";
 import Link from "next/link";
 
 export default function TermsPage() {

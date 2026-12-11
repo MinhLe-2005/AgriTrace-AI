@@ -46,6 +46,8 @@ public class PayOSService {
     private final OrderRepository orderRepository;
     private final LoyaltyService loyaltyService;
     private final ObjectMapper objectMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private StockReservationService stockReservations;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -180,6 +182,9 @@ public class PayOSService {
         order.setStatus("PAID");
         order.setPaidAt(LocalDateTime.now());
         order.setPaymentRef(reference);
+        if (stockReservations != null && order.getId() != null) {
+            stockReservations.extendExpiryOnPayment(order.getId());
+        }
         int basePts = order.getPointsAwarded() != null && order.getPointsAwarded() > 0
                 ? order.getPointsAwarded()
                 : LoyaltyService.computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());

@@ -18,6 +18,7 @@ interface Props {
   rulesError: unknown;
   busy: boolean;
   statusFilter: string;
+  locationLabel?: (locationId: string) => string;
   onStatusFilterChange: (next: string) => void;
   onRefreshAlerts: () => void;
   onReconcileEndOfDay: () => void;
@@ -33,6 +34,7 @@ export function WarehouseAlertsTab({
   rulesError,
   busy,
   statusFilter,
+  locationLabel,
   onStatusFilterChange,
   onRefreshAlerts,
   onReconcileEndOfDay,
@@ -95,7 +97,7 @@ export function WarehouseAlertsTab({
         tồn tại, cảnh báo đã hoàn tất sẽ mở lại ở lần quét sau.
       </p>
       <WarehouseTable
-        head={["Mức độ", "Loại", "Nội dung", "Trạng thái", "Thao tác"]}
+        head={["Mức độ", "Loại", "Vị trí / Khu", "Nội dung", "Trạng thái", "Thao tác"]}
         empty={!filteredAlerts.length}
       >
         {filteredAlerts.map((a) => (
@@ -120,6 +122,9 @@ export function WarehouseAlertsTab({
               </span>
             </td>
             <td>{ALERT_TYPE_LABELS[a.type] ?? a.type}</td>
+            <td className="whitespace-nowrap text-xs font-medium text-slate-700">
+              {a.locationId && locationLabel ? locationLabel(a.locationId) : "Toàn kho"}
+            </td>
             <td>{a.message}</td>
             <td>
               <WarehouseStatusBadge value={a.status} />

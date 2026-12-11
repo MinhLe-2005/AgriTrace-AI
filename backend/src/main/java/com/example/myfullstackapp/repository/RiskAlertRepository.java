@@ -11,6 +11,9 @@ public interface RiskAlertRepository extends JpaRepository<RiskAlert, UUID> {
 
     List<RiskAlert> findByWarehouseIdAndStatusNotOrderByUpdatedAtDesc(UUID warehouseId, String status);
 
+    List<RiskAlert> findByWarehouseIdInAndStatusNotOrderByUpdatedAtDesc(
+            Collection<UUID> warehouseIds, String status);
+
     Optional<RiskAlert> findByWarehouseIdAndFingerprint(UUID warehouseId, String fingerprint);
 
     List<RiskAlert> findByWarehouseIdAndFingerprintStartingWithAndStatusNot(

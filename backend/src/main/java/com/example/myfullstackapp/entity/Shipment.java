@@ -58,6 +58,8 @@ public class Shipment {
     @Column(length = 64)
     private String lotCode;
 
+    private UUID originWarehouseId;
+
     private UUID destinationWarehouseId;
 
     @Column(precision = 16, scale = 3)

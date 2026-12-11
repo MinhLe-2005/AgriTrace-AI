@@ -1,28 +1,6 @@
 "use client";
 
-import {
-  ArrowRight,
-  Award,
-  Bot,
-  BookOpen,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  Compass,
-  FileText,
-  Gift,
-  HelpCircle,
-  Leaf,
-  MessageSquare,
-  Package,
-  QrCode,
-  ShieldCheck,
-  Sparkles,
-  Truck,
-  UserCheck,
-  Users,
-  Warehouse,
-} from "lucide-react";
+import { ArrowRight, Award, Calendar, CheckCircle2, Clock, Compass, Gift, HelpCircle, Leaf, MessageSquare, Package, QrCode, ShieldCheck, Sparkles, Truck, Users, Warehouse } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";

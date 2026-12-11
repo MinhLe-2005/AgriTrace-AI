@@ -198,8 +198,8 @@ function OrderLines({
             key={line.productId}
             className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800"
           >
-            <strong>{line.productId}</strong> · Chưa quy đổi được số lượng trên
-            đơn sang kg. Hãy khai báo quy đổi trọng lượng ở tab Kho & vị trí.
+            <strong>{line.productName || line.productId}</strong> · Chưa quy đổi được số lượng trên
+            đơn sang kg. Hãy khai báo quy đổi trọng lượng ở tab Sơ đồ &amp; Vị trí.
           </p>
         ))}
 
@@ -214,7 +214,7 @@ function OrderLines({
             >
               {lines.map((line) => (
                 <option key={line.productId} value={line.productId}>
-                  {line.productId}
+                  {line.productName || line.productId}
                 </option>
               ))}
             </Select>

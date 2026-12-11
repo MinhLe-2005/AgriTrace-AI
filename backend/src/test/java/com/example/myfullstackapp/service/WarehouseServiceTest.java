@@ -132,6 +132,37 @@ class WarehouseServiceTest {
         assertThrows(ResourceNotFoundException.class, () -> service.getById(UUID.randomUUID()));
     }
 
+    @Test
+    void deactivationIsBlockedWhenIncomingInTransitTransferExists() {
+        StockBalanceRepository balances = mock(StockBalanceRepository.class);
+        StockReservationRepository reservations = mock(StockReservationRepository.class);
+        WarehouseDocumentRepository documents = mock(WarehouseDocumentRepository.class);
+        var guarded =
+                new WarehouseService(
+                        warehouses,
+                        locations,
+                        users,
+                        Mappers.getMapper(WarehouseMapper.class),
+                        new CapacityValidationService(),
+                        balances,
+                        reservations,
+                        documents);
+        when(balances.sumQuantityByWarehouse(warehouse.getId())).thenReturn(BigDecimal.ZERO);
+        when(reservations.findByWarehouseIdAndStatusAndExpiresAtAfter(any(), any(), any()))
+                .thenReturn(java.util.List.of());
+        when(documents.countByWarehouseIdAndStatus(
+                        warehouse.getId(), WarehouseDocument.Status.IN_TRANSIT))
+                .thenReturn(0L);
+        when(documents.countByTargetWarehouseIdAndTypeAndStatus(
+                        warehouse.getId(),
+                        WarehouseDocument.Type.TRANSFER,
+                        WarehouseDocument.Status.IN_TRANSIT))
+                .thenReturn(1L);
+
+        assertThrows(ConflictException.class, () -> guarded.setActive(warehouse.getId(), false));
+        verify(warehouses, never()).saveAndFlush(any());
+    }
+
     private WarehouseCreateRequest createRequest(UUID managerId) {
         return new WarehouseCreateRequest(
                 "Store",

@@ -1,37 +1,6 @@
 "use client";
 
-import {
-  Award,
-  Bell,
-  BookOpen,
-  CheckCheck,
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  Gift,
-  HelpCircle,
-  KeyRound,
-  Leaf,
-  LogOut,
-  Menu,
-  PhoneCall,
-  QrCode,
-  RotateCcw,
-  Scale,
-  Shield,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Sprout,
-  Tag,
-  Truck,
-  User,
-  Warehouse,
-  X,
-  Zap,
-  Megaphone,
-  Flame,
-} from "lucide-react";
+import { Award, Bell, BookOpen, CheckCheck, ChevronDown, FileText, Gift, HelpCircle, KeyRound, Leaf, LogOut, Menu, PhoneCall, QrCode, Scale, Shield, ShieldCheck, ShoppingBag, Sparkles, Sprout, Tag, Truck, User, Warehouse, X, Flame } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
@@ -153,6 +122,7 @@ export function MainNavbar() {
     return () => {
       mounted = false;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, user?.email, isSpecialRole, updateUser]);
 
   // Sync live notifications from user orders, vouchers, and verification

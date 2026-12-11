@@ -35,6 +35,34 @@ public class WarehouseOrderQuery {
         requireOpen(states.getFirst());
     }
 
+    public void lockReadyForDispatch(Long orderId) {
+        var states =
+                jdbc.queryForList(
+                        "select status from agri_orders where id=? for update",
+                        String.class,
+                        orderId);
+        if (states.isEmpty()) throw new ResourceNotFoundException("Order not found");
+        String status = states.getFirst();
+        requireOpen(status);
+        if ("PENDING_PAYMENT".equalsIgnoreCase(status.trim())) {
+            throw new ConflictException(
+                    "Đơn hàng chưa hoàn tất thanh toán (PENDING_PAYMENT), chưa thể xuất kho.");
+        }
+    }
+
+    public Map<Long, String> statuses(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) return Map.of();
+        String params = String.join(",", Collections.nCopies(orderIds.size(), "?"));
+        Map<Long, String> statuses = new HashMap<>();
+        jdbc.query(
+                "select id, status from agri_orders where id in (" + params + ")",
+                rs -> {
+                    statuses.put(rs.getLong(1), rs.getString(2));
+                },
+                orderIds.toArray());
+        return statuses;
+    }
+
     private void requireOpen(String status) {
         if (status == null || status.isBlank() || CLOSED.contains(status.trim().toUpperCase(Locale.ROOT)))
             throw new ConflictException("Order is already closed");
@@ -174,12 +202,14 @@ public class WarehouseOrderQuery {
         String parameters = String.join(",", Collections.nCopies(orderCodes.size(), "?"));
         var rows = jdbc.query("""
                 select o.id as order_id, o.order_code, r.warehouse_id,
+                       w.code as warehouse_code, w.name as warehouse_name, w.location as warehouse_location,
                        r.status='ACTIVE' and r.expires_at>current_timestamp
                        and exists (select 1 from wh_reservation_lines l
                                    where l.reservation_id=r.id and l.quantity_kg>l.dispatched_kg) as reserved,
                        d.status as document_status, s.id as shipment_id, s.shipment_code
                 from agri_orders o
                 join wh_reservations r on r.order_id=o.id
+                left join warehouses w on w.id=r.warehouse_id
                 left join wh_documents d on d.reservation_id=r.id and d.type='OUTBOUND'
                       and d.status in ('CONFIRMED','HANDED_OVER')
                 left join agri_shipments s on s.id=d.handover_shipment_id
@@ -189,6 +219,9 @@ public class WarehouseOrderQuery {
                         rs.getLong("order_id"),
                         rs.getString("order_code"),
                         rs.getObject("warehouse_id", UUID.class),
+                        rs.getString("warehouse_code"),
+                        rs.getString("warehouse_name"),
+                        rs.getString("warehouse_location"),
                         rs.getBoolean("reserved"),
                         rs.getString("document_status"),
                         rs.getObject("shipment_id", Long.class),
@@ -226,7 +259,35 @@ public class WarehouseOrderQuery {
             else status = Status.DISPATCHED;
             List<String> codes = activeRows.stream().map(PreparationRow::shipmentCode)
                     .filter(Objects::nonNull).distinct().sorted().toList();
-            result.put(code, new OrderWarehousePreparation(status, codes, totalWarehouses, handedOverWarehouses));
+            Map<UUID, OrderWarehousePreparation.WarehouseRef> warehouseRefs = new LinkedHashMap<>();
+            for (var row : activeRows) {
+                if (row.warehouseId() == null) continue;
+                boolean rowHandedOver = "HANDED_OVER".equals(row.documentStatus());
+                warehouseRefs.compute(
+                        row.warehouseId(),
+                        (whId, existing) ->
+                                existing == null
+                                        ? new OrderWarehousePreparation.WarehouseRef(
+                                                whId,
+                                                row.warehouseCode(),
+                                                row.warehouseName(),
+                                                row.warehouseLocation(),
+                                                rowHandedOver)
+                                        : new OrderWarehousePreparation.WarehouseRef(
+                                                whId,
+                                                existing.code(),
+                                                existing.name(),
+                                                existing.location(),
+                                                existing.handedOver() || rowHandedOver));
+            }
+            result.put(
+                    code,
+                    new OrderWarehousePreparation(
+                            status,
+                            codes,
+                            totalWarehouses,
+                            handedOverWarehouses,
+                            List.copyOf(warehouseRefs.values())));
         });
         return result;
     }
@@ -239,8 +300,17 @@ public class WarehouseOrderQuery {
         }
     }
 
-    private record PreparationRow(long orderId, String orderCode, UUID warehouseId, boolean reserved,
-                                  String documentStatus, Long shipmentId, String shipmentCode) {}
+    private record PreparationRow(
+            long orderId,
+            String orderCode,
+            UUID warehouseId,
+            String warehouseCode,
+            String warehouseName,
+            String warehouseLocation,
+            boolean reserved,
+            String documentStatus,
+            Long shipmentId,
+            String shipmentCode) {}
 
     public BigDecimal demandKg(UUID warehouseId, Long orderId, String product) {
         return demandKg(orderId, product);

@@ -66,6 +66,7 @@ export function ReportChatModal({
     setReason(presets[0]);
     setNote("");
     setIncludeTranscript(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialMode, reportedMessage?.id, reporterRole]);
 
   if (!isOpen || !orderCode) return null;

@@ -249,9 +249,10 @@ public class OrderController {
         stockReservations.reserveNewOrder(saved).ifPresent(saved::setLotCode);
         enrichOrderItemLots(List.of(saved));
         saved = orderRepository.saveAndFlush(saved);
-        boolean hasWarehouseReservation = stockReservations.hasAnyReservation(saved.getId());
+        Set<String> reservedKeys = stockReservations.reservedProductKeys(saved.getId());
+        boolean hasWarehouseReservation = !reservedKeys.isEmpty() || stockReservations.hasAnyReservation(saved.getId());
         saved.getItems().stream()
-                .filter(item -> item.getProductId() == null || !hasWarehouseReservation)
+                .filter(item -> isFarmOnlyOrderItem(item, reservedKeys, hasWarehouseReservation))
                 .sorted(java.util.Comparator.comparing(OrderItem::getName))
                 .forEach(item -> deductProductStock(item.getProductId(), item.getName(), item.getQty()));
 
@@ -292,6 +293,10 @@ public class OrderController {
         }
         if (NON_CANCELLABLE_STATUSES.contains(currentStatus)) {
             throw new IllegalArgumentException("Không thể hủy đơn hàng khi đơn đã chuyển sang trạng thái " + currentStatus);
+        }
+        if (stockReservations.hasDispatchedStock(order.getId())) {
+            throw new com.example.myfullstackapp.exception.ConflictException(
+                    "Đơn hàng đã được kho xuất hàng, không thể tự hủy. Vui lòng liên hệ hỗ trợ.");
         }
 
         applyCancellation(order, request != null && request.getReason() != null ? request.getReason() : "Khách hàng yêu cầu hủy đơn");
@@ -371,6 +376,10 @@ public class OrderController {
                         : "ADMIN_VERIFIED_VIETQR");
             }
         }
+        if ("PAID".equals(newStatus)
+                || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
+            stockReservations.extendExpiryOnPayment(order.getId());
+        }
         Order saved = orderRepository.save(order);
         if ("DELIVERED".equals(newStatus) && deliverySyncService != null) {
             try {
@@ -410,6 +419,7 @@ public class OrderController {
         }
 
         order.setPaymentRef("PENDING_ADMIN_APPROVAL");
+        stockReservations.extendExpiryOnPayment(order.getId());
         if (note != null && !note.isBlank()) {
             order.setDeliveryNote((order.getDeliveryNote() != null ? order.getDeliveryNote() + " | " : "") + "Khách báo CK: " + note.trim());
         }
@@ -464,6 +474,18 @@ public class OrderController {
         } catch (Exception e) {
             log.warn("Could not deduct stock for {}: {}", productName, e.getMessage());
         }
+    }
+
+    private boolean isFarmOnlyOrderItem(OrderItem item, Set<String> reservedKeys, boolean hasWarehouseReservation) {
+        if (item == null) return false;
+        if (item.getProductId() == null || item.getProductId().isBlank()) return true;
+        if (!hasWarehouseReservation) return true;
+        if (reservedKeys == null || reservedKeys.isEmpty()) return false;
+        String skuKey = "SKU:" + item.getProductId().trim();
+        if (reservedKeys.contains(skuKey)) return false;
+        if (item.getLegacyStockName() != null && reservedKeys.contains(item.getLegacyStockName())) return false;
+        if (item.getName() != null && reservedKeys.contains(item.getName())) return false;
+        return true;
     }
 
     private void enrichOrderItemLots(List<Order> orders) {

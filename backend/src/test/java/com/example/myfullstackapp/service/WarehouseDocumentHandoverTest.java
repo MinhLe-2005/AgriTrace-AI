@@ -119,4 +119,65 @@ class WarehouseDocumentHandoverTest {
         assertEquals("SHIP-TAY", view.shipmentCode());
         assertEquals(Status.HANDED_OVER, view.status());
     }
+
+    @Test
+    void rejectsHandoverOnConfirmedIntraWarehouseTransfer() {
+        UUID warehouseId = UUID.randomUUID();
+        UUID docId = UUID.randomUUID();
+        WarehouseDocument doc = new WarehouseDocument();
+        doc.setId(docId);
+        doc.setWarehouseId(warehouseId);
+        doc.setTargetWarehouseId(warehouseId);
+        doc.setType(Type.TRANSFER);
+        doc.setStatus(Status.CONFIRMED);
+        doc.setCreatedBy("staff");
+
+        when(documents.findScopedForUpdate(docId, warehouseId)).thenReturn(Optional.of(doc));
+
+        assertThrows(
+                ConflictException.class,
+                () -> service.handover(warehouseId, docId, new HandoverInput("BB-LOCAL", null), "staff"));
+    }
+
+    @Test
+    void intraWarehouseTransferChecksTargetLocationCapacityOnly() {
+        UUID warehouseId = UUID.randomUUID();
+        UUID docId = UUID.randomUUID();
+        UUID rackA = UUID.randomUUID();
+        UUID rackB = UUID.randomUUID();
+
+        var warehouse = com.example.myfullstackapp.entity.Warehouse.builder()
+                .id(warehouseId).name("Kho A").location("HCM")
+                .capacityTons(new java.math.BigDecimal("10.00")).active(true).build();
+        WarehouseDocument doc = new WarehouseDocument();
+        doc.setId(docId);
+        doc.setWarehouseId(warehouseId);
+        doc.setTargetWarehouseId(warehouseId);
+        doc.setType(Type.TRANSFER);
+        doc.setStatus(Status.DRAFT);
+        doc.setCreatedBy("staff");
+        var line = new com.example.myfullstackapp.entity.WarehouseDocumentLine();
+        line.setDocument(doc);
+        line.setLotId("1");
+        line.setLocationId(rackA);
+        line.setTargetLocationId(rackB);
+        line.setQuantityKg(new java.math.BigDecimal("2000"));
+        doc.getLines().add(line);
+
+        var scope = mock(WarehouseDocumentRepository.LockScope.class);
+        when(scope.getWarehouseId()).thenReturn(warehouseId);
+        when(scope.getTargetWarehouseId()).thenReturn(warehouseId);
+        when(documents.findLockScopeByIdAndWarehouseId(docId, warehouseId)).thenReturn(Optional.of(scope));
+        when(documents.findScopedForUpdate(docId, warehouseId)).thenReturn(Optional.of(doc));
+        when(inventory.requireWarehouse(warehouseId)).thenReturn(warehouse);
+        when(lots.get("1")).thenReturn(new com.example.myfullstackapp.dto.warehouse.WarehouseOperations.LotSummary(
+                "1", "SKU:1", "LOT-1", java.time.LocalDate.now().plusDays(10),
+                new java.math.BigDecimal("5000"), "KG", "APPROVED"));
+        when(documents.saveAndFlush(any(WarehouseDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var view = service.confirm(warehouseId, docId, "staff");
+        assertEquals(Status.CONFIRMED, view.status());
+        verify(inventory).checkLocationCapacity(warehouseId, rackB, new java.math.BigDecimal("2000"));
+        verify(inventory, never()).checkCapacity(any(), any(), any());
+    }
 }

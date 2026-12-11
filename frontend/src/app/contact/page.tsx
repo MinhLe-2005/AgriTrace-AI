@@ -1,24 +1,6 @@
 "use client";
 
-import {
-  Building2,
-  Check,
-  CheckCircle2,
-  Clock,
-  Copy,
-  ExternalLink,
-  HelpCircle,
-  Leaf,
-  Mail,
-  MapPin,
-  MessageCircle,
-  MessageSquare,
-  Phone,
-  Send,
-  Sparkles,
-  UserCheck,
-  Loader2,
-} from "lucide-react";
+import { Building2, Check, CheckCircle2, Clock, Copy, ExternalLink, HelpCircle, Mail, MapPin, Phone, Send, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
@@ -103,12 +85,6 @@ export default function ContactPage() {
       setTimeout(() => setCopied(false), 2500);
     }
   }
-
-  const mailtoLink = `mailto:${targetEmail}?subject=${encodeURIComponent(
-    formData.subject || `Liên hệ từ ${formData.name || "Khách hàng"} [${detectedRole}]`
-  )}&body=${encodeURIComponent(
-    `Xin chào AgriTrace AI,\n\nHọ và tên: ${formData.name}\nSố điện thoại: ${formData.phone}\nEmail: ${formData.email}\nVai trò: ${detectedRole}\n\nNội dung liên hệ:\n${formData.message}\n\nTrân trọng!`
-  )}`;
 
   const gmailWebLink = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
     targetEmail

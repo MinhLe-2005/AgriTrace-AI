@@ -38,4 +38,13 @@ public class WarehouseDocumentLine {
     private BigDecimal expectedKg;
 
     private Long expectedVersion;
+
+    @Column(name = "damaged_kg", nullable = false, precision = 14, scale = 3)
+    private BigDecimal damagedKg = BigDecimal.ZERO;
+
+    @Column(name = "defect_reason", length = 500)
+    private String defectReason;
+
+    @Column(name = "defect_evidence_url", length = 500)
+    private String defectEvidenceUrl;
 }

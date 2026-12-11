@@ -28,6 +28,8 @@ public class WarehouseSensorReading {
     @Column(nullable = false)
     private UUID deviceId;
 
+    private UUID zoneId;
+
     private UUID locationId;
 
     @Column(nullable = false)

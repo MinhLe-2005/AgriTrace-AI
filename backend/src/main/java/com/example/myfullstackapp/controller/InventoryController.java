@@ -36,6 +36,12 @@ public class InventoryController {
         return ApiResponse.ok("Inventory products retrieved", inventory.productNames(warehouseId));
     }
 
+    @GetMapping("/product-options")
+    public ApiResponse<List<ProductOption>> productOptions(@PathVariable UUID warehouseId) {
+        return ApiResponse.ok(
+                "Inventory product options retrieved", inventory.productOptions(warehouseId));
+    }
+
     @PostMapping("/labels")
     public ApiResponse<List<InventoryLabel>> labels(@PathVariable UUID warehouseId,
             @Valid @RequestBody InventoryLabelRequest request) {
