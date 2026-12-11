@@ -2,21 +2,28 @@ package com.example.myfullstackapp.service;
 
 import com.example.myfullstackapp.entity.HarvestLot;
 import com.example.myfullstackapp.entity.TraceabilityRecord;
+import com.example.myfullstackapp.entity.User;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
 import com.example.myfullstackapp.repository.TraceabilityRecordRepository;
+import com.example.myfullstackapp.repository.UserRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Syncs confirmed warehouse inbound receipts back to Farmer harvest lots,
@@ -33,6 +40,27 @@ public class FarmerWarehouseInboundListener {
     private final TraceabilityRecordRepository traceabilityRecordRepository;
     private final FarmerBatchEventStream batchEventStream;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private EmailService emailService;
+
+    @Autowired(required = false)
+    private UserRepository userRepository;
+
+    @Value("${app.warehouse.farmer-email-override:}")
+    private String farmerEmailOverride = "";
+
+    private boolean asyncEmail = true;
+
+    void setAsyncEmail(boolean asyncEmail) {
+        this.asyncEmail = asyncEmail;
+    }
+
+    void setEmailDependencies(EmailService emailService, UserRepository userRepository, String override) {
+        this.emailService = emailService;
+        this.userRepository = userRepository;
+        this.farmerEmailOverride = override == null ? "" : override;
+    }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -125,10 +153,105 @@ public class FarmerWarehouseInboundListener {
                         sseMessage,
                         "WAREHOUSE"
                 );
+
+                if (hasReceiptDefect && emailService != null) {
+                    notifyFarmerDefectByEmail(saved, warehouseName, staffName, summary);
+                }
             } catch (Exception ex) {
                 log.warn("Không thể đồng bộ trạng thái nhập kho cho lô {}: {}", code, ex.getMessage());
             }
         }
+    }
+
+    private void notifyFarmerDefectByEmail(
+            HarvestLot lot,
+            String warehouseName,
+            String staffName,
+            WarehouseLotInboundEvent.LotReceiptSummary summary) {
+        String recipient = resolveFarmerEmail(lot);
+        if (recipient == null || recipient.isBlank()) {
+            log.info("Bỏ qua gửi email báo hàng lỗi cho lô {} vì chưa tìm thấy email hợp lệ của Farmer", lot.getCode());
+            return;
+        }
+        String declaredStr = fmtKg(summary.declaredKg());
+        String goodStr = fmtKg(summary.totalGoodKg());
+        String damagedStr = fmtKg(summary.totalDamagedKg());
+        String pct = "0";
+        if (summary.declaredKg() != null && summary.declaredKg().signum() > 0 && summary.totalDamagedKg() != null) {
+            pct = summary.totalDamagedKg()
+                    .multiply(new BigDecimal("100"))
+                    .divide(summary.declaredKg(), 1, RoundingMode.HALF_UP)
+                    .stripTrailingZeros()
+                    .toPlainString();
+        }
+        final String defectPct = pct;
+        String farmerName = lot.getFarmName() != null && !lot.getFarmName().isBlank()
+                ? lot.getFarmName()
+                : "Chủ vườn";
+        String nowStr = LocalDateTime.now().format(TS_FMT);
+        Runnable sendTask = () -> {
+            try {
+                emailService.sendWarehouseInboundDefectEmail(
+                        recipient,
+                        farmerName,
+                        lot.getCode(),
+                        lot.getProduct(),
+                        warehouseName,
+                        summary.rackSummary(),
+                        declaredStr,
+                        goodStr,
+                        damagedStr,
+                        defectPct,
+                        summary.defectReason(),
+                        staffName,
+                        nowStr);
+            } catch (Exception ex) {
+                log.warn("Không thể gửi email báo hàng lỗi lô {} tới {}: {}", lot.getCode(), recipient, ex.getMessage());
+            }
+        };
+        if (asyncEmail) {
+            CompletableFuture.runAsync(sendTask);
+        } else {
+            sendTask.run();
+        }
+    }
+
+    String resolveFarmerEmail(HarvestLot lot) {
+        if (farmerEmailOverride != null && !farmerEmailOverride.isBlank() && farmerEmailOverride.contains("@")) {
+            return farmerEmailOverride.trim();
+        }
+        String ownerId = lot.getOwnerId() == null ? "" : lot.getOwnerId().trim();
+        if (ownerId.contains("@")) {
+            return ownerId;
+        }
+        if (userRepository != null) {
+            if (ownerId.startsWith("farmer_")) {
+                String raw = ownerId.substring("farmer_".length()).trim();
+                try {
+                    UUID userId = UUID.fromString(raw);
+                    Optional<User> byId = userRepository.findById(userId);
+                    if (byId.isPresent() && byId.get().getEmail() != null && byId.get().getEmail().contains("@")) {
+                        return byId.get().getEmail().trim();
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Not a UUID, fall through to named ownerId resolution
+                }
+            }
+            if ("farmer_thieu".equalsIgnoreCase(ownerId)) {
+                return userRepository.findByEmailIgnoreCase("nguyenthieuu052@gmail.com")
+                        .map(User::getEmail)
+                        .orElse("nguyenthieuu052@gmail.com");
+            }
+            if ("farmer_hung".equalsIgnoreCase(ownerId) || ownerId.isBlank()) {
+                for (String candidate : List.of("farmer@agritrace.vn", "hung.farmer@agritrace.vn", "farmer@sportvenue.com")) {
+                    Optional<User> u = userRepository.findByEmailIgnoreCase(candidate);
+                    if (u.isPresent() && u.get().getEmail() != null) {
+                        return u.get().getEmail().trim();
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static String fmtKg(java.math.BigDecimal value) {

@@ -100,6 +100,7 @@ export function WarehouseDocumentEditor({
     null
   );
   const [checkingFefo, setCheckingFefo] = useState(false);
+  const [confirmOnSubmit, setConfirmOnSubmit] = useState(true);
 
   const lotQuery = useQuery({
     queryKey: ["warehouse", warehouseId, "lots"],
@@ -361,10 +362,11 @@ export function WarehouseDocumentEditor({
       ? shipmentCode.trim() || inboundLots.find((lot) => inboundIds.has(lot.id))?.shipmentCode
       : undefined;
     const isSameWarehouseTransfer = type === "TRANSFER" && target === warehouseId;
+    const shouldConfirmNow = confirmOnSubmit;
     if (
       await run(
-        () =>
-          service.createDocument(warehouseId, type, {
+        async () => {
+          const created = await service.createDocument(warehouseId, type, {
             note,
             targetWarehouseId: type === "TRANSFER" ? target : null,
             inTransit: type === "TRANSFER" && !isSameWarehouseTransfer,
@@ -383,8 +385,15 @@ export function WarehouseDocumentEditor({
                   ? (l.defectReason ?? "").trim() || note || null
                   : null,
             })),
-          }),
-        "Đã lưu phiếu nháp. Xác nhận trong Chứng từ để ghi nhận tồn kho."
+          });
+          if (shouldConfirmNow) {
+            return service.confirm(warehouseId, created.id);
+          }
+          return created;
+        },
+        shouldConfirmNow
+          ? `Đã lập và xác nhận phiếu ${names[type]} — tồn kho đã cập nhật ngay!`
+          : "Đã lưu phiếu nháp. Bạn có thể xem lại và xác nhận sau tại tab Phiếu kho."
       )
     )
       close();
@@ -416,9 +425,9 @@ export function WarehouseDocumentEditor({
             </p>
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Trạng thái khi lưu</p>
-            <p className="font-semibold text-amber-700">
-              Bản nháp · chưa đổi tồn
+            <p className="text-xs text-muted-foreground">Chế độ lưu</p>
+            <p className="font-semibold text-emerald-700">
+              Xác nhận ngay hoặc Lưu nháp
             </p>
           </div>
         </div>
@@ -1302,10 +1311,10 @@ export function WarehouseDocumentEditor({
               {totalKg.toLocaleString("vi-VN")} kg
             </p>
             <p className="text-xs text-muted-foreground">
-              Lưu nháp trước; xác nhận tại Chứng từ để ghi nhận tồn.
+              Bấm <strong>Xác nhận ngay</strong> để cộng/trừ tồn luôn, hoặc chọn <strong>Lưu nháp</strong> để duyệt sau.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="secondary"
@@ -1316,11 +1325,24 @@ export function WarehouseDocumentEditor({
             </Button>
             <Button
               type="submit"
+              variant="secondary"
               disabled={
                 busy || readingLot || checkingFefo || (issue && !lots.length)
               }
+              onClick={() => setConfirmOnSubmit(false)}
             >
-              {checkingFefo ? "Đang kiểm tra FEFO…" : "Lưu phiếu nháp"}
+              Lưu nháp
+            </Button>
+            <Button
+              type="submit"
+              disabled={
+                busy || readingLot || checkingFefo || (issue && !lots.length)
+              }
+              onClick={() => setConfirmOnSubmit(true)}
+            >
+              {checkingFefo
+                ? "Đang kiểm tra FEFO…"
+                : `Xác nhận ${names[type]} ngay`}
             </Button>
           </div>
         </div>

@@ -20,6 +20,7 @@ import {
 } from "./warehouse-utils";
 import type {
   DocumentType,
+  LotSummary,
   Reservation,
   RiskAlert,
   WarehouseDocument,
@@ -27,13 +28,16 @@ import type {
 
 interface Props {
   warehouseId: string;
+  warehouseName?: string;
   warehouseActive?: boolean;
   canOperate?: boolean;
   documents: WarehouseDocument[];
   reservations: Reservation[];
   alerts: RiskAlert[];
+  incomingLots?: LotSummary[];
   warehouseNamesById?: Map<string, string>;
   onCreateDocument: (type: DocumentType) => void;
+  onReceiveLot?: (lotId: string) => void;
   onReceiveTransfer: (doc: WarehouseDocument) => void;
   onOpenDocument: (doc: WarehouseDocument) => void;
   onJumpOrders: () => void;
@@ -43,13 +47,16 @@ interface Props {
 
 export function WarehouseOpsQueue({
   warehouseId,
+  warehouseName,
   warehouseActive = true,
   canOperate = true,
   documents,
   reservations,
   alerts,
+  incomingLots = [],
   warehouseNamesById,
   onCreateDocument,
+  onReceiveLot,
   onReceiveTransfer,
   onOpenDocument,
   onJumpOrders,
@@ -129,6 +136,69 @@ export function WarehouseOpsQueue({
           </div>
         )}
       </div>
+
+      {incomingLots.length > 0 && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+              <PackageCheck size={15} className="text-emerald-700" />
+              <span>
+                Lô nông trại chờ tiếp nhận tại{" "}
+                <strong>{warehouseName || "kho này"}</strong> (
+                {incomingLots.length} lô)
+              </span>
+            </div>
+            <span className="text-[11px] text-emerald-800">
+              Chỉ hiển thị lô gửi đích danh về kho này hoặc lô chưa gán kho
+            </span>
+          </div>
+          <div className="mt-2.5 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {incomingLots.slice(0, 6).map((lot) => {
+              const routedHere = lot.targetWarehouseId === warehouseId;
+              return (
+                <div
+                  key={lot.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-white px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-bold text-[#16261E]">
+                        {lot.lotCode}
+                      </span>
+                      {routedHere && (
+                        <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                          Gửi đích danh
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-[11px] font-medium text-[#45564D]">
+                      {lot.productName || lot.productId} · Còn{" "}
+                      <strong>
+                        {quantity(
+                          lot.remainingReceivableKg ?? lot.initialQuantity
+                        )}{" "}
+                        kg
+                      </strong>
+                      {" / "}
+                      {quantity(lot.initialQuantity)} kg
+                    </p>
+                  </div>
+                  {canOperate && onReceiveLot && (
+                    <Button
+                      size="sm"
+                      disabled={!warehouseActive}
+                      className="h-7 shrink-0 px-2.5 text-[11px]"
+                      onClick={() => onReceiveLot(lot.id)}
+                    >
+                      Nhập kho
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {/* 1. Orders awaiting pick/handover */}
