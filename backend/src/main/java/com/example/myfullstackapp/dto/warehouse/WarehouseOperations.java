@@ -31,10 +31,21 @@ public final class WarehouseOperations {
             UUID targetLocationId,
             @NotNull @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal quantityKg,
             @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal damagedKg,
-            @Size(max = 500) String defectReason) {
+            @Size(max = 500) String defectReason,
+            @Size(max = 500) String defectEvidenceUrl) {
         public LineInput(
                 String lotId, UUID locationId, UUID targetLocationId, BigDecimal quantityKg) {
-            this(lotId, locationId, targetLocationId, quantityKg, BigDecimal.ZERO, null);
+            this(lotId, locationId, targetLocationId, quantityKg, BigDecimal.ZERO, null, null);
+        }
+
+        public LineInput(
+                String lotId,
+                UUID locationId,
+                UUID targetLocationId,
+                BigDecimal quantityKg,
+                BigDecimal damagedKg,
+                String defectReason) {
+            this(lotId, locationId, targetLocationId, quantityKg, damagedKg, defectReason, null);
         }
 
         public BigDecimal safeDamagedKg() {
@@ -72,7 +83,8 @@ public final class WarehouseOperations {
             BigDecimal expectedKg,
             BigDecimal receivedKg,
             BigDecimal damagedKg,
-            String defectReason) {
+            String defectReason,
+            String defectEvidenceUrl) {
         public LineView(
                 UUID id,
                 String lotId,
@@ -81,7 +93,20 @@ public final class WarehouseOperations {
                 BigDecimal quantityKg,
                 BigDecimal expectedKg,
                 BigDecimal receivedKg) {
-            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, BigDecimal.ZERO, null);
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, BigDecimal.ZERO, null, null);
+        }
+
+        public LineView(
+                UUID id,
+                String lotId,
+                UUID locationId,
+                UUID targetLocationId,
+                BigDecimal quantityKg,
+                BigDecimal expectedKg,
+                BigDecimal receivedKg,
+                BigDecimal damagedKg,
+                String defectReason) {
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, damagedKg, defectReason, null);
         }
     }
 

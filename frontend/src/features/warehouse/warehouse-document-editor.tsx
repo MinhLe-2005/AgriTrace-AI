@@ -1,9 +1,9 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Plus, Search, Trash2 } from "lucide-react";
+import { AlertCircle, Camera, CheckCircle2, Plus, Search, Trash2, X } from "lucide-react";
 import { warehouseService as service } from "@/services/warehouse.service";
-import { getApiErrorMessage } from "@/lib/api";
+import { getApiErrorMessage, resolveBackendUrl } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -101,6 +101,7 @@ export function WarehouseDocumentEditor({
   );
   const [checkingFefo, setCheckingFefo] = useState(false);
   const [confirmOnSubmit, setConfirmOnSubmit] = useState(true);
+  const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
 
   const lotQuery = useQuery({
     queryKey: ["warehouse", warehouseId, "lots"],
@@ -383,6 +384,10 @@ export function WarehouseDocumentEditor({
               defectReason:
                 type === "INBOUND" && (l.damagedKg ?? 0) > 0
                   ? (l.defectReason ?? "").trim() || note || null
+                  : null,
+              defectEvidenceUrl:
+                type === "INBOUND" && (l.damagedKg ?? 0) > 0
+                  ? l.defectEvidenceUrl || null
                   : null,
             })),
           });
@@ -1065,20 +1070,90 @@ export function WarehouseDocumentEditor({
                         }
                       />
                       {(line.damagedKg ?? 0) > 0 && (
-                        <label className="block space-y-1 text-xs">
-                          <span className="font-semibold text-rose-900">
-                            Lý do hư hỏng / báo lỗi về Nông trại *
-                          </span>
-                          <Input
-                            required
-                            maxLength={500}
-                            placeholder="VD: Dập nát khi vận chuyển, rau bị úng/héo, quá nhiệt xe lạnh…"
-                            value={line.defectReason ?? ""}
-                            onChange={(e) =>
-                              update(index, { defectReason: e.target.value })
-                            }
-                          />
-                        </label>
+                        <div className="space-y-2">
+                          <label className="block space-y-1 text-xs">
+                            <span className="font-semibold text-rose-900">
+                              Lý do hư hỏng / báo lỗi về Nông trại *
+                            </span>
+                            <Input
+                              required
+                              maxLength={500}
+                              placeholder="VD: Dập nát khi vận chuyển, rau bị úng/héo, quá nhiệt xe lạnh…"
+                              value={line.defectReason ?? ""}
+                              onChange={(e) =>
+                                update(index, { defectReason: e.target.value })
+                              }
+                            />
+                          </label>
+                          <div className="space-y-1.5 text-xs">
+                            <span className="block font-medium text-rose-900">
+                              Ảnh bằng chứng hàng lỗi{" "}
+                              <span className="font-normal text-rose-700">
+                                (tùy chọn — đính kèm thẳng vào Gmail &amp; trang Nông trại)
+                              </span>
+                            </span>
+                            {line.defectEvidenceUrl ? (
+                              <div className="flex items-center gap-3 rounded-lg border border-rose-200 bg-white p-2">
+                                <img
+                                  src={resolveBackendUrl(line.defectEvidenceUrl)}
+                                  alt="Ảnh bằng chứng hàng lỗi"
+                                  className="h-14 w-20 rounded border border-rose-200 object-cover"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[11px] font-semibold text-emerald-800">
+                                    Đã tải ảnh bằng chứng
+                                  </p>
+                                  <p className="truncate text-[10px] text-slate-500">
+                                    Sẽ tự động nhúng ảnh vào email báo lỗi &amp; biên bản in
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    update(index, { defectEvidenceUrl: null })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                >
+                                  <X size={12} /> Gỡ ảnh
+                                </button>
+                              </div>
+                            ) : (
+                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-50">
+                                <Camera size={14} />
+                                {uploadingIndex === index
+                                  ? "Đang tải ảnh lên..."
+                                  : "Chọn ảnh chụp lô hàng lỗi (JPG/PNG)"}
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp,image/gif"
+                                  className="hidden"
+                                  disabled={uploadingIndex !== null}
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (!file) return;
+                                    setUploadingIndex(index);
+                                    setFormError(null);
+                                    try {
+                                      const res =
+                                        await service.uploadDefectEvidence(
+                                          warehouseId,
+                                          file
+                                        );
+                                      update(index, {
+                                        defectEvidenceUrl: res.url,
+                                      });
+                                    } catch (err) {
+                                      setFormError(getApiErrorMessage(err));
+                                    } finally {
+                                      setUploadingIndex(null);
+                                    }
+                                  }}
+                                />
+                              </label>
+                            )}
+                          </div>
+                        </div>
                       )}
                       {sourceLot &&
                         line.quantityKg !== null &&

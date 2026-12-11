@@ -87,6 +87,27 @@ public class HarvestLot {
     @Column(name = "defect_note", length = 500)
     private String defectNote;
 
+    @Column(name = "defect_evidence_url", length = 500)
+    private String defectEvidenceUrl;
+
+    @Column(name = "defect_ack_status", length = 32)
+    private String defectAckStatus; // PENDING, CONFIRMED, DISPUTED, RESOLVED
+
+    @Column(name = "defect_ack_note", length = 500)
+    private String defectAckNote;
+
+    @Column(name = "defect_ack_at")
+    private LocalDateTime defectAckAt;
+
+    @Column(name = "defect_resolution_note", length = 500)
+    private String defectResolutionNote;
+
+    @Column(name = "defect_resolved_by", length = 120)
+    private String defectResolvedBy;
+
+    @Column(name = "defect_resolved_at")
+    private LocalDateTime defectResolvedAt;
+
     @Column(length = 64)
     @Builder.Default
     private String transportStatus = "Chưa vận chuyển";

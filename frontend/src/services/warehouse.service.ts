@@ -33,6 +33,7 @@ import type {
   MyWarehouseAccess,
   WarehouseStaffAssignment,
   WarehouseStaffAssignmentInput,
+  DefectReport,
 } from "@/types/warehouse";
 
 async function get<T>(url: string, params?: object) {
@@ -73,6 +74,22 @@ export const warehouseService = {
   removeAssignment: (id: string, userId: string) =>
     del(path(id) + "/assignments/" + userId),
   capacity: (id: string) => get<WarehouseCapacity>(path(id) + "/capacity"),
+  uploadDefectEvidence: async (id: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await api.post<
+      ApiResponse<{ id?: string; url: string; fileName: string; contentType: string; sizeBytes: number }>
+    >(path(id) + "/evidence-uploads", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    return unpack(res.data);
+  },
+  defectReports: (id: string) => get<DefectReport[]>(path(id) + "/defect-reports"),
+  resolveDefectReport: (id: string, lotCode: string, note: string) =>
+    post<DefectReport>(
+      path(id) + "/defect-reports/" + encodeURIComponent(lotCode) + "/resolve",
+      { note }
+    ),
   zones: (id: string) => get<WarehouseZone[]>(path(id) + "/zones"),
   saveZone: (id: string, input: WarehouseZoneInput, zoneId?: string) =>
     zoneId

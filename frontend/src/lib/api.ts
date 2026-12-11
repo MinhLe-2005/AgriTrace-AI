@@ -116,3 +116,21 @@ export function unpack<T>(response: ApiResponse<T> | T) {
 export function getApiErrorMessage(error: unknown, fallback = "Có lỗi xảy ra. Vui lòng thử lại.") {
   return axios.isAxiosError<ApiErrorResponse>(error) ? messageFromError(error) : fallback;
 }
+
+export function resolveBackendUrl(path?: string | null): string {
+  if (!path) return "";
+  const trimmed = path.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("data:")) {
+    return trimmed;
+  }
+  const cleanBase = (api.defaults.baseURL || "/api/v1").replace(/\/+$/, "");
+  if (trimmed.startsWith("/api/v1/")) {
+    return cleanBase + trimmed.slice("/api/v1".length);
+  }
+  if (trimmed.startsWith("/")) {
+    const origin = cleanBase.replace(/\/api\/v1$/, "");
+    return origin + trimmed;
+  }
+  return trimmed;
+}

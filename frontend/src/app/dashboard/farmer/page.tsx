@@ -41,6 +41,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { farmerService, parseFarmDocUrls, serializeFarmDocUrls, LotTimelineEvent, BatchChangeEvent, ApiHarvestLot, ApiFarmerWarehouseInventory } from "@/services/farmer.service";
+import { resolveBackendUrl } from "@/lib/api";
 import { warehouseService } from "@/services/warehouse.service";
 import type { WarehouseDestination } from "@/types/warehouse";
 import { QrLabelModal, QrLabelLot } from "@/features/farmer/qr-label-modal";
@@ -96,6 +97,11 @@ export type BatchItem = {
   receivedGoodKg?: number | null;
   damagedKg?: number | null;
   defectNote?: string | null;
+  defectEvidenceUrl?: string | null;
+  defectAckStatus?: string | null;
+  defectAckNote?: string | null;
+  defectResolutionNote?: string | null;
+  defectResolvedBy?: string | null;
   transportStatus?: "Chưa vận chuyển" | "Đang vận chuyển" | "Đã nhập kho đích" | "Đã nhập một phần" | "Đã nhập kho (có hàng lỗi)";
 };
 
@@ -762,6 +768,9 @@ function FarmerPortalContent() {
   const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "messages" | "profile">("farms");
   const [warehouseInventory, setWarehouseInventory] = useState<ApiFarmerWarehouseInventory | null>(null);
+  const [defectDisputeLotCode, setDefectDisputeLotCode] = useState<string | null>(null);
+  const [defectDisputeNote, setDefectDisputeNote] = useState("");
+  const [submittingDefectAck, setSubmittingDefectAck] = useState<string | null>(null);
   const [isLoadingWarehouseInventory, setIsLoadingWarehouseInventory] = useState(false);
   const [expandedInventoryKeys, setExpandedInventoryKeys] = useState<Record<string, boolean>>({});
   const [warehouseSubTab, setWarehouseSubTab] = useState<"held" | "active" | "expired">("held");
@@ -1144,6 +1153,11 @@ function FarmerPortalContent() {
             receivedGoodKg: b.receivedGoodKg ?? null,
             damagedKg: b.damagedKg ?? null,
             defectNote: b.defectNote ?? null,
+            defectEvidenceUrl: b.defectEvidenceUrl ?? null,
+            defectAckStatus: b.defectAckStatus ?? null,
+            defectAckNote: b.defectAckNote ?? null,
+            defectResolutionNote: b.defectResolutionNote ?? null,
+            defectResolvedBy: b.defectResolvedBy ?? null,
             transportStatus: normalizeTransportStatus(b.transportStatus),
           }));
           setBatches(mapped);
@@ -4013,29 +4027,158 @@ function FarmerPortalContent() {
                 <ul className="mt-2.5 divide-y divide-rose-200/70 text-xs text-rose-950">
                   {defectiveLots.map((lot) => {
                     const declared = lot.declaredKg ?? lot.quantityKg + (lot.damagedKg ?? 0);
+                    const ackStatus = lot.defectAckStatus || "PENDING";
+                    const isConfirmed = ackStatus === "CONFIRMED";
+                    const isDisputed = ackStatus === "DISPUTED";
+                    const isResolved = ackStatus === "RESOLVED";
+                    const statusBadge = isConfirmed
+                      ? { cls: "bg-emerald-100 text-emerald-900", label: "Đã xác nhận biên bản" }
+                      : isDisputed
+                        ? { cls: "bg-amber-200 text-amber-950", label: "Đang khiếu nại đối soát" }
+                        : isResolved
+                          ? { cls: "bg-sky-100 text-sky-900", label: "Kho đã chốt đối soát" }
+                          : { cls: "bg-white text-rose-800 border border-rose-200", label: "Chờ Nông trại xác nhận" };
                     return (
-                      <li key={lot.lotCode} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <div>
-                          <span className="font-mono font-bold">{lot.lotCode}</span> ·{" "}
-                          <span className="font-semibold">{lot.productName}</span> ·{" "}
-                          <span className="text-rose-800">
-                            {lot.warehouseName}
-                            {lot.zoneCode ? ` [${lot.zoneCode}]` : ""}
-                          </span>
-                          {lot.defectNote && (
-                            <p className="mt-0.5 text-[11px] text-rose-800">
-                              Lý do từ thủ kho: <strong>{lot.defectNote}</strong>
-                            </p>
-                          )}
+                      <li key={lot.lotCode} className="space-y-2 py-2.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            {lot.defectEvidenceUrl && (
+                              <a
+                                href={resolveBackendUrl(lot.defectEvidenceUrl)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="shrink-0"
+                                title="Bấm xem ảnh bằng chứng hàng lỗi cỡ lớn"
+                              >
+                                <img
+                                  src={resolveBackendUrl(lot.defectEvidenceUrl)}
+                                  alt={`Ảnh bằng chứng lỗi ${lot.lotCode}`}
+                                  className="h-14 w-20 rounded-lg border border-rose-200 object-cover bg-white"
+                                />
+                              </a>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono font-bold">{lot.lotCode}</span> ·{" "}
+                                <span className="font-semibold">{lot.productName}</span> ·{" "}
+                                <span className="text-rose-800">
+                                  {lot.warehouseName}
+                                  {lot.zoneCode ? ` [${lot.zoneCode}]` : ""}
+                                </span>
+                                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusBadge.cls}`}>
+                                  {statusBadge.label}
+                                </span>
+                              </div>
+                              {lot.defectNote && (
+                                <p className="mt-0.5 text-[11px] text-rose-800">
+                                  Lý do từ thủ kho: <strong>{lot.defectNote}</strong>
+                                </p>
+                              )}
+                              {lot.defectAckNote && (
+                                <p className="mt-0.5 text-[11px] text-amber-900">
+                                  Phản hồi của bạn: <strong>{lot.defectAckNote}</strong>
+                                </p>
+                              )}
+                              {lot.defectResolutionNote && (
+                                <p className="mt-0.5 text-[11px] text-sky-900">
+                                  Phản hồi chốt từ Kho ({lot.defectResolvedBy || "Thủ kho"}):{" "}
+                                  <strong>{lot.defectResolutionNote}</strong>
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                            <span className="rounded-lg bg-white px-2 py-0.5 font-bold text-emerald-800 border border-emerald-200">
+                              Đạt {lot.quantityKg.toLocaleString("vi-VN")} / {declared.toLocaleString("vi-VN")} kg
+                            </span>
+                            <span className="rounded-lg bg-rose-600 px-2 py-0.5 font-bold text-white">
+                              Lỗi {(lot.damagedKg ?? 0).toLocaleString("vi-VN")} kg
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2 font-mono">
-                          <span className="rounded-lg bg-white px-2 py-0.5 font-bold text-emerald-800 border border-emerald-200">
-                            Đạt {lot.quantityKg.toLocaleString("vi-VN")} / {declared.toLocaleString("vi-VN")} kg
-                          </span>
-                          <span className="rounded-lg bg-rose-600 px-2 py-0.5 font-bold text-white">
-                            Lỗi {(lot.damagedKg ?? 0).toLocaleString("vi-VN")} kg
-                          </span>
-                        </div>
+
+                        {!isConfirmed && !isResolved && (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={submittingDefectAck === lot.lotCode}
+                              onClick={async () => {
+                                setSubmittingDefectAck(lot.lotCode);
+                                try {
+                                  await farmerService.acknowledgeOrDisputeDefect(lot.lotCode, {
+                                    action: "CONFIRM",
+                                  });
+                                  toast.success(`Đã xác nhận biên bản hàng lỗi lô ${lot.lotCode}`);
+                                  setDefectDisputeLotCode(null);
+                                  await loadWarehouseInventory(true);
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : "Không thể xác nhận biên bản");
+                                } finally {
+                                  setSubmittingDefectAck(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              <CheckCircle2 size={13} />
+                              Xác nhận biên bản
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submittingDefectAck === lot.lotCode}
+                              onClick={() => {
+                                setDefectDisputeLotCode((prev) => (prev === lot.lotCode ? null : lot.lotCode));
+                                setDefectDisputeNote(lot.defectAckNote || "");
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              <MessageCircle size={13} />
+                              {isDisputed ? "Cập nhật khiếu nại" : "Khiếu nại đối soát"}
+                            </button>
+                          </div>
+                        )}
+
+                        {defectDisputeLotCode === lot.lotCode && (
+                          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-white p-2">
+                            <input
+                              type="text"
+                              value={defectDisputeNote}
+                              onChange={(e) => setDefectDisputeNote(e.target.value)}
+                              placeholder="Nhập lý do yêu cầu Kho kiểm tra / đối chiếu lại (VD: hàng lúc xuất vườn đạt chuẩn, đề nghị xem ảnh cân)..."
+                              className="flex-1 min-w-[220px] rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-rose-400"
+                            />
+                            <button
+                              type="button"
+                              disabled={submittingDefectAck === lot.lotCode || !defectDisputeNote.trim()}
+                              onClick={async () => {
+                                setSubmittingDefectAck(lot.lotCode);
+                                try {
+                                  await farmerService.acknowledgeOrDisputeDefect(lot.lotCode, {
+                                    action: "DISPUTE",
+                                    note: defectDisputeNote.trim(),
+                                  });
+                                  toast.success(`Đã gửi khiếu nại đối soát lô ${lot.lotCode} trực tiếp về Kho!`);
+                                  setDefectDisputeLotCode(null);
+                                  setDefectDisputeNote("");
+                                  await loadWarehouseInventory(true);
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : "Không thể gửi khiếu nại");
+                                } finally {
+                                  setSubmittingDefectAck(null);
+                                }
+                              }}
+                              className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                            >
+                              {submittingDefectAck === lot.lotCode ? "Đang gửi..." : "Gửi khiếu nại về Kho"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDefectDisputeLotCode(null)}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        )}
                       </li>
                     );
                   })}
@@ -4066,10 +4209,17 @@ function FarmerPortalContent() {
             );
           })()}
 
-          {/* Hiển thị cảnh báo các lô cũ chưa đối soát với Kho ngay phía trên bảng sản phẩm để Farmer dễ nhận biết */}
+          {/* Thu gọn danh sách lô cũ chưa đối soát để ưu tiên hiển thị tồn kho thật */}
           {!!warehouseInventory?.legacyLots?.length && (
-            <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-              <h4 className="text-sm font-bold text-amber-900">Lô cũ chưa đối soát với Kho</h4>
+            <details className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3">
+              <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-bold text-amber-900">
+                <span>
+                  Lô cũ chưa đối soát với Kho ({warehouseInventory.legacyLots.length} lô lịch sử)
+                </span>
+                <span className="text-[11px] font-semibold text-amber-700 underline">
+                  Bấm để xem chi tiết
+                </span>
+              </summary>
               <ul className="mt-2 divide-y divide-amber-200 text-xs text-amber-900">
                 {warehouseInventory.legacyLots.map((lot) => (
                   <li key={lot.lotCode} className="flex flex-wrap justify-between gap-2 py-2">
@@ -4078,7 +4228,7 @@ function FarmerPortalContent() {
                   </li>
                 ))}
               </ul>
-            </section>
+            </details>
           )}
 
           {/* Bảng 1: Tồn kho tổng hợp theo sản phẩm */}
@@ -6267,12 +6417,19 @@ function FarmerPortalContent() {
                 >
                   {warehouseDestinations.length > 0 ? (
                     <>
-                      {warehouseDestinations.map((w) => (
-                        <option key={w.id} value={w.name}>
-                          {w.code ? `[${w.code}] ` : ""}
-                          {w.name} — {w.location}
-                        </option>
-                      ))}
+                      {warehouseDestinations.map((w) => {
+                        const availText =
+                          w.availableCapacityKg != null && w.capacityKg != null && w.capacityKg > 0
+                            ? ` · Còn trống ${w.availableCapacityKg.toLocaleString("vi-VN")} / ${w.capacityKg.toLocaleString("vi-VN")} kg`
+                            : "";
+                        return (
+                          <option key={w.id} value={w.name}>
+                            {w.code ? `[${w.code}] ` : ""}
+                            {w.name} — {w.location}
+                            {availText}
+                          </option>
+                        );
+                      })}
                       <option value="Lưu tại kho bảo quản nông trại">
                         Lưu tại kho bảo quản nông trại
                       </option>

@@ -44,4 +44,7 @@ public class WarehouseDocumentLine {
 
     @Column(name = "defect_reason", length = 500)
     private String defectReason;
+
+    @Column(name = "defect_evidence_url", length = 500)
+    private String defectEvidenceUrl;
 }

@@ -603,6 +603,91 @@ public class FarmerController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    public record DefectAckRequest(String action, String note) {}
+
+    @PostMapping("/batches/{code}/defect-ack")
+    @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
+    @Transactional
+    public ResponseEntity<ApiResponse<HarvestLot>> acknowledgeOrDisputeDefect(
+            @PathVariable String code,
+            @RequestBody DefectAckRequest req
+    ) {
+        HarvestLot lot = harvestLotRepository.findByCodeIgnoreCase(code.trim()).orElse(null);
+        if (lot == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(ApiResponse.error("Không tìm thấy lô " + code));
+        }
+        if (!ownershipResolver.canModifyOwnedResource(lot.getOwnerId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error("Bạn không có quyền phản hồi biên bản hàng lỗi cho lô này."));
+        }
+        if (lot.getDamagedKg() == null || lot.getDamagedKg() <= 0) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.error("Lô " + lot.getCode() + " không có ghi nhận hàng lỗi cần đối soát."));
+        }
+        String action = req != null && req.action() != null
+                ? req.action().trim().toUpperCase(Locale.ROOT)
+                : "";
+        String note = req != null && req.note() != null ? req.note().trim() : "";
+        if (!"CONFIRM".equals(action) && !"DISPUTE".equals(action)) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.error("Hành động không hợp lệ. Chọn CONFIRM (Xác nhận) hoặc DISPUTE (Khiếu nại)."));
+        }
+        if ("DISPUTE".equals(action) && note.isBlank()) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.error("Khi khiếu nại đối soát, vui lòng nhập rõ lý do để Kho kiểm tra lại."));
+        }
+
+        String nextStatus = "CONFIRM".equals(action) ? "CONFIRMED" : "DISPUTED";
+        lot.setDefectAckStatus(nextStatus);
+        lot.setDefectAckNote(note.isBlank() ? ("CONFIRM".equals(action) ? "Nông trại xác nhận biên bản kiểm nhận hàng lỗi" : note) : note);
+        lot.setDefectAckAt(LocalDateTime.now());
+        if ("DISPUTE".equals(action)) {
+            lot.setDefectResolutionNote(null);
+            lot.setDefectResolvedBy(null);
+            lot.setDefectResolvedAt(null);
+        }
+        HarvestLot saved = harvestLotRepository.save(lot);
+
+        try {
+            TraceabilityRecord record = traceabilityRecordRepository
+                    .findByBatchCodeIgnoreCase(saved.getCode())
+                    .orElseGet(() -> buildTraceabilityRecord(saved));
+            List<Map<String, String>> timeline = new ArrayList<>();
+            if (record.getTimelineJson() != null && !record.getTimelineJson().isBlank()) {
+                timeline = objectMapper.readValue(
+                        record.getTimelineJson(),
+                        new TypeReference<List<Map<String, String>>>() {}
+                );
+            }
+            Map<String, String> entry = new LinkedHashMap<>();
+            entry.put("stage", "CONFIRM".equals(action)
+                    ? "Nông trại xác nhận biên bản hàng lỗi"
+                    : "Nông trại khiếu nại đối soát hàng lỗi");
+            entry.put("time", LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")));
+            entry.put("note", saved.getDefectAckNote());
+            entry.put("badge", "CONFIRM".equals(action) ? "Đã xác nhận" : "Đang khiếu nại");
+            timeline.add(entry);
+            record.setTimelineJson(objectMapper.writeValueAsString(timeline));
+            traceabilityRecordRepository.save(record);
+        } catch (Exception ex) {
+            log.warn("Không thể cập nhật timeline xác nhận hàng lỗi lô {}: {}", saved.getCode(), ex.getMessage());
+        }
+
+        String sseAction = "CONFIRM".equals(action) ? "FARMER_DEFECT_CONFIRMED" : "FARMER_DEFECT_DISPUTED";
+        String sseMsg = "CONFIRM".equals(action)
+                ? "Nông trại đã xác nhận biên bản hàng lỗi cho lô " + saved.getCode()
+                : "Nông trại đã gửi khiếu nại đối soát hàng lỗi lô " + saved.getCode() + ": " + note;
+        batchEventStream.broadcastBatchChanged(saved, sseAction, sseMsg, "FARMER");
+
+        return ResponseEntity.ok(ApiResponse.ok(
+                "CONFIRM".equals(action)
+                        ? "Đã xác nhận biên bản kiểm nhận hàng lỗi!"
+                        : "Đã gửi khiếu nại đối soát hàng lỗi trực tiếp về Kho tiếp nhận!",
+                saved
+        ));
+    }
+
     @PostMapping("/batches")
     @PreAuthorize("hasAnyRole('FARMER','ADMIN')")
     @Transactional

@@ -33,6 +33,27 @@ export interface WarehouseDestination {
   province?: string | null;
   warehouseType?: string | null;
   location: string;
+  capacityKg?: number | null;
+  usedCapacityKg?: number | null;
+  availableCapacityKg?: number | null;
+}
+
+export interface DefectReport {
+  lotId: number | null;
+  lotCode: string;
+  productName: string;
+  farmName?: string | null;
+  declaredKg: number;
+  receivedGoodKg: number;
+  damagedKg: number;
+  defectNote?: string | null;
+  defectEvidenceUrl?: string | null;
+  defectAckStatus: "PENDING" | "CONFIRMED" | "DISPUTED" | "RESOLVED" | string;
+  defectAckNote?: string | null;
+  defectAckAt?: string | null;
+  defectResolutionNote?: string | null;
+  defectResolvedBy?: string | null;
+  defectResolvedAt?: string | null;
 }
 
 export type WarehouseInput = Pick<
@@ -309,6 +330,7 @@ export interface DocumentLine {
   receivedKg?: number;
   damagedKg?: number;
   defectReason?: string | null;
+  defectEvidenceUrl?: string | null;
 }
 export interface WarehouseDocument {
   id: string;

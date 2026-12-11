@@ -130,6 +130,10 @@ public class WarehouseDocumentService {
                     inputLine.defectReason() != null && !inputLine.defectReason().isBlank()
                             ? inputLine.defectReason().trim()
                             : (damaged.signum() > 0 && input.note() != null ? input.note().trim() : null));
+            line.setDefectEvidenceUrl(
+                    damaged.signum() > 0 && inputLine.defectEvidenceUrl() != null && !inputLine.defectEvidenceUrl().isBlank()
+                            ? inputLine.defectEvidenceUrl().trim()
+                            : null);
             if (count) {
                 var balance = inventory.find(warehouseId, line.getLocationId(), line.getLotId());
                 line.setExpectedKg(
@@ -436,6 +440,7 @@ public class WarehouseDocumentService {
                         BigDecimal receiptDamaged = BigDecimal.ZERO;
                         List<String> reasons = new ArrayList<>();
                         List<String> racks = new ArrayList<>();
+                        String evidenceUrl = null;
                         for (var line : saved.getLines()) {
                             if (!lot.id().equals(line.getLotId())) continue;
                             receiptGood = receiptGood.add(line.getQuantityKg());
@@ -444,6 +449,9 @@ public class WarehouseDocumentService {
                             }
                             if (line.getDefectReason() != null && !line.getDefectReason().isBlank()) {
                                 reasons.add(line.getDefectReason().trim());
+                            }
+                            if (evidenceUrl == null && line.getDefectEvidenceUrl() != null && !line.getDefectEvidenceUrl().isBlank()) {
+                                evidenceUrl = line.getDefectEvidenceUrl().trim();
                             }
                             try {
                                 var loc = inventory.location(warehouseId, line.getLocationId(), false);
@@ -472,7 +480,8 @@ public class WarehouseDocumentService {
                                         totalDamaged,
                                         reason,
                                         rackSummary,
-                                        complete));
+                                        complete,
+                                        evidenceUrl));
                     }
                     fullyReceived = fullyReceived.stream().distinct().toList();
                     if (inboundShipment != null && inboundShipment.getPlannedQuantityKg() != null) {
@@ -1165,7 +1174,8 @@ public class WarehouseDocumentService {
                                                 l.getExpectedKg(),
                                                 l.getReceivedQuantityKg(),
                                                 l.getDamagedKg() == null ? BigDecimal.ZERO : l.getDamagedKg(),
-                                                l.getDefectReason()))
+                                                l.getDefectReason(),
+                                                l.getDefectEvidenceUrl()))
                         .toList(),
                 d.getHandoverBy(),
                 d.getHandedOverAt(),

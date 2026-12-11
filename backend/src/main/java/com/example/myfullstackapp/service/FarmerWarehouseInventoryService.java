@@ -131,7 +131,12 @@ public class FarmerWarehouseInventoryService {
             double damagedKg,
             String defectNote,
             String zoneCode,
-            String zoneName
+            String zoneName,
+            String defectEvidenceUrl,
+            String defectAckStatus,
+            String defectAckNote,
+            String defectResolutionNote,
+            String defectResolvedBy
     ) {
         public LotInventoryItem(
                 UUID balanceId,
@@ -173,6 +178,11 @@ public class FarmerWarehouseInventoryService {
                     status,
                     quantityKg,
                     0.0,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
                     null,
                     null,
                     null);
@@ -372,7 +382,12 @@ public class FarmerWarehouseInventoryService {
                             damagedKg,
                             defectNote,
                             zoneCode,
-                            zoneName
+                            zoneName,
+                            lot.getDefectEvidenceUrl(),
+                            lot.getDefectAckStatus(),
+                            lot.getDefectAckNote(),
+                            lot.getDefectResolutionNote(),
+                            lot.getDefectResolvedBy()
                     );
                     lotItems.add(item);
                     // Chuẩn hóa tên sản phẩm trước khi gom nhóm theo (tên sản phẩm + mã nông trại) để không bị tách trùng 2 dòng

@@ -112,4 +112,16 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
                     + " where b.warehouseId=:warehouseId and l.zone.id=:zoneId")
     BigDecimal sumQuantityByZone(
             @Param("warehouseId") UUID warehouseId, @Param("zoneId") UUID zoneId);
+
+    interface WarehouseStockSum {
+        UUID getWarehouseId();
+        BigDecimal getTotalKg();
+    }
+
+    @Query(
+            "select b.warehouseId as warehouseId, coalesce(sum(b.quantityKg), 0) as totalKg"
+                    + " from StockBalance b"
+                    + " where b.warehouseId in :ids"
+                    + " group by b.warehouseId")
+    List<WarehouseStockSum> sumQuantityByWarehouseIds(@Param("ids") Collection<UUID> warehouseIds);
 }

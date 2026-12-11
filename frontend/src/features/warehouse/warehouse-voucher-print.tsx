@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { resolveBackendUrl } from "@/lib/api";
 import {
   DOC_TYPE_LABELS,
   STATUS_NAMES,
@@ -35,11 +36,21 @@ export function WarehouseVoucherPrintModal({
   getLotMeta,
   onClose,
 }: Props) {
+  const isInbound = doc.type === "INBOUND";
   const totalKg = doc.lines.reduce(
     (sum, line) => sum + (line.quantityKg ?? 0),
     0
   );
-  const titleLabel = `Phiếu ${DOC_TYPE_LABELS[doc.type].toLowerCase()}`;
+  const totalDamagedKg = doc.lines.reduce(
+    (sum, line) => sum + (line.damagedKg ?? 0),
+    0
+  );
+  const totalDeclaredKg = totalKg + totalDamagedKg;
+  const hasDefect = isInbound && totalDamagedKg > 0;
+  const titleLabel =
+    isInbound && hasDefect
+      ? "Biên bản kiểm nhận nhập kho & báo hàng lỗi"
+      : `Phiếu ${DOC_TYPE_LABELS[doc.type].toLowerCase()}`;
 
   useEffect(() => {
     const cleanup = () => {
@@ -78,6 +89,7 @@ export function WarehouseVoucherPrintModal({
               </h3>
               <p className="mt-1 text-xs text-slate-600">
                 Kho thực hiện: <strong>{warehouse?.name ?? "—"}</strong>
+                {warehouse?.code ? ` (${warehouse.code})` : ""}
                 {warehouse?.location ? ` · ${warehouse.location}` : ""}
               </p>
               {doc.type === "TRANSFER" && targetWarehouse && (
@@ -99,6 +111,9 @@ export function WarehouseVoucherPrintModal({
                 </strong>
               </p>
               <p>Ngày lập: {formatTime(doc.createdAt)}</p>
+              {doc.confirmedAt && (
+                <p>Xác nhận lúc: {formatTime(doc.confirmedAt)}</p>
+              )}
               <p>
                 Trạng thái:{" "}
                 <strong>{STATUS_NAMES[doc.status] ?? doc.status}</strong>
@@ -118,8 +133,24 @@ export function WarehouseVoucherPrintModal({
 
           {doc.note && (
             <p className="border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
-              <strong>Lý do / Ghi chú:</strong> {doc.note}
+              <strong>Lý do / Ghi chú chung:</strong> {doc.note}
             </p>
+          )}
+
+          {hasDefect && (
+            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950">
+              <p className="font-bold">
+                Biên bản đối chiếu hàng lỗi đầu vào: Khai báo {quantity(totalDeclaredKg)} kg · Đạt chuẩn nhập kho{" "}
+                <span className="text-emerald-800">{quantity(totalKg)} kg</span> · Hư hỏng/loại bỏ{" "}
+                <span className="text-rose-700">{quantity(totalDamagedKg)} kg</span>
+                {totalDeclaredKg > 0
+                  ? ` (${Math.round((totalDamagedKg / totalDeclaredKg) * 1000) / 10}%)`
+                  : ""}
+              </p>
+              <p className="mt-1 text-[11px] text-rose-900">
+                Chỉ sản lượng đạt chuẩn được hạch toán vào tồn kho bán. Sản lượng hư hỏng đã được tách loại và đồng bộ thông báo + Gmail về Nông trại để xác nhận đối soát.
+              </p>
+            </div>
           )}
 
           <table className="w-full border-collapse border border-slate-300 text-left text-xs">
@@ -135,28 +166,58 @@ export function WarehouseVoucherPrintModal({
                   Mã lô
                 </th>
                 <th className="border-r border-slate-300 px-2.5 py-1.5 font-semibold">
-                  Vị trí
+                  Gian &amp; Vị trí
                 </th>
                 {doc.type === "TRANSFER" && (
                   <th className="border-r border-slate-300 px-2.5 py-1.5 font-semibold">
                     Vị trí đích
                   </th>
                 )}
-                <th className="px-2.5 py-1.5 text-right font-semibold">
-                  Số lượng (kg)
-                </th>
+                {isInbound ? (
+                  <>
+                    <th className="border-r border-slate-300 px-2.5 py-1.5 text-right font-semibold">
+                      Khai báo (kg)
+                    </th>
+                    <th className="border-r border-slate-300 px-2.5 py-1.5 text-right font-semibold">
+                      Đạt chuẩn (kg)
+                    </th>
+                    <th className="px-2.5 py-1.5 text-right font-semibold">
+                      Hư hỏng / Lỗi (kg)
+                    </th>
+                  </>
+                ) : (
+                  <th className="px-2.5 py-1.5 text-right font-semibold">
+                    Số lượng (kg)
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {doc.lines.map((line, index) => {
                 const meta = getLotMeta(line.lotId);
+                const lineDamaged = line.damagedKg ?? 0;
+                const lineDeclared = (line.quantityKg ?? 0) + lineDamaged;
                 return (
                   <tr key={index}>
                     <td className="border-r border-slate-200 px-2.5 py-1.5 text-right tabular-nums text-slate-500">
                       {index + 1}
                     </td>
                     <td className="border-r border-slate-200 px-2.5 py-1.5 font-medium text-slate-900">
-                      {meta?.productName || meta?.productId || "Nông sản"}
+                      <p>{meta?.productName || meta?.productId || "Nông sản"}</p>
+                      {lineDamaged > 0 && line.defectReason && (
+                        <p className="mt-0.5 text-[11px] font-normal text-rose-800">
+                          Lý do lỗi: <strong>{line.defectReason}</strong>
+                        </p>
+                      )}
+                      {line.defectEvidenceUrl && (
+                        <div className="mt-1.5">
+                          <img
+                            src={resolveBackendUrl(line.defectEvidenceUrl)}
+                            alt={`Ảnh bằng chứng lỗi ${meta?.lotCode ?? ""}`}
+                            className="h-16 w-24 rounded border border-rose-200 object-cover"
+                          />
+                        </div>
+                      )}
                     </td>
                     <td className="border-r border-slate-200 px-2.5 py-1.5 font-mono text-slate-700">
                       {meta?.lotCode ?? line.lotId.slice(0, 8)}
@@ -171,9 +232,27 @@ export function WarehouseVoucherPrintModal({
                           : "—"}
                       </td>
                     )}
-                    <td className="px-2.5 py-1.5 text-right font-semibold tabular-nums">
-                      {quantity(line.quantityKg)}
-                    </td>
+                    {isInbound ? (
+                      <>
+                        <td className="border-r border-slate-200 px-2.5 py-1.5 text-right tabular-nums text-slate-700">
+                          {quantity(lineDeclared)}
+                        </td>
+                        <td className="border-r border-slate-200 px-2.5 py-1.5 text-right font-semibold tabular-nums text-emerald-800">
+                          {quantity(line.quantityKg)}
+                        </td>
+                        <td
+                          className={`px-2.5 py-1.5 text-right font-semibold tabular-nums ${
+                            lineDamaged > 0 ? "text-rose-700" : "text-slate-400"
+                          }`}
+                        >
+                          {quantity(lineDamaged)}
+                        </td>
+                      </>
+                    ) : (
+                      <td className="px-2.5 py-1.5 text-right font-semibold tabular-nums">
+                        {quantity(line.quantityKg)}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -186,9 +265,27 @@ export function WarehouseVoucherPrintModal({
                 >
                   Tổng cộng ({doc.lines.length} dòng):
                 </td>
-                <td className="px-2.5 py-1.5 text-right tabular-nums text-emerald-800">
-                  {quantity(totalKg)} kg
-                </td>
+                {isInbound ? (
+                  <>
+                    <td className="border-r border-slate-300 px-2.5 py-1.5 text-right tabular-nums text-slate-800">
+                      {quantity(totalDeclaredKg)} kg
+                    </td>
+                    <td className="border-r border-slate-300 px-2.5 py-1.5 text-right tabular-nums text-emerald-800">
+                      {quantity(totalKg)} kg
+                    </td>
+                    <td
+                      className={`px-2.5 py-1.5 text-right tabular-nums ${
+                        totalDamagedKg > 0 ? "text-rose-700" : "text-slate-500"
+                      }`}
+                    >
+                      {quantity(totalDamagedKg)} kg
+                    </td>
+                  </>
+                ) : (
+                  <td className="px-2.5 py-1.5 text-right tabular-nums text-emerald-800">
+                    {quantity(totalKg)} kg
+                  </td>
+                )}
               </tr>
             </tfoot>
           </table>
@@ -198,21 +295,23 @@ export function WarehouseVoucherPrintModal({
               <p className="font-semibold text-slate-800">Người lập phiếu</p>
               <p className="mt-0.5 text-[11px]">{doc.createdBy}</p>
               <div className="mt-10 border-t border-dashed border-slate-300 pt-1">
-                Ký & ghi rõ họ tên
+                Ký &amp; ghi rõ họ tên
               </div>
             </div>
             <div>
-              <p className="font-semibold text-slate-800">Thủ kho xác nhận</p>
+              <p className="font-semibold text-slate-800">Thủ kho kiểm nhận</p>
               <p className="mt-0.5 text-[11px]">{doc.confirmedBy ?? "Chưa xác nhận"}</p>
               <div className="mt-10 border-t border-dashed border-slate-300 pt-1">
-                Ký & ghi rõ họ tên
+                Ký &amp; ghi rõ họ tên
               </div>
             </div>
             <div>
-              <p className="font-semibold text-slate-800">Bên giao / nhận</p>
-              <p className="mt-0.5 text-[11px]">{doc.handoverBy ?? "—"}</p>
+              <p className="font-semibold text-slate-800">
+                {isInbound ? "Đại diện Nông trại / Tài xế" : "Bên giao / nhận"}
+              </p>
+              <p className="mt-0.5 text-[11px]">{doc.handoverBy ?? "Xác nhận đối chiếu"}</p>
               <div className="mt-10 border-t border-dashed border-slate-300 pt-1">
-                Ký & ghi rõ họ tên
+                Ký &amp; ghi rõ họ tên
               </div>
             </div>
           </div>
@@ -224,7 +323,7 @@ export function WarehouseVoucherPrintModal({
           </Button>
           <Button type="button" onClick={handlePrint}>
             <Printer size={15} />
-            In phiếu (Ctrl+P)
+            In biên bản (Ctrl+P)
           </Button>
         </div>
       </div>

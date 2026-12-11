@@ -23,8 +23,32 @@ public record WarehouseLotInboundEvent(
             BigDecimal totalDamagedKg,
             String defectReason,
             String rackSummary,
-            boolean fullyAccounted
-    ) {}
+            boolean fullyAccounted,
+            String defectEvidenceUrl
+    ) {
+        public LotReceiptSummary(
+                String lotCode,
+                BigDecimal declaredKg,
+                BigDecimal receiptGoodKg,
+                BigDecimal receiptDamagedKg,
+                BigDecimal totalGoodKg,
+                BigDecimal totalDamagedKg,
+                String defectReason,
+                String rackSummary,
+                boolean fullyAccounted) {
+            this(
+                    lotCode,
+                    declaredKg,
+                    receiptGoodKg,
+                    receiptDamagedKg,
+                    totalGoodKg,
+                    totalDamagedKg,
+                    defectReason,
+                    rackSummary,
+                    fullyAccounted,
+                    null);
+        }
+    }
 
     public WarehouseLotInboundEvent(
             String warehouseName,

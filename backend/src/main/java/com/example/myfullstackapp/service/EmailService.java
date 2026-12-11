@@ -5,6 +5,7 @@ import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -174,6 +175,44 @@ public class EmailService {
             String staffName,
             String confirmedAtText
     ) {
+        sendWarehouseInboundDefectEmail(
+                toEmail,
+                farmerName,
+                lotCode,
+                productName,
+                warehouseName,
+                rackSummary,
+                declaredKg,
+                goodKg,
+                damagedKg,
+                defectPercent,
+                defectReason,
+                staffName,
+                confirmedAtText,
+                null,
+                null,
+                null
+        );
+    }
+
+    public void sendWarehouseInboundDefectEmail(
+            String toEmail,
+            String farmerName,
+            String lotCode,
+            String productName,
+            String warehouseName,
+            String rackSummary,
+            String declaredKg,
+            String goodKg,
+            String damagedKg,
+            String defectPercent,
+            String defectReason,
+            String staffName,
+            String confirmedAtText,
+            byte[] evidenceBytes,
+            String evidenceContentType,
+            String evidencePublicUrl
+    ) {
         String safeLot = HtmlUtils.htmlEscape(lotCode != null ? lotCode : "N/A");
         String safeProduct = HtmlUtils.htmlEscape(productName != null ? productName : "Nông sản");
         String safeWarehouse = HtmlUtils.htmlEscape(warehouseName != null ? warehouseName : "Kho AgriTrace");
@@ -244,8 +283,9 @@ public class EmailService {
                         <strong>Lý do báo lỗi từ thủ kho:</strong><br/>
                         {{REASON}}
                       </div>
+                      {{EVIDENCE_BLOCK}}
                       <p style="font-size:12px;color:#475569;">
-                        Chỉ phần đạt chuẩn (<strong>{{GOOD}} kg</strong>) được nhập vào tồn kho bán. Phần hư hỏng (<strong>{{DAMAGED}} kg</strong>) đã được tách loại và đồng bộ đầy đủ lên trang Tồn Kho &amp; lịch sử truy xuất QR của nông trại.
+                        Chỉ phần đạt chuẩn (<strong>{{GOOD}} kg</strong>) được nhập vào tồn kho bán. Phần hư hỏng (<strong>{{DAMAGED}} kg</strong>) đã được tách loại và đồng bộ đầy đủ lên trang Tồn Kho &amp; lịch sử truy xuất QR của nông trại. Chủ vườn có thể vào mục <strong>Tồn Kho</strong> để <strong>Xác nhận biên bản</strong> hoặc gửi <strong>Khiếu nại đối soát</strong> trực tiếp về Kho.
                       </p>
                     </div>
                     <div class="ftr">AgriTrace AI · Thông báo tự động từ Trung Tâm Kho Lạnh</div>
@@ -266,7 +306,33 @@ public class EmailService {
                     .replace("{{TIME}}", safeTime)
                     .replace("{{REASON}}", safeReason);
 
+            boolean hasInlineEvidence = evidenceBytes != null && evidenceBytes.length > 0;
+            String evidenceHtml = "";
+            if (hasInlineEvidence) {
+                evidenceHtml = """
+                    <div style="margin:16px 0;padding:12px;border:1px solid #fecdd3;border-radius:10px;background:#fff;">
+                      <p style="margin:0 0 8px;font-size:12px;font-weight:700;color:#991b1b;">Ảnh bằng chứng kiểm nhận tại kho:</p>
+                      <img src="cid:defectPhoto" alt="Ảnh bằng chứng hàng lỗi" style="max-width:100%;max-height:280px;border-radius:8px;border:1px solid #e2e8f0;display:block;" />
+                    </div>
+                    """;
+            } else if (evidencePublicUrl != null && evidencePublicUrl.startsWith("https://")) {
+                String safeUrl = HtmlUtils.htmlEscape(evidencePublicUrl);
+                evidenceHtml = """
+                    <div style="margin:16px 0;padding:12px;border:1px solid #fecdd3;border-radius:10px;background:#fff;">
+                      <p style="margin:0 0 8px;font-size:12px;font-weight:700;color:#991b1b;">Ảnh bằng chứng kiểm nhận tại kho:</p>
+                      <img src="%s" alt="Ảnh bằng chứng hàng lỗi" style="max-width:100%%;max-height:280px;border-radius:8px;border:1px solid #e2e8f0;display:block;" />
+                    </div>
+                    """.formatted(safeUrl);
+            }
+            html = html.replace("{{EVIDENCE_BLOCK}}", evidenceHtml);
+
             helper.setText(html, true);
+            if (hasInlineEvidence) {
+                String mime = (evidenceContentType != null && !evidenceContentType.isBlank())
+                        ? evidenceContentType
+                        : "image/jpeg";
+                helper.addInline("defectPhoto", new ByteArrayResource(evidenceBytes), mime);
+            }
             mailSender.send(message);
             log.info("Sent inbound defect email for lot {} to {}", lotCode, toEmail);
         } catch (Exception e) {

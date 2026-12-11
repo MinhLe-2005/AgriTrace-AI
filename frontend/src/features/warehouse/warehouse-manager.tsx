@@ -385,6 +385,12 @@ export function WarehouseManager() {
     enabled: enabled && tab === "Tổng quan",
     retry: false,
   });
+  const defectReports = useQuery({
+    queryKey: ["warehouse", id, "defect-reports"],
+    queryFn: () => service.defectReports(id),
+    enabled: enabled && tab === "Tổng quan",
+    retry: false,
+  });
   const capacity = useQuery({
     queryKey: ["warehouse", id, "capacity"],
     queryFn: () => service.capacity(id),
@@ -1186,11 +1192,11 @@ export function WarehouseManager() {
         <>
           {(tab === "Tổng quan" || tab === "Nhật ký") && (
             <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
-              <span className="font-medium text-[#576B60]">Khoảng thống kê:</span>
+              <span className="font-medium text-[#576B60] whitespace-nowrap">Khoảng thống kê:</span>
               <Input
                 aria-label="Từ ngày"
                 type="date"
-                className="h-8 w-auto text-xs"
+                className="h-8 !w-[142px] shrink-0 text-xs"
                 value={from}
                 onChange={(e) => {
                   const next = e.target.value;
@@ -1202,7 +1208,7 @@ export function WarehouseManager() {
               <Input
                 aria-label="Đến ngày"
                 type="date"
-                className="h-8 w-auto text-xs"
+                className="h-8 !w-[142px] shrink-0 text-xs"
                 min={from}
                 value={to}
                 onChange={(e) => {
@@ -1322,6 +1328,7 @@ export function WarehouseManager() {
                 reservations={reservations.data ?? []}
                 alerts={alerts.data ?? []}
                 incomingLots={incomingFarmerLots.data ?? []}
+                defectReports={defectReports.data ?? []}
                 warehouseNamesById={warehouseNamesById}
                 onCreateDocument={(docType) => {
                   setPreselectedLine(null);
@@ -1331,6 +1338,12 @@ export function WarehouseManager() {
                   setPreselectedLine({ lotId, locationId: "" });
                   setDocumentType("INBOUND");
                 }}
+                onResolveDefectReport={(lotCode, note) =>
+                  run(
+                    () => service.resolveDefectReport(id, lotCode, note),
+                    `Đã phản hồi & chốt đối soát hàng lỗi cho lô ${lotCode}`
+                  )
+                }
                 onReceiveTransfer={(d) => {
                   setTab("Chứng từ & FEFO");
                   setDocView("documents");

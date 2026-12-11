@@ -47,6 +47,9 @@ public class FarmerWarehouseInboundListener {
     @Autowired(required = false)
     private UserRepository userRepository;
 
+    @Autowired(required = false)
+    private FarmerMediaStorageService mediaStorageService;
+
     @Value("${app.warehouse.farmer-email-override:}")
     private String farmerEmailOverride = "";
 
@@ -60,6 +63,10 @@ public class FarmerWarehouseInboundListener {
         this.emailService = emailService;
         this.userRepository = userRepository;
         this.farmerEmailOverride = override == null ? "" : override;
+    }
+
+    void setMediaStorageService(FarmerMediaStorageService mediaStorageService) {
+        this.mediaStorageService = mediaStorageService;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
@@ -111,6 +118,12 @@ public class FarmerWarehouseInboundListener {
                     }
                     if (hasReceiptDefect && summary.defectReason() != null && !summary.defectReason().isBlank()) {
                         lot.setDefectNote(summary.defectReason().trim());
+                    }
+                    if (hasReceiptDefect && summary.defectEvidenceUrl() != null && !summary.defectEvidenceUrl().isBlank()) {
+                        lot.setDefectEvidenceUrl(summary.defectEvidenceUrl().trim());
+                    }
+                    if (hasReceiptDefect) {
+                        lot.setDefectAckStatus("PENDING");
                     }
                 }
                 lot.setTransportStatus(
@@ -189,22 +202,64 @@ public class FarmerWarehouseInboundListener {
                 ? lot.getFarmName()
                 : "Chủ vườn";
         String nowStr = LocalDateTime.now().format(TS_FMT);
+        String evidenceUrl = summary.defectEvidenceUrl() != null && !summary.defectEvidenceUrl().isBlank()
+                ? summary.defectEvidenceUrl().trim()
+                : lot.getDefectEvidenceUrl();
+        byte[] inlineBytes = null;
+        String inlineMime = null;
+        if (evidenceUrl != null && evidenceUrl.startsWith("/api/v1/farmer/uploads/") && mediaStorageService != null) {
+            try {
+                String rawId = evidenceUrl.substring("/api/v1/farmer/uploads/".length()).trim();
+                int qIdx = rawId.indexOf('?');
+                if (qIdx >= 0) rawId = rawId.substring(0, qIdx);
+                var media = mediaStorageService.getMedia(UUID.fromString(rawId)).orElse(null);
+                if (media != null && media.getData() != null && media.getData().length > 0) {
+                    inlineBytes = media.getData();
+                    inlineMime = media.getContentType();
+                }
+            } catch (Exception ex) {
+                log.warn("Không thể tải ảnh bằng chứng {} để nhúng vào email: {}", evidenceUrl, ex.getMessage());
+            }
+        }
+        final byte[] finalEvidenceBytes = inlineBytes;
+        final String finalEvidenceMime = inlineMime;
+        final String finalEvidenceUrl = evidenceUrl;
         Runnable sendTask = () -> {
             try {
-                emailService.sendWarehouseInboundDefectEmail(
-                        recipient,
-                        farmerName,
-                        lot.getCode(),
-                        lot.getProduct(),
-                        warehouseName,
-                        summary.rackSummary(),
-                        declaredStr,
-                        goodStr,
-                        damagedStr,
-                        defectPct,
-                        summary.defectReason(),
-                        staffName,
-                        nowStr);
+                if (finalEvidenceBytes != null || (finalEvidenceUrl != null && finalEvidenceUrl.startsWith("https://"))) {
+                    emailService.sendWarehouseInboundDefectEmail(
+                            recipient,
+                            farmerName,
+                            lot.getCode(),
+                            lot.getProduct(),
+                            warehouseName,
+                            summary.rackSummary(),
+                            declaredStr,
+                            goodStr,
+                            damagedStr,
+                            defectPct,
+                            summary.defectReason(),
+                            staffName,
+                            nowStr,
+                            finalEvidenceBytes,
+                            finalEvidenceMime,
+                            finalEvidenceUrl);
+                } else {
+                    emailService.sendWarehouseInboundDefectEmail(
+                            recipient,
+                            farmerName,
+                            lot.getCode(),
+                            lot.getProduct(),
+                            warehouseName,
+                            summary.rackSummary(),
+                            declaredStr,
+                            goodStr,
+                            damagedStr,
+                            defectPct,
+                            summary.defectReason(),
+                            staffName,
+                            nowStr);
+                }
             } catch (Exception ex) {
                 log.warn("Không thể gửi email báo hàng lỗi lô {} tới {}: {}", lot.getCode(), recipient, ex.getMessage());
             }

@@ -1,17 +1,21 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ClipboardCheck,
   FileClock,
+  MessageSquareWarning,
   PackageCheck,
   RotateCcw,
   Trash2,
   Truck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { resolveBackendUrl } from "@/lib/api";
 import {
   DOC_TYPE_LABELS,
   formatTime,
@@ -19,6 +23,7 @@ import {
   roundKg,
 } from "./warehouse-utils";
 import type {
+  DefectReport,
   DocumentType,
   LotSummary,
   Reservation,
@@ -35,9 +40,11 @@ interface Props {
   reservations: Reservation[];
   alerts: RiskAlert[];
   incomingLots?: LotSummary[];
+  defectReports?: DefectReport[];
   warehouseNamesById?: Map<string, string>;
   onCreateDocument: (type: DocumentType) => void;
   onReceiveLot?: (lotId: string) => void;
+  onResolveDefectReport?: (lotCode: string, note: string) => Promise<boolean>;
   onReceiveTransfer: (doc: WarehouseDocument) => void;
   onOpenDocument: (doc: WarehouseDocument) => void;
   onJumpOrders: () => void;
@@ -54,15 +61,20 @@ export function WarehouseOpsQueue({
   reservations,
   alerts,
   incomingLots = [],
+  defectReports = [],
   warehouseNamesById,
   onCreateDocument,
   onReceiveLot,
+  onResolveDefectReport,
   onReceiveTransfer,
   onOpenDocument,
   onJumpOrders,
   onJumpAlerts,
   onJumpDrafts,
 }: Props) {
+  const [resolvingCode, setResolvingCode] = useState<string | null>(null);
+  const [resolveNote, setResolveNote] = useState("");
+  const [submittingResolve, setSubmittingResolve] = useState(false);
   const incomingTransfers = useMemo(
     () =>
       documents.filter(
@@ -160,27 +172,22 @@ export function WarehouseOpsQueue({
                   key={lot.id}
                   className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-white px-3 py-2 text-xs"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-bold text-[#16261E]">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-bold text-[#16261E] whitespace-nowrap">
                         {lot.lotCode}
                       </span>
                       {routedHere && (
-                        <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
                           Gửi đích danh
                         </span>
                       )}
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                        {quantity(lot.remainingReceivableKg ?? lot.initialQuantity)} / {quantity(lot.initialQuantity)} kg
+                      </span>
                     </div>
-                    <p className="truncate text-[11px] font-medium text-[#45564D]">
-                      {lot.productName || lot.productId} · Còn{" "}
-                      <strong>
-                        {quantity(
-                          lot.remainingReceivableKg ?? lot.initialQuantity
-                        )}{" "}
-                        kg
-                      </strong>
-                      {" / "}
-                      {quantity(lot.initialQuantity)} kg
+                    <p className="mt-0.5 truncate text-[11px] font-medium text-[#45564D]">
+                      {lot.productName || lot.productId}
                     </p>
                   </div>
                   {canOperate && onReceiveLot && (
@@ -192,6 +199,162 @@ export function WarehouseOpsQueue({
                     >
                       Nhập kho
                     </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {defectReports.length > 0 && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-rose-950">
+              <MessageSquareWarning size={15} className="text-rose-600" />
+              <span>
+                Đối soát &amp; Khiếu nại hàng lỗi với Nông trại ({defectReports.length} lô)
+              </span>
+            </div>
+            <span className="text-[11px] text-rose-800">
+              Đồng bộ 2 chiều từ trang Tồn Kho Nông dân
+            </span>
+          </div>
+          <div className="space-y-2">
+            {defectReports.slice(0, 5).map((report) => {
+              const isDisputed = report.defectAckStatus === "DISPUTED";
+              const isConfirmed = report.defectAckStatus === "CONFIRMED";
+              const isResolved = report.defectAckStatus === "RESOLVED";
+              const badgeClass = isDisputed
+                ? "bg-rose-600 text-white"
+                : isConfirmed
+                  ? "bg-emerald-100 text-emerald-900"
+                  : isResolved
+                    ? "bg-sky-100 text-sky-900"
+                    : "bg-amber-100 text-amber-900";
+              const badgeLabel = isDisputed
+                ? "Nông dân khiếu nại"
+                : isConfirmed
+                  ? "Nông dân đã xác nhận"
+                  : isResolved
+                    ? "Kho đã chốt đối soát"
+                    : "Chờ Nông dân xác nhận";
+              return (
+                <div
+                  key={report.lotCode}
+                  className={`rounded-lg border bg-white p-3 text-xs ${
+                    isDisputed ? "border-rose-300 shadow-2xs" : "border-rose-200/70"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {report.defectEvidenceUrl && (
+                        <a
+                          href={resolveBackendUrl(report.defectEvidenceUrl)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="shrink-0"
+                          title="Mở ảnh bằng chứng cỡ lớn"
+                        >
+                          <img
+                            src={resolveBackendUrl(report.defectEvidenceUrl)}
+                            alt={`Ảnh lỗi ${report.lotCode}`}
+                            className="h-12 w-16 rounded border border-rose-200 object-cover"
+                          />
+                        </a>
+                      )}
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-bold text-[#16261E]">
+                            {report.lotCode}
+                          </span>
+                          <span className="font-semibold text-[#16261E]">
+                            {report.productName}
+                          </span>
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${badgeClass}`}>
+                            {badgeLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#576B60]">
+                          Đạt{" "}
+                          <strong className="text-emerald-800">
+                            {quantity(report.receivedGoodKg)} / {quantity(report.declaredKg)} kg
+                          </strong>{" "}
+                          · Hư hỏng{" "}
+                          <strong className="text-rose-700">
+                            {quantity(report.damagedKg)} kg
+                          </strong>
+                          {report.defectNote ? ` · Lý do kho: ${report.defectNote}` : ""}
+                        </p>
+                        {report.defectAckNote && (
+                          <p className="text-[11px] text-rose-900">
+                            <strong>Phản hồi Nông trại:</strong> {report.defectAckNote}
+                          </p>
+                        )}
+                        {report.defectResolutionNote && (
+                          <p className="text-[11px] text-sky-900">
+                            <strong>Kho chốt đối soát ({report.defectResolvedBy ?? "Thủ kho"}):</strong>{" "}
+                            {report.defectResolutionNote}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {canOperate && onResolveDefectReport && isDisputed && resolvingCode !== report.lotCode && (
+                      <Button
+                        size="sm"
+                        className="h-7 shrink-0 px-2.5 text-[11px]"
+                        onClick={() => {
+                          setResolvingCode(report.lotCode);
+                          setResolveNote("");
+                        }}
+                      >
+                        <CheckCircle2 size={13} />
+                        Phản hồi &amp; chốt
+                      </Button>
+                    )}
+                  </div>
+                  {resolvingCode === report.lotCode && onResolveDefectReport && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-rose-100 pt-2.5">
+                      <Input
+                        value={resolveNote}
+                        onChange={(e) => setResolveNote(e.target.value)}
+                        placeholder="Nhập kết quả kiểm tra lại & phương án chốt đối soát gửi Nông trại..."
+                        className="h-8 flex-1 min-w-[220px] text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        disabled={submittingResolve || !resolveNote.trim()}
+                        className="h-8 text-xs"
+                        onClick={async () => {
+                          setSubmittingResolve(true);
+                          try {
+                            const ok = await onResolveDefectReport(
+                              report.lotCode,
+                              resolveNote.trim()
+                            );
+                            if (ok) {
+                              setResolvingCode(null);
+                              setResolveNote("");
+                            }
+                          } finally {
+                            setSubmittingResolve(false);
+                          }
+                        }}
+                      >
+                        {submittingResolve ? "Đang gửi..." : "Gửi chốt đối soát"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="h-8 text-xs"
+                        onClick={() => {
+                          setResolvingCode(null);
+                          setResolveNote("");
+                        }}
+                      >
+                        Hủy
+                      </Button>
+                    </div>
                   )}
                 </div>
               );

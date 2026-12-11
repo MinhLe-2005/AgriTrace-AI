@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.example.myfullstackapp.entity.FarmerUploadedMedia;
 import com.example.myfullstackapp.entity.HarvestLot;
 import com.example.myfullstackapp.entity.User;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
@@ -128,5 +129,91 @@ class FarmerWarehouseInboundListenerTest {
                                         List.of("DN-DEMO-200"),
                                         List.of("DN-DEMO-200"),
                                         List.of(defectSummary))));
+    }
+
+    @Test
+    void embedsInlineEvidencePhotoIntoDefectEmailWhenUploaded() {
+        HarvestLotRepository lots = mock(HarvestLotRepository.class);
+        TraceabilityRecordRepository traces = mock(TraceabilityRecordRepository.class);
+        FarmerBatchEventStream stream = mock(FarmerBatchEventStream.class);
+        EmailService emailService = mock(EmailService.class);
+        UserRepository users = mock(UserRepository.class);
+        FarmerMediaStorageService mediaService = mock(FarmerMediaStorageService.class);
+
+        UUID mediaId = UUID.randomUUID();
+        byte[] fakePng = new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47};
+        String mediaUrl = "/api/v1/farmer/uploads/" + mediaId;
+        when(mediaService.getMedia(mediaId))
+                .thenReturn(
+                        Optional.of(
+                                FarmerUploadedMedia.builder()
+                                        .id(mediaId)
+                                        .fileName("hang-loi.png")
+                                        .contentType("image/png")
+                                        .data(fakePng)
+                                        .build()));
+
+        HarvestLot lot =
+                HarvestLot.builder()
+                        .id(305L)
+                        .code("HN-LOT-80")
+                        .product("Cà Chua Bi Hữu Cơ")
+                        .farmName("Nông Trại Mộc Châu")
+                        .ownerId("farmer@agritrace.vn")
+                        .qty("80")
+                        .unit("kg")
+                        .harvestDate("11/12/2026")
+                        .expiryDate("22/12/2026")
+                        .build();
+        when(lots.findByCodeIgnoreCase("HN-LOT-80")).thenReturn(Optional.of(lot));
+        when(lots.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(traces.findByBatchCodeIgnoreCase("HN-LOT-80")).thenReturn(Optional.empty());
+
+        FarmerWarehouseInboundListener listener =
+                new FarmerWarehouseInboundListener(lots, traces, stream, new ObjectMapper());
+        listener.setEmailDependencies(emailService, users, "");
+        listener.setMediaStorageService(mediaService);
+        listener.setAsyncEmail(false);
+
+        var summary =
+                new WarehouseLotInboundEvent.LotReceiptSummary(
+                        "HN-LOT-80",
+                        new BigDecimal("80"),
+                        new BigDecimal("68"),
+                        new BigDecimal("12"),
+                        new BigDecimal("68"),
+                        new BigDecimal("12"),
+                        "Dập nát thùng số 2",
+                        "[HN-MAT] HN-K01",
+                        true,
+                        mediaUrl);
+        listener.onWarehouseInboundConfirmed(
+                new WarehouseLotInboundEvent(
+                        "Kho Lạnh Miền Bắc - Hà Nội",
+                        "warehouse@sportvenue.com",
+                        List.of("HN-LOT-80"),
+                        List.of("HN-LOT-80"),
+                        List.of(summary)));
+
+        assertEquals(mediaUrl, lot.getDefectEvidenceUrl());
+        assertEquals("PENDING", lot.getDefectAckStatus());
+        verify(emailService)
+                .sendWarehouseInboundDefectEmail(
+                        eq("farmer@agritrace.vn"),
+                        eq("Nông Trại Mộc Châu"),
+                        eq("HN-LOT-80"),
+                        eq("Cà Chua Bi Hữu Cơ"),
+                        eq("Kho Lạnh Miền Bắc - Hà Nội"),
+                        eq("[HN-MAT] HN-K01"),
+                        eq("80"),
+                        eq("68"),
+                        eq("12"),
+                        eq("15"),
+                        eq("Dập nát thùng số 2"),
+                        eq("warehouse@sportvenue.com"),
+                        anyString(),
+                        eq(fakePng),
+                        eq("image/png"),
+                        eq(mediaUrl));
     }
 }
