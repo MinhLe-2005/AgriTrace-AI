@@ -1,32 +1,15 @@
 import { create } from "zustand";
 
 import { contentService } from "@/services/content.service";
+import {
+  computeProductCampaignDiscount,
+  filterActiveCampaigns,
+  getCampaignStatusFromItem,
+  type CampaignItem,
+  type CampaignType,
+} from "@/lib/campaign-pricing";
 
-export type CampaignType = "harvest" | "seasonal" | "flash_sale" | "holiday" | "farmer_aid";
-
-export interface CampaignItem {
-  id: string;
-  title: string;
-  slug: string;
-  type: CampaignType;
-  typeLabel: string;
-  typeColor: string;
-  startDate: string; // YYYY-MM-DD
-  endDate: string; // YYYY-MM-DD
-  discountPercent: number; // e.g. 15 for 15%
-  discountAmount?: number; // e.g. 15000
-  targetType: "all" | "category" | "product";
-  targetCategoryCodes?: string[]; // e.g. ["rau_la", "trai_cay"]
-  targetProductIds?: string[]; // e.g. ["dddd2222-dddd-2222-dddd-222222222222", "LOT-DT-2026-11"]
-  targetProductNames?: string[]; // e.g. ["Dâu Tây", "Kale"]
-  voucherCode?: string; // e.g. "DAUTAY25"
-  bannerIcon?: string; // e.g. "🍓"
-  badgeText?: string; // e.g. "Vụ mùa -14%"
-  description: string;
-  fullContent?: string;
-  active: boolean;
-  createdAt: string;
-}
+export type { CampaignItem, CampaignType };
 
 export interface AdminBlogPost {
   id: string;
@@ -98,11 +81,6 @@ function stripMeta<T extends { id?: string; createdAt?: string }>(item: T) {
 // campaignsRequestSeq đảm bảo chỉ phản hồi của lần gọi mới nhất được ghi vào store.
 let campaignsInFlight: Promise<void> | null = null;
 let campaignsRequestSeq = 0;
-
-function getCurrentISODate(): string {
-  const now = new Date();
-  return now.toISOString().split("T")[0]; // YYYY-MM-DD
-}
 
 export const useCampaignStore = create<CampaignStore>()((set, get) => ({
       campaigns: [],
@@ -189,83 +167,12 @@ export const useCampaignStore = create<CampaignStore>()((set, get) => ({
       },
 
       // ── Query Helpers ──
-      getCampaignStatus: (camp: CampaignItem) => {
-        if (!camp.active) return "expired";
-        const today = getCurrentISODate();
-        if (today < camp.startDate) return "upcoming";
-        if (today > camp.endDate) return "expired";
-        return "active";
-      },
+      getCampaignStatus: (camp: CampaignItem) => getCampaignStatusFromItem(camp),
 
-      getActiveCampaigns: () => {
-        const today = getCurrentISODate();
-        return get().campaigns.filter(
-          (c) => c.active && today >= c.startDate && today <= c.endDate
-        );
-      },
+      getActiveCampaigns: () => filterActiveCampaigns(get().campaigns),
 
-      getProductDiscount: (productId, categoryCode, productName, originalPrice = 0) => {
-        const today = getCurrentISODate();
-        const activeCampaigns = get().campaigns.filter(
-          (c) => c.active && today >= c.startDate && today <= c.endDate
-        );
-
-        if (activeCampaigns.length === 0) return null;
-
-        const cleanCat = (categoryCode || "").toLowerCase().replace(/[_-]/g, "");
-        const cleanName = (productName || "").toLowerCase();
-
-        // Find matching campaign with highest discount
-        let bestMatch: CampaignItem | null = null;
-
-        for (const camp of activeCampaigns) {
-          let matched = false;
-
-          if (camp.targetType === "product") {
-            // 1. By exact ID
-            if (productId && camp.targetProductIds?.some((id) => id.toLowerCase() === productId.toLowerCase())) {
-              matched = true;
-            }
-            // 2. By name keywords
-            if (!matched && cleanName && camp.targetProductNames) {
-              matched = camp.targetProductNames.some((keyword) =>
-                cleanName.includes(keyword.toLowerCase())
-              );
-            }
-          } else if (camp.targetType === "category") {
-            // Match by category
-            if (cleanCat && camp.targetCategoryCodes) {
-              matched = camp.targetCategoryCodes.some((code) => {
-                const c = code.toLowerCase().replace(/[_-]/g, "");
-                return c === cleanCat || cleanCat.includes(c) || c.includes(cleanCat);
-              });
-            }
-          } else if (camp.targetType === "all") {
-            matched = true;
-          }
-
-          if (matched) {
-            if (!bestMatch || camp.discountPercent > bestMatch.discountPercent) {
-              bestMatch = camp;
-            }
-          }
-        }
-
-        if (!bestMatch) return null;
-
-        const percent = bestMatch.discountPercent;
-        const discountedPrice = Math.round((originalPrice * (100 - percent)) / 100);
-
-        return {
-          hasDiscount: true,
-          discountPercent: percent,
-          discountedPrice,
-          campaignTitle: bestMatch.title,
-          campaignSlug: bestMatch.slug,
-          endDate: bestMatch.endDate,
-          voucherCode: bestMatch.voucherCode,
-        };
-      },
+      getProductDiscount: (productId, categoryCode, productName, originalPrice = 0) =>
+        computeProductCampaignDiscount(get().campaigns, productId, categoryCode, productName, originalPrice),
 }));
 
 // Dọn dữ liệu cũ lưu cục bộ từ phiên bản trước (nay dữ liệu nằm ở backend)
