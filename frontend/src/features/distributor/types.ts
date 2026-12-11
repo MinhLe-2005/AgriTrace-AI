@@ -38,6 +38,7 @@ export type TrackingEvent = {
   humidityPercent?: number;
   status: ShipmentStatus;
   note?: string;
+  proofPhotoUrl?: string;
   eventTime: string;
 };
 
@@ -46,6 +47,7 @@ export type ShipmentReceipt = {
   receiverPhone?: string;
   note?: string;
   qrValue?: string;
+  proofPhotoUrl?: string;
   receivedAt: string;
 };
 

@@ -26,6 +26,21 @@ export type LoyaltyProfile = {
   recentTransactions: LoyaltyTransaction[];
 };
 
+export type LoyaltyRewardItem = {
+  id: number;
+  codePrefix: string;
+  title: string;
+  description: string;
+  tag: string;
+  pointsCost: number;
+  discount: string;
+  minOrder: string;
+  minTier: string;
+  validDays: number;
+  rewardType: "DISCOUNT" | "FREESHIP" | string;
+  active: boolean;
+};
+
 export type LoyaltyMemberAdmin = {
   id: string;
   user: {
@@ -53,15 +68,27 @@ export const loyaltyService = {
     }
   },
 
+  async getRewards(): Promise<LoyaltyRewardItem[]> {
+    try {
+      const res = await api.get<{ success: boolean; data: LoyaltyRewardItem[] }>("/loyalty/rewards");
+      return res.data?.data || [];
+    } catch (err) {
+      console.error("Failed to fetch loyalty rewards:", err);
+      return [];
+    }
+  },
+
   async redeemVoucher(
     pointsCost: number,
     voucherType: string,
     title: string,
-    userEmail?: string
+    userEmail?: string,
+    rewardId?: number
   ): Promise<ApiVoucher> {
     const res = await api.post<{ success: boolean; message: string; data: ApiVoucher }>(
       "/loyalty/redeem",
       {
+        rewardId,
         pointsCost,
         voucherType,
         title,
@@ -69,6 +96,31 @@ export const loyaltyService = {
       }
     );
     return res.data.data;
+  },
+
+  async adminGetRewards(): Promise<LoyaltyRewardItem[]> {
+    const res = await api.get<{ success: boolean; data: LoyaltyRewardItem[] }>("/loyalty/admin/rewards");
+    return res.data?.data || [];
+  },
+
+  async adminCreateReward(payload: Omit<LoyaltyRewardItem, "id">): Promise<LoyaltyRewardItem> {
+    const res = await api.post<{ success: boolean; data: LoyaltyRewardItem }>("/loyalty/admin/rewards", payload);
+    return res.data.data;
+  },
+
+  async adminUpdateReward(id: number, payload: Omit<LoyaltyRewardItem, "id">): Promise<LoyaltyRewardItem> {
+    const res = await api.put<{ success: boolean; data: LoyaltyRewardItem }>(`/loyalty/admin/rewards/${id}`, payload);
+    return res.data.data;
+  },
+
+  async adminToggleReward(id: number): Promise<LoyaltyRewardItem> {
+    const res = await api.patch<{ success: boolean; data: LoyaltyRewardItem }>(`/loyalty/admin/rewards/${id}/toggle`, {});
+    return res.data.data;
+  },
+
+  async adminDeleteReward(id: number): Promise<boolean> {
+    const res = await api.delete<{ success: boolean }>(`/loyalty/admin/rewards/${id}`);
+    return res.data?.success || false;
   },
 
   async getAdminMembers(): Promise<LoyaltyMemberAdmin[]> {
@@ -102,6 +154,11 @@ export const loyaltyService = {
 
   async adminCreateVoucher(voucher: Partial<ApiVoucher>): Promise<ApiVoucher> {
     const res = await api.post<ApiVoucher>("/vouchers", voucher);
+    return res.data;
+  },
+
+  async adminUpdateVoucher(id: number, voucher: Partial<ApiVoucher>): Promise<ApiVoucher> {
+    const res = await api.put<ApiVoucher>(`/vouchers/${id}`, voucher);
     return res.data;
   },
 

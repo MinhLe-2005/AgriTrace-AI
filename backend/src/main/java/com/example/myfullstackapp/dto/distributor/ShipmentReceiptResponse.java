@@ -7,5 +7,16 @@ public record ShipmentReceiptResponse(
         String receiverPhone,
         String note,
         String qrValue,
-        Instant receivedAt
-) { }
+        Instant receivedAt,
+        String proofPhotoUrl
+) {
+    public ShipmentReceiptResponse(
+            String receiverName,
+            String receiverPhone,
+            String note,
+            String qrValue,
+            Instant receivedAt
+    ) {
+        this(receiverName, receiverPhone, note, qrValue, receivedAt, null);
+    }
+}

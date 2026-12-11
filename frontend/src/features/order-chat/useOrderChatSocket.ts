@@ -30,7 +30,7 @@ interface UseOrderChatSocketOptions {
   orderCode?: string | null;
   channel?: ChatChannel | "ALL";
   subscribeAdminInbox?: boolean;
-  currentUserRole?: "CUSTOMER" | "FARMER" | "ADMIN";
+  currentUserRole?: "CUSTOMER" | "FARMER" | "ADMIN" | "DISTRIBUTOR";
   currentUserName?: string;
   onMessageReceived?: (message: OrderMessage) => void;
   onAdminInboxEvent?: (event: AdminInboxEvent) => void;
@@ -114,9 +114,11 @@ export function useOrderChatSocket({
                   const fallbackName =
                     payload.senderRole === "ADMIN"
                       ? "Quản trị viên CSKH"
-                      : payload.senderRole === "FARMER"
-                        ? "Chủ vườn"
-                        : "Khách hàng";
+                      : payload.senderRole === "DISTRIBUTOR"
+                        ? "Tài xế / Giao hàng"
+                        : payload.senderRole === "FARMER"
+                          ? "Chủ vườn"
+                          : "Khách hàng";
                   setTypingUser({
                     senderRole: payload.senderRole,
                     senderName: payload.senderName || fallbackName,

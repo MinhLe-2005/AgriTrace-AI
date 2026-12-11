@@ -21,4 +21,5 @@ public class PaymentLinkResponse {
     private String bankName;
     private String bin;
     private String description;
+    private Long expiredAt;
 }

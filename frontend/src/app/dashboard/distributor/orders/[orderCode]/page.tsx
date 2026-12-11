@@ -12,6 +12,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { DistributorPageHeader } from "@/components/distributor/distributor-ui";
+import { DeliveryCustomerChatPanel } from "@/features/distributor/DeliveryCustomerChatPanel";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
 import type { ApiOrder } from "@/services/catalog.service";
 import { distributorService } from "@/services/distributor.service";
@@ -214,6 +215,12 @@ export default function DistributorOrderDetailPage() {
           </section>
         </div>
       </div>
+
+      <DeliveryCustomerChatPanel
+        orderCode={order.orderCode}
+        receiverName={order.receiverName}
+        driverName={shipment?.driverName || order.driverName}
+      />
     </div>
   );
 }

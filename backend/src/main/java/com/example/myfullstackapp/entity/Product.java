@@ -100,4 +100,18 @@ public class Product {
 
     @Builder.Default
     private Boolean featured = false;
+
+    @Column(name = "base_price")
+    private Long basePrice;
+
+    @Column(name = "auto_expiry_discount_enabled")
+    @Builder.Default
+    private Boolean autoExpiryDiscountEnabled = true;
+
+    @Column(name = "expiry_discount_percent")
+    @Builder.Default
+    private Integer expiryDiscountPercent = 0;
+
+    @Column(name = "expiry_discount_reason", length = 255)
+    private String expiryDiscountReason;
 }

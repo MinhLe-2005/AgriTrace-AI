@@ -13,6 +13,7 @@ export type PaymentLinkResponse = {
   bankName?: string;
   bin?: string;
   description: string;
+  expiredAt?: number;
 };
 
 type ApiPayload<T> = ApiResponse<T> | T;

@@ -84,6 +84,7 @@ public class VoucherController {
     }
 
     @GetMapping("/all")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<List<Voucher>> getAllVouchers() {
         return ResponseEntity.ok(voucherRepository.findAll());
     }
@@ -119,14 +120,14 @@ public class VoucherController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'FARMER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Voucher> createVoucher(@Valid @RequestBody CreateVoucherRequest req) {
         String code = req.getCode().trim().toUpperCase();
         if (voucherRepository.existsByCodeIgnoreCase(code)) {
             throw new ConflictException("Mã voucher [" + code + "] đã tồn tại");
         }
         String discount = req.getDiscount().trim();
-        validateDiscount(discount);
+        LoyaltyService.validateDiscountFormat(discount);
         Voucher voucher = Voucher.builder()
                 .code(code)
                 .title(req.getTitle().trim())
@@ -136,31 +137,45 @@ public class VoucherController {
                         ? "bg-emerald-100 text-emerald-800" : req.getBadgeColor())
                 .discount(discount)
                 .minOrder(req.getMinOrder())
+                .minTier(LoyaltyService.normalizeTier(req.getMinTier()))
                 .exp(req.getExp())
                 .active(req.getActive() == null || req.getActive())
                 .build();
         return ResponseEntity.ok(voucherRepository.save(voucher));
     }
 
-    /** Mức giảm hợp lệ: phần trăm 1-100% hoặc số tiền dương. */
-    private static void validateDiscount(String discount) {
-        if (discount.endsWith("%")) {
-            try {
-                double pct = Double.parseDouble(discount.replace("%", "").trim());
-                if (pct > 0 && pct <= 100) return;
-            } catch (NumberFormatException ignored) {
-                // fall through
-            }
-            throw new IllegalArgumentException("Mức giảm phần trăm phải trong khoảng 1-100%");
+    @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Voucher> updateVoucher(@PathVariable Long id, @Valid @RequestBody CreateVoucherRequest req) {
+        Voucher existing = voucherRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy voucher ID: " + id));
+        String code = req.getCode().trim().toUpperCase();
+        voucherRepository.findByCodeIgnoreCase(code)
+                .filter(other -> !other.getId().equals(id))
+                .ifPresent(other -> {
+                    throw new ConflictException("Mã voucher [" + code + "] đã tồn tại");
+                });
+        String discount = req.getDiscount().trim();
+        LoyaltyService.validateDiscountFormat(discount);
+
+        existing.setCode(code);
+        existing.setTitle(req.getTitle().trim());
+        existing.setDescription(req.getDescription());
+        if (req.getBadge() != null && !req.getBadge().isBlank()) {
+            existing.setBadge(req.getBadge());
         }
-        String digits = discount.replaceAll("[^0-9]", "");
-        if (digits.isEmpty() || Long.parseLong(digits) <= 0) {
-            throw new IllegalArgumentException("Mức giảm phải là phần trăm (VD: 10%) hoặc số tiền dương (VD: 20000)");
+        existing.setDiscount(discount);
+        existing.setMinOrder(req.getMinOrder());
+        existing.setMinTier(LoyaltyService.normalizeTier(req.getMinTier()));
+        existing.setExp(req.getExp());
+        if (req.getActive() != null) {
+            existing.setActive(req.getActive());
         }
+        return ResponseEntity.ok(voucherRepository.save(existing));
     }
 
     @PatchMapping("/{id}/toggle")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FARMER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Voucher> toggleVoucher(@PathVariable Long id) {
         Voucher voucher = voucherRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy voucher ID: " + id));
@@ -169,7 +184,7 @@ public class VoucherController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FARMER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> deleteVoucher(@PathVariable Long id) {
         if (!voucherRepository.existsById(id)) {
             throw new IllegalArgumentException("Không tìm thấy voucher ID: " + id);
@@ -182,22 +197,32 @@ public class VoucherController {
     public ResponseEntity<Map<String, Object>> validateVoucher(
             @RequestParam String code,
             @RequestParam(required = false, defaultValue = "0") long subtotal,
-            @RequestParam(required = false) String email
+            @RequestParam(required = false) String email,
+            Authentication authentication
     ) {
         String cleanCode = code.trim().toUpperCase();
-        var opt = voucherRepository.findByCodeIgnoreCaseAndActiveTrue(cleanCode);
-
-        // Fallback for standard codes
-        if (opt.isEmpty() && !List.of("AGRI30", "FREESHIP", "FREESHIP25", "VIPGOLD", "VIETGAP10", "MUAVU10", "CHAOBANMOI", "VANGVIP5", "RAUSACH50", "VIP-FREESHIP", "VIP-GOLD5").contains(cleanCode)) {
+        Optional<Voucher> opt = voucherRepository.findByCodeIgnoreCase(cleanCode);
+        if (opt.isEmpty()) {
             return ResponseEntity.ok(Map.of(
                     "valid", false,
                     "code", cleanCode,
-                    "message", "Mã ưu đãi [" + cleanCode + "] không tồn tại hoặc đã hết hiệu lực."
+                    "message", "Mã ưu đãi [" + cleanCode + "] không tồn tại trên hệ thống."
             ));
         }
 
-        if (opt.isPresent() && opt.get().getOwnerEmail() != null && !opt.get().getOwnerEmail().isBlank()) {
-            if (email == null || email.isBlank() || !opt.get().getOwnerEmail().equalsIgnoreCase(email.trim())) {
+        Voucher voucher = opt.get();
+        if (!Boolean.TRUE.equals(voucher.getActive())) {
+            return ResponseEntity.ok(Map.of(
+                    "valid", false,
+                    "code", cleanCode,
+                    "message", "Mã ưu đãi [" + cleanCode + "] hiện đang tạm dừng hoặc đã hết hiệu lực."
+            ));
+        }
+
+        String resolvedEmail = resolveOptionalEmail(email, authentication);
+        if (voucher.getOwnerEmail() != null && !voucher.getOwnerEmail().isBlank()) {
+            if (resolvedEmail == null || resolvedEmail.isBlank()
+                    || !voucher.getOwnerEmail().equalsIgnoreCase(resolvedEmail.trim())) {
                 return ResponseEntity.ok(Map.of(
                         "valid", false,
                         "code", cleanCode,
@@ -206,9 +231,30 @@ public class VoucherController {
             }
         }
 
+        String requiredTier = LoyaltyService.normalizeTier(voucher.getMinTier());
+        if (LoyaltyService.tierRank(requiredTier) > 1) {
+            if (resolvedEmail == null || resolvedEmail.isBlank()) {
+                return ResponseEntity.ok(Map.of(
+                        "valid", false,
+                        "code", cleanCode,
+                        "message", "Mã [" + cleanCode + "] chỉ dành cho hội viên từ " + LoyaltyService.tierLabel(requiredTier) + " trở lên. Vui lòng đăng nhập để xác minh."
+                ));
+            }
+            var membership = loyaltyService.getOrCreateMembership(resolvedEmail);
+            String userTier = membership != null ? LoyaltyService.normalizeTier(membership.getTier()) : "BRONZE";
+            if (!LoyaltyService.meetsTier(userTier, requiredTier)) {
+                return ResponseEntity.ok(Map.of(
+                        "valid", false,
+                        "code", cleanCode,
+                        "message", String.format("Mã [%s] yêu cầu từ %s trở lên (Hạng hiện tại: %s).",
+                                cleanCode, LoyaltyService.tierLabel(requiredTier), LoyaltyService.tierLabel(userTier))
+                ));
+            }
+        }
+
         // Check if user already used this voucher (1 use per account)
-        if (email != null && !email.isBlank()) {
-            boolean used = orderRepository.hasUserUsedVoucher(email, cleanCode);
+        if (resolvedEmail != null && !resolvedEmail.isBlank()) {
+            boolean used = orderRepository.hasUserUsedVoucher(resolvedEmail, cleanCode);
             if (used) {
                 return ResponseEntity.ok(Map.of(
                         "valid", false,
@@ -220,20 +266,12 @@ public class VoucherController {
 
         // Min order check
         long minOrder = 0L;
-        if (opt.isPresent() && opt.get().getMinOrder() != null && !opt.get().getMinOrder().isBlank()) {
+        if (voucher.getMinOrder() != null && !voucher.getMinOrder().isBlank()) {
             try {
-                minOrder = Long.parseLong(opt.get().getMinOrder().replaceAll("[^0-9]", ""));
+                minOrder = Long.parseLong(voucher.getMinOrder().replaceAll("[^0-9]", ""));
             } catch (Exception ignored) {
                 minOrder = 0L;
             }
-        } else {
-            minOrder = switch (cleanCode) {
-                case "VIPGOLD" -> 300000L;
-                case "FREESHIP", "FREESHIP25" -> 150000L;
-                case "AGRI30" -> 100000L;
-                case "VIETGAP10" -> 120000L;
-                default -> 0L;
-            };
         }
 
         if (subtotal > 0 && subtotal < minOrder) {
@@ -244,35 +282,28 @@ public class VoucherController {
             ));
         }
 
-        // Discount computation
-        long discountAmount = 20000L;
-        if (opt.isPresent() && opt.get().getDiscount() != null && !opt.get().getDiscount().isBlank()) {
-            String d = opt.get().getDiscount().trim();
+        // Discount computation from DB configuration
+        long discountAmount = 0L;
+        if (voucher.getDiscount() != null && !voucher.getDiscount().isBlank()) {
+            String d = voucher.getDiscount().trim();
             if (d.endsWith("%")) {
                 try {
                     double pct = Double.parseDouble(d.replace("%", "").trim()) / 100.0;
-                    discountAmount = (long)(subtotal * pct);
+                    discountAmount = Math.round(subtotal * pct);
                 } catch (Exception ignored) {
-                    discountAmount = 20000L;
+                    discountAmount = 0L;
                 }
             } else {
                 try {
                     discountAmount = Long.parseLong(d.replaceAll("[^0-9]", ""));
                 } catch (Exception ignored) {
-                    discountAmount = 20000L;
+                    discountAmount = 0L;
                 }
             }
-        } else {
-            discountAmount = switch (cleanCode) {
-                case "VIPGOLD" -> 50000L;
-                case "FREESHIP", "FREESHIP25" -> 25000L;
-                case "AGRI30" -> Math.min(50000L, Math.max(30000L, (long)(subtotal * 0.3)));
-                case "VIETGAP10" -> 15000L;
-                default -> 20000L;
-            };
         }
 
-        String type = (cleanCode.contains("SHIP")) ? "freeship" : "discount";
+        String badgeText = voucher.getBadge() != null ? voucher.getBadge().toUpperCase() : "";
+        String type = (cleanCode.contains("SHIP") || badgeText.contains("FREESHIP")) ? "freeship" : "discount";
 
         return ResponseEntity.ok(Map.of(
                 "valid", true,

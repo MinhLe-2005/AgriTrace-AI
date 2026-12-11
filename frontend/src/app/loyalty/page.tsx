@@ -18,9 +18,15 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect } from "react";
-import { loyaltyService, type LoyaltyProfile, type LoyaltyTransaction } from "@/services/loyalty.service";
+import { loyaltyService, type LoyaltyProfile, type LoyaltyRewardItem } from "@/services/loyalty.service";
 import { catalogService, type ApiVoucher } from "@/services/catalog.service";
 import { getApiErrorMessage } from "@/lib/api";
+import {
+  formatLoyaltyTierLabel,
+  formatVoucherMoneyOrPct,
+  meetsLoyaltyTier,
+  normalizeLoyaltyTier,
+} from "@/lib/loyalty-points";
 import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
@@ -97,103 +103,14 @@ const tierList: TierInfo[] = [
   },
 ];
 
-const redeemOptions = [
-  {
-    id: 1,
-    type: "DISCOUNT10",
-    title: "Voucher Giảm 10.000 đ",
-    desc: "Áp dụng cho tất cả đơn hàng rau củ quả tươi",
-    cost: 100,
-    minOrder: "0 đ",
-    minTier: "Đồng",
-    tag: "Phổ biến",
-  },
-  {
-    id: 2,
-    type: "FREESHIP",
-    title: "Freeship Xe Lạnh 25.000 đ",
-    desc: "Miễn phí vận chuyển bảo quản nhiệt độ chuẩn 4-8°C",
-    cost: 200,
-    minOrder: "100.000 đ",
-    minTier: "Đồng",
-    tag: "Freeship",
-  },
-  {
-    id: 3,
-    type: "DISCOUNT30",
-    title: "Voucher Giảm 30.000 đ",
-    desc: "Áp dụng cho giỏ hàng trái cây mùa vụ Mộc Châu & Đà Lạt",
-    cost: 280,
-    minOrder: "150.000 đ",
-    minTier: "Bạc",
-    tag: "Tiết kiệm",
-  },
-  {
-    id: 4,
-    type: "DISCOUNT50",
-    title: "Voucher Giảm 50.000 đ (Đặc quyền VIP)",
-    desc: "Đặc quyền đổi điểm dành cho hội viên Vàng trở lên",
-    cost: 500,
-    minOrder: "200.000 đ",
-    minTier: "Vàng",
-    tag: "Đặc quyền VIP",
-  },
-];
-
-// Shopee-style Member Perk & Voucher Definitions
-type VoucherPerk = {
-  id: string;
-  type: "points" | "tier" | "promo";
-  title: string;
-  code?: string;
-  discountBadge: string;
-  desc: string;
-  minOrder: string;
-  costPoints?: number;
-  minTier: string;
-  tag: string;
-  tagColor: string;
-  isSaved?: boolean;
-};
-
-const memberPerkVouchers: VoucherPerk[] = [
-  {
-    id: "perk-fs-monthly",
-    type: "tier",
-    code: "VIP-FREESHIP",
-    title: "Voucher Freeship Xe Lạnh 25.000 đ",
-    discountBadge: "FREESHIP 25K",
-    desc: "Đặc quyền miễn phí ship xe lạnh 2°C - 5°C hàng tháng",
-    minOrder: "100.000 đ",
-    minTier: "Đồng",
-    tag: "Đặc Quyền Hội Viên",
-    tagColor: "bg-emerald-100 text-emerald-800",
-  },
-  {
-    id: "perk-quarter-sale",
-    type: "tier",
-    code: "VIP-GOLD5",
-    title: "Voucher Giảm 5% Toàn Giỏ Hàng",
-    discountBadge: "GIẢM 5%",
-    desc: "Chiết khấu độc quyền cho thành viên đạt hạng Vàng & Kim Cương",
-    minOrder: "300.000 đ",
-    minTier: "Vàng",
-    tag: "Đặc Quyền VIP",
-    tagColor: "bg-amber-100 text-amber-800",
-  },
-  {
-    id: "perk-agri30",
-    type: "promo",
-    code: "AGRI30",
-    title: "Mã Trợ Giá Nông Sản Vụ Mùa -30%",
-    discountBadge: "GIẢM 30%",
-    desc: "Ưu đãi trực tiếp từ quỹ hỗ trợ tiêu thụ nông sản sạch",
-    minOrder: "150.000 đ",
-    minTier: "Tất cả",
-    tag: "Hot Vụ Mùa",
-    tagColor: "bg-rose-100 text-rose-800",
-  },
-];
+function formatRewardShortBadge(opt: LoyaltyRewardItem): string {
+  if (opt.rewardType === "FREESHIP") return "FREESHIP";
+  const d = (opt.discount || "").trim();
+  if (d.endsWith("%")) return `GIẢM ${d}`;
+  const digits = d.replace(/[^0-9]/g, "");
+  if (digits) return `GIẢM ${Number(digits).toLocaleString("vi-VN")}đ`;
+  return "GIẢM TIỀN";
+}
 
 export default function LoyaltyPage() {
   const { user } = useAuthStore();
@@ -205,23 +122,28 @@ export default function LoyaltyPage() {
   const [activeVoucherTab, setActiveVoucherTab] = useState<"all" | "points" | "tier" | "promo">("all");
   const [savedCodes, setSavedCodes] = useState<string[]>([]);
   const [walletVouchers, setWalletVouchers] = useState<ApiVoucher[]>([]);
+  const [redeemRewards, setRedeemRewards] = useState<LoyaltyRewardItem[]>([]);
+  const [publicVouchers, setPublicVouchers] = useState<ApiVoucher[]>([]);
 
-  async function refreshLoyaltyAndWallet(email: string) {
-    const [data, wallet] = await Promise.all([
-      loyaltyService.getLoyaltyMe(email),
-      catalogService.getWalletVouchers(email),
+  async function refreshPublicAndWallet(email?: string) {
+    const [rewardsList, vouchersList, profileData, walletList] = await Promise.all([
+      loyaltyService.getRewards().catch(() => []),
+      catalogService.getVouchers(email).catch(() => []),
+      email ? loyaltyService.getLoyaltyMe(email).catch(() => null) : Promise.resolve(null),
+      email ? catalogService.getWalletVouchers(email).catch(() => []) : Promise.resolve([]),
     ]);
-    if (data) setProfile(data);
-    setWalletVouchers(wallet || []);
-    setSavedCodes((wallet || []).map((v) => v.code.toUpperCase()));
+    setRedeemRewards(rewardsList || []);
+    setPublicVouchers((vouchersList || []).filter((v) => !v.ownerEmail));
+    if (profileData) setProfile(profileData);
+    setWalletVouchers(walletList || []);
+    setSavedCodes((walletList || []).map((v) => v.code.toUpperCase()));
   }
 
   useEffect(() => {
     async function loadData() {
       setLoading(true);
       try {
-        if (!user) return;
-        await refreshLoyaltyAndWallet(user.email);
+        await refreshPublicAndWallet(user?.email);
       } catch (err) {
         console.error("Error loading loyalty profile:", err);
       } finally {
@@ -233,35 +155,40 @@ export default function LoyaltyPage() {
 
   const currentPoints = profile?.currentPoints ?? 0;
   const totalSpent = profile?.totalSpent ?? 0;
-  const tierKey = profile?.tier?.toUpperCase() ?? "BRONZE";
+  const tierKey = normalizeLoyaltyTier(profile?.tier);
   const pointsMultiplier = profile?.pointsMultiplier ?? 1.0;
   const progressPercent = profile?.progressPercent ?? 0;
   const nextTier = profile?.nextTier ?? "SILVER";
   const nextTierThreshold = profile?.nextTierThreshold ?? 1000000;
   const transactions = profile?.recentTransactions ?? [];
 
-  async function handleRedeem(item: (typeof redeemOptions)[0]) {
+  async function handleRedeem(item: LoyaltyRewardItem) {
     if (!user?.email) {
       toast.error("Vui lòng đăng nhập tài khoản để đổi điểm lấy voucher!");
       return;
     }
-    if (currentPoints < item.cost) {
-      toast.error(`Bạn chưa đủ điểm! Cần ${item.cost} điểm (Hiện có: ${currentPoints} điểm).`);
+    if (!meetsLoyaltyTier(tierKey, item.minTier)) {
+      toast.error(`Gói "${item.title}" yêu cầu từ hạng ${formatLoyaltyTierLabel(item.minTier)} trở lên!`);
+      return;
+    }
+    if (currentPoints < item.pointsCost) {
+      toast.error(`Bạn chưa đủ điểm! Cần ${item.pointsCost} điểm (Hiện có: ${currentPoints} điểm).`);
       return;
     }
 
     try {
       setIsRedeeming(true);
       const voucher = await loyaltyService.redeemVoucher(
-        item.cost,
-        item.type,
+        item.pointsCost,
+        item.rewardType,
         item.title,
-        user.email
+        user.email,
+        item.id
       );
       setRedeemedVoucher(voucher);
-      toast.success(`Đổi thành công "${item.title}" (-${item.cost} điểm)! Mã [${voucher.code}] đã được lưu vào ví của bạn.`);
+      toast.success(`Đổi thành công "${item.title}" (-${item.pointsCost} điểm)! Mã [${voucher.code}] đã được lưu vào ví của bạn.`);
 
-      await refreshLoyaltyAndWallet(user.email);
+      await refreshPublicAndWallet(user.email);
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err));
     } finally {
@@ -269,20 +196,24 @@ export default function LoyaltyPage() {
     }
   }
 
-  async function handleClaimPerk(code: string, title: string) {
+  async function handleClaimPerk(voucher: ApiVoucher) {
     if (!user?.email) {
       toast.error("Vui lòng đăng nhập để lưu mã ưu đãi vào ví!");
       return;
     }
-    const clean = code.trim().toUpperCase();
+    if (!meetsLoyaltyTier(tierKey, voucher.minTier)) {
+      toast.error(`Mã [${voucher.code}] yêu cầu từ hạng ${formatLoyaltyTierLabel(voucher.minTier)} trở lên!`);
+      return;
+    }
+    const clean = voucher.code.trim().toUpperCase();
     if (savedCodes.includes(clean)) {
       toast.info(`Mã ${clean} đã có trong ví voucher của bạn!`);
       return;
     }
     try {
       await catalogService.saveVoucherToWallet(clean, user.email);
-      await refreshLoyaltyAndWallet(user.email);
-      toast.success(`Đã lưu "${title}" (Mã: ${clean}) vào ví voucher của bạn!`);
+      await refreshPublicAndWallet(user.email);
+      toast.success(`Đã lưu "${voucher.title}" (Mã: ${clean}) vào ví voucher của bạn!`);
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err));
     }
@@ -554,9 +485,9 @@ export default function LoyaltyPage() {
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none text-xs">
             {[
               { key: "all", label: "Tất Cả Ưu Đãi" },
-              { key: "points", label: `Đổi Điểm Lấy Quà (${redeemOptions.length})` },
-              { key: "tier", label: `Đặc Quyền Hạng ${tierKey} (VIP)` },
-              { key: "promo", label: "Mã Trợ Giá Vụ Mùa" },
+              { key: "points", label: `Đổi Điểm Lấy Quà (${redeemRewards.length})` },
+              { key: "tier", label: `Đặc Quyền Hạng VIP` },
+              { key: "promo", label: "Mã Khuyến Mãi Sàn" },
             ].map((tab) => (
               <button
                 key={tab.key}
@@ -575,32 +506,40 @@ export default function LoyaltyPage() {
 
           {/* Shopee-style Specimen Voucher Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* 1. Member Perk & Promo Vouchers */}
+            {/* 1. Admin-Managed Public & VIP Vouchers */}
             {(activeVoucherTab === "all" || activeVoucherTab === "tier" || activeVoucherTab === "promo") &&
-              memberPerkVouchers
-                .filter((v) => (activeVoucherTab === "all" ? true : v.type === activeVoucherTab))
+              publicVouchers
+                .filter((v) => {
+                  const isVipVoucher = normalizeLoyaltyTier(v.minTier) !== "BRONZE" || v.code.toUpperCase().startsWith("VIP");
+                  if (activeVoucherTab === "tier") return isVipVoucher;
+                  if (activeVoucherTab === "promo") return !isVipVoucher;
+                  return true;
+                })
                 .map((v) => {
-                  const isSaved = savedCodes.includes(v.code || "");
+                  const cleanCode = v.code.toUpperCase();
+                  const isSaved = savedCodes.includes(cleanCode);
+                  const isVipVoucher = normalizeLoyaltyTier(v.minTier) !== "BRONZE";
+                  const eligibleTier = !user?.email || meetsLoyaltyTier(tierKey, v.minTier);
                   return (
                     <div
-                      key={v.id}
+                      key={v.id || cleanCode}
                       className="relative rounded-2xl border border-gray-200/90 bg-white hover:border-amber-400 hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col sm:flex-row group"
                     >
                       {/* Left Coupon Notch Stub */}
                       <div className="sm:w-36 bg-gradient-to-br from-amber-500 to-amber-700 p-4 text-white flex sm:flex-col justify-between items-center sm:items-center text-center relative border-r border-dashed border-amber-300/40">
                         <div className="w-9 h-9 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center font-bold">
-                          {v.type === "promo" ? <Sparkles size={18} /> : <Crown size={18} />}
+                          {isVipVoucher ? <Crown size={18} /> : <Sparkles size={18} />}
                         </div>
                         <div className="my-1 text-center">
                           <span className="font-mono text-base sm:text-lg font-black tracking-tight block">
-                            {v.discountBadge}
+                            {v.badge || formatVoucherMoneyOrPct(v.discount)}
                           </span>
                           <span className="text-[10px] text-amber-100 font-medium tracking-wide uppercase">
-                            {v.type === "promo" ? "Toàn sàn" : "Đặc quyền"}
+                            {isVipVoucher ? "Đặc quyền" : "Toàn sàn"}
                           </span>
                         </div>
                         <span className="text-[9px] font-mono text-amber-200/90">
-                          {v.code}
+                          {cleanCode}
                         </span>
                       </div>
 
@@ -608,23 +547,28 @@ export default function LoyaltyPage() {
                       <div className="p-4 flex-1 flex flex-col justify-between space-y-2">
                         <div>
                           <div className="flex items-center justify-between gap-2">
-                            <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full", v.tagColor)}>
-                              {v.tag}
+                            <span
+                              className={cn(
+                                "text-[10px] font-bold px-2 py-0.5 rounded-full",
+                                v.badgeColor || (isVipVoucher ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800")
+                              )}
+                            >
+                              {isVipVoucher ? `Từ ${formatLoyaltyTierLabel(v.minTier)}` : "Ưu đãi sàn"}
                             </span>
-                            <span className="text-[10px] text-gray-400 font-mono">HSD: 31/12/2026</span>
+                            <span className="text-[10px] text-gray-400 font-mono">HSD: {v.exp}</span>
                           </div>
                           <h3 className="font-bold text-sm text-gray-900 mt-1.5">{v.title}</h3>
-                          <p className="text-[11px] text-gray-500 leading-snug mt-0.5">{v.desc}</p>
+                          <p className="text-[11px] text-gray-500 leading-snug mt-0.5">{v.description}</p>
                           <div className="text-[11px] text-stone-500 mt-1">
                             <span>Đơn tối thiểu: </span>
-                            <strong className="text-gray-800 font-semibold">{v.minOrder}</strong>
+                            <strong className="text-gray-800 font-semibold">{formatVoucherMoneyOrPct(v.minOrder)}</strong>
                           </div>
                         </div>
 
                         <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
                           <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
                             <CheckCircle2 size={13} />
-                            <span>Hạng: {v.minTier}</span>
+                            <span>Hạng: {formatLoyaltyTierLabel(v.minTier)}</span>
                           </span>
                           {isSaved ? (
                             <Link
@@ -635,10 +579,16 @@ export default function LoyaltyPage() {
                             </Link>
                           ) : (
                             <button
-                              onClick={() => handleClaimPerk(v.code || "", v.title)}
-                              className="px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs transition-colors shadow-2xs cursor-pointer"
+                              onClick={() => handleClaimPerk(v)}
+                              disabled={Boolean(user?.email && !eligibleTier)}
+                              className={cn(
+                                "px-4 py-1.5 rounded-xl font-bold text-xs transition-colors shadow-2xs",
+                                user?.email && !eligibleTier
+                                  ? "bg-gray-200 text-gray-400 cursor-not-allowed"
+                                  : "bg-amber-500 hover:bg-amber-600 text-white cursor-pointer"
+                              )}
                             >
-                              Lưu Mã Ngay
+                              {user?.email && !eligibleTier ? `Cần Hạng ${normalizeLoyaltyTier(v.minTier)}` : "Lưu Mã Ngay"}
                             </button>
                           )}
                         </div>
@@ -647,10 +597,12 @@ export default function LoyaltyPage() {
                   );
                 })}
 
-            {/* 2. Points Redemption Vouchers */}
+            {/* 2. Points Redemption Rewards (Managed by Admin) */}
             {(activeVoucherTab === "all" || activeVoucherTab === "points") &&
-              redeemOptions.map((opt) => {
-                const canRedeem = currentPoints >= opt.cost;
+              redeemRewards.map((opt) => {
+                const tierOk = !user?.email || meetsLoyaltyTier(tierKey, opt.minTier);
+                const pointsOk = currentPoints >= opt.pointsCost;
+                const canRedeem = tierOk && pointsOk;
                 return (
                   <div
                     key={opt.id}
@@ -663,14 +615,14 @@ export default function LoyaltyPage() {
                       </div>
                       <div className="my-1 text-center">
                         <span className="font-mono text-base sm:text-lg font-black tracking-tight block">
-                          {opt.type === "FREESHIP" ? "FREESHIP" : opt.title.split("Voucher ")[1] || "GIẢM TIỀN"}
+                          {formatRewardShortBadge(opt)}
                         </span>
                         <span className="text-[10px] text-emerald-200 font-medium tracking-wide uppercase">
                           Đổi bằng điểm
                         </span>
                       </div>
                       <span className="text-[10px] font-mono font-bold text-amber-300 bg-black/20 px-1.5 py-0.5 rounded">
-                        {opt.cost} điểm
+                        {opt.pointsCost} điểm
                       </span>
                     </div>
 
@@ -679,39 +631,51 @@ export default function LoyaltyPage() {
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">
-                            {opt.tag}
+                            {opt.tag || "Đổi điểm"}
                           </span>
-                          <span className="text-[10px] text-gray-400 font-mono">HSD: 30 ngày từ khi đổi</span>
+                          <span className="text-[10px] text-gray-400 font-mono">HSD: {opt.validDays || 30} ngày từ khi đổi</span>
                         </div>
                         <h3 className="font-bold text-sm text-gray-900 mt-1.5">{opt.title}</h3>
-                        <p className="text-[11px] text-gray-500 leading-snug mt-0.5">{opt.desc}</p>
+                        <p className="text-[11px] text-gray-500 leading-snug mt-0.5">{opt.description}</p>
                         <div className="text-[11px] text-stone-500 mt-1">
                           <span>Đơn tối thiểu: </span>
-                          <strong className="text-gray-800 font-semibold">{opt.minOrder}</strong>
+                          <strong className="text-gray-800 font-semibold">{formatVoucherMoneyOrPct(opt.minOrder)}</strong>
                         </div>
                       </div>
 
                       <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
                         <span className="text-[11px] text-stone-500">
-                          Yêu cầu: <strong>Hạng {opt.minTier}</strong>
+                          Yêu cầu: <strong>{formatLoyaltyTierLabel(opt.minTier)}</strong>
                         </span>
                         <button
                           onClick={() => handleRedeem(opt)}
                           disabled={!canRedeem || isRedeeming}
                           className={cn(
-                            "px-4 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer",
+                            "px-4 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs",
                             canRedeem
-                              ? "bg-emerald-700 hover:bg-emerald-800 text-white"
+                              ? "bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
                               : "bg-gray-200 text-gray-400 cursor-not-allowed"
                           )}
                         >
-                          {isRedeeming ? "Đang xử lý…" : canRedeem ? `Đổi ngay (${opt.cost} điểm)` : `Cần ${opt.cost} điểm`}
+                          {isRedeeming
+                            ? "Đang xử lý…"
+                            : !tierOk
+                            ? `Cần Hạng ${normalizeLoyaltyTier(opt.minTier)}`
+                            : pointsOk
+                            ? `Đổi ngay (${opt.pointsCost} điểm)`
+                            : `Cần ${opt.pointsCost} điểm`}
                         </button>
                       </div>
                     </div>
                   </div>
                 );
               })}
+
+            {redeemRewards.length === 0 && publicVouchers.length === 0 && (
+              <div className="col-span-full p-8 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-2xl">
+                Admin chưa mở gói đổi điểm hoặc voucher nào vào lúc này.
+              </div>
+            )}
           </div>
 
           {walletVouchers.length > 0 && (

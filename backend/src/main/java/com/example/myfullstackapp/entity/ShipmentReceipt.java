@@ -34,6 +34,9 @@ public class ShipmentReceipt {
     @Column(length = 255)
     private String qrValue;
 
+    @Column(columnDefinition = "TEXT")
+    private String proofPhotoUrl;
+
     @Column(nullable = false)
     private Instant receivedAt;
 }

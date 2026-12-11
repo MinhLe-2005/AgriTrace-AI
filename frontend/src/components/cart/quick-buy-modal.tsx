@@ -34,7 +34,10 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
+import { computePaymentRemainingSeconds, formatPaymentHoldClock, PAYMENT_HOLD_SECONDS } from "@/lib/payment-hold";
+import { calculateAgriClubPoints } from "@/lib/loyalty-points";
 import { catalogService, type ApiProduct } from "@/services/catalog.service";
+import { loyaltyService } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useNotificationStore } from "@/stores/notification-store";
@@ -99,9 +102,10 @@ export function QuickBuyModal({
   const [showPayosQr, setShowPayosQr] = useState(false);
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [isCheckingPayment, setIsCheckingPayment] = useState(false);
-  const [holdSecondsLeft, setHoldSecondsLeft] = useState(1800); // 30 minutes = 1800 seconds
+  const [holdSecondsLeft, setHoldSecondsLeft] = useState(PAYMENT_HOLD_SECONDS); // 30 minutes = 1800 seconds
   const [activeVouchers, setActiveVouchers] = useState<{ code: string; label: string; desc: string }[]>(QUICK_VOUCHERS);
   const [hasCopiedContent, setHasCopiedContent] = useState(false);
+  const [pointsMultiplier, setPointsMultiplier] = useState<number>(1.0);
 
   // Sync state when product opens
   useEffect(() => {
@@ -128,23 +132,21 @@ export function QuickBuyModal({
         setUsedVoucherCodes(used);
       }).catch(() => {});
 
-      // Fetch active vouchers from backend to show live redeemed vouchers too
-      catalogService.getVouchers().then((list) => {
+      loyaltyService.getLoyaltyMe(user?.email).then((lp) => {
+        setPointsMultiplier(lp?.pointsMultiplier && lp.pointsMultiplier > 0 ? lp.pointsMultiplier : 1.0);
+      }).catch(() => setPointsMultiplier(1.0));
+
+      // Fetch live active vouchers from backend (respects Admin toggles/deletions)
+      catalogService.getVouchers(user?.email).then((list) => {
         if (list && list.length > 0) {
           const mapped = list.map((v) => ({
             code: v.code,
-            label: v.badge || (v.code.includes("10K") ? "-10k" : v.code),
+            label: v.badge || (v.code.includes("10K") ? "-10K" : v.discount.includes("%") ? `-${v.discount}` : v.code),
             desc: v.title || v.description,
           }));
-          const seen = new Set<string>();
-          const merged: { code: string; label: string; desc: string }[] = [];
-          for (const item of [...mapped, ...QUICK_VOUCHERS]) {
-            if (!seen.has(item.code)) {
-              seen.add(item.code);
-              merged.push(item);
-            }
-          }
-          setActiveVouchers(merged);
+          setActiveVouchers(mapped);
+        } else {
+          setActiveVouchers([]);
         }
       }).catch(() => {});
     }
@@ -153,11 +155,20 @@ export function QuickBuyModal({
   // 30-minute hold countdown timer when VietQR is open
   useEffect(() => {
     if (!showPayosQr) return;
+    if (payosData?.expiredAt) {
+      setHoldSecondsLeft(computePaymentRemainingSeconds(null, payosData.expiredAt));
+    }
     const timer = setInterval(() => {
-      setHoldSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      setHoldSecondsLeft((prev) =>
+        payosData?.expiredAt
+          ? computePaymentRemainingSeconds(null, payosData.expiredAt)
+          : prev > 0
+          ? prev - 1
+          : 0
+      );
     }, 1000);
     return () => clearInterval(timer);
-  }, [showPayosQr]);
+  }, [showPayosQr, payosData?.expiredAt]);
 
   // Auto redirect to customer dashboard order details when order completes
   useEffect(() => {
@@ -172,7 +183,7 @@ export function QuickBuyModal({
 
   // Real-time automatic payment confirmation polling (Auto detect when money arrives via VietQR)
   useEffect(() => {
-    if (!showPayosQr || !completedOrderCode) return;
+    if (!showPayosQr || !completedOrderCode || holdSecondsLeft <= 0) return;
     const interval = setInterval(async () => {
       try {
         const res = await paymentService.checkPaymentStatus(completedOrderCode);
@@ -218,12 +229,11 @@ export function QuickBuyModal({
     : 0;
 
   const total = Math.max(0, subtotal + shippingFee - (appliedVoucher?.type === "discount" ? appliedVoucher.discount : 0));
-  const pointsEarned = Math.max(10, Math.round(total / 5000));
+  const eligibleProductTotal = Math.max(0, total - shippingFee);
+  const pointsEarned = calculateAgriClubPoints(eligibleProductTotal, pointsMultiplier);
 
   function formatCountdown(sec: number) {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return formatPaymentHoldClock(sec);
   }
 
   function handleSafeClose() {
@@ -835,21 +845,42 @@ export function QuickBuyModal({
             /* ═════════════════════════════════════════════════════════════ */
             <div className="space-y-4 text-center animate-in fade-in duration-200">
               {/* 30-Minute Inventory Hold Countdown Banner */}
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-left flex items-center justify-between gap-3 shadow-2xs">
+              <div
+                className={cn(
+                  "p-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 shadow-2xs",
+                  holdSecondsLeft <= 0 ? "bg-rose-50 border-rose-300" : "bg-amber-50 border-amber-300"
+                )}
+              >
                 <div className="flex items-start gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+                  <div
+                    className={cn(
+                      "w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0 mt-0.5",
+                      holdSecondsLeft <= 0 ? "bg-rose-600" : "bg-amber-500"
+                    )}
+                  >
                     <Clock size={16} />
                   </div>
                   <div>
-                    <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
-                      <span>Giữ hàng tồn kho tối đa 30 phút (Đơn #{completedOrderCode})</span>
+                    <div className={cn("text-xs font-extrabold flex items-center gap-1.5", holdSecondsLeft <= 0 ? "text-rose-950" : "text-amber-950")}>
+                      <span>
+                        {holdSecondsLeft <= 0
+                          ? `Đã hết hạn giữ hàng & QR 30 phút (Đơn #${completedOrderCode})`
+                          : `Giữ hàng tồn kho tối đa 30 phút (Đơn #${completedOrderCode})`}
+                      </span>
                     </div>
-                    <p className="text-[11px] text-amber-800 leading-snug mt-0.5">
-                      Kho lạnh đang tạm khóa số lượng nông sản cho đơn của bạn. Đã gửi thông báo nhắc thanh toán lên chuông 🔔.
+                    <p className={cn("text-[11px] leading-snug mt-0.5", holdSecondsLeft <= 0 ? "text-rose-700" : "text-amber-800")}>
+                      {holdSecondsLeft <= 0
+                        ? "Mã QR đã hết hiệu lực và kho lạnh sẽ tự giải phóng hàng giữ. Vui lòng tạo đơn mới."
+                        : "Kho lạnh đang tạm khóa số lượng nông sản cho đơn của bạn. Đã gửi thông báo nhắc thanh toán lên chuông 🔔."}
                     </p>
                   </div>
                 </div>
-                <div className="px-3 py-1.5 rounded-xl bg-amber-900 text-amber-100 font-mono font-black text-sm shrink-0 shadow-xs">
+                <div
+                  className={cn(
+                    "px-3 py-1.5 rounded-xl font-mono font-black text-sm shrink-0 shadow-xs",
+                    holdSecondsLeft <= 0 ? "bg-rose-800 text-white" : "bg-amber-900 text-amber-100"
+                  )}
+                >
                   {formatCountdown(holdSecondsLeft)}
                 </div>
               </div>
@@ -866,16 +897,23 @@ export function QuickBuyModal({
                 </div>
 
                 {/* QR Code Container */}
-                <div className="bg-white p-3.5 rounded-2xl shadow-sm border border-emerald-200/80 inline-block mx-auto relative group">
+                <div className="bg-white p-3.5 rounded-2xl shadow-sm border border-emerald-200/80 inline-block mx-auto relative group overflow-hidden">
                   {payosData.qrCode ? (
                     <img
                       src={payosData.qrCode}
                       alt="VietQR payOS"
-                      className="w-48 h-48 object-contain rounded-xl mx-auto"
+                      className={cn("w-48 h-48 object-contain rounded-xl mx-auto", holdSecondsLeft <= 0 && "opacity-25 blur-[2px]")}
                     />
                   ) : (
                     <div className="w-48 h-48 flex items-center justify-center text-xs text-gray-400">
                       Đang tạo mã VietQR...
+                    </div>
+                  )}
+                  {holdSecondsLeft <= 0 && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-white/75 p-3">
+                      <span className="px-3 py-1 rounded-full bg-rose-700 text-white text-[11px] font-bold shadow">
+                        QR đã hết hạn 30 phút
+                      </span>
                     </div>
                   )}
                 </div>
@@ -941,7 +979,7 @@ export function QuickBuyModal({
 
               {/* Action Buttons */}
               <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-                {payosData.checkoutUrl && (
+                {payosData.checkoutUrl && holdSecondsLeft > 0 && (
                   <a
                     href={payosData.checkoutUrl}
                     target="_blank"
@@ -952,24 +990,38 @@ export function QuickBuyModal({
                     <span>Mở Trang Thanh Toán QR</span>
                   </a>
                 )}
-                <button
-                  type="button"
-                  onClick={handleConfirmPayosPaid}
-                  disabled={isCheckingPayment}
-                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white text-xs font-black shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  {isCheckingPayment ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>Đang kiểm tra giao dịch...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Check size={14} />
-                      <span>Đã Chuyển Khoản Thành Công</span>
-                    </>
-                  )}
-                </button>
+                {holdSecondsLeft <= 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      router.push(`/dashboard/customer?tab=orders&order=${completedOrderCode}`);
+                    }}
+                    className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-black shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <RotateCcw size={14} />
+                    <span>Xem Đơn Mua & Đặt Lại</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleConfirmPayosPaid}
+                    disabled={isCheckingPayment}
+                    className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white text-xs font-black shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isCheckingPayment ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" />
+                        <span>Đang kiểm tra giao dịch...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check size={14} />
+                        <span>Đã Chuyển Khoản Thành Công</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
 
               <div className="text-center pt-1">
@@ -1352,12 +1404,17 @@ export function QuickBuyModal({
               </div>
 
               {/* Loyalty points banner */}
-              <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 flex items-center justify-between shadow-2xs">
-                <div className="flex items-center gap-2">
+              <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 flex items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-2 min-w-0">
                   <Sparkles size={16} className="text-amber-600 shrink-0" />
-                  <span className="font-medium">Tích lũy điểm thưởng đơn này:</span>
+                  <div className="min-w-0">
+                    <span className="font-medium block">Tích lũy điểm thưởng đơn này:</span>
+                    <span className="text-[10px] text-amber-800/80 block">
+                      10.000đ tiền hàng = 1đ × {pointsMultiplier}x hạng (không tính phí ship)
+                    </span>
+                  </div>
                 </div>
-                <strong className="text-amber-800 font-extrabold">+{pointsEarned} điểm AgriClub</strong>
+                <strong className="text-amber-800 font-extrabold shrink-0">+{pointsEarned} điểm AgriClub</strong>
               </div>
 
               {/* ── BẢNG TỔNG KẾT THANH TOÁN CHI TIẾT ── */}

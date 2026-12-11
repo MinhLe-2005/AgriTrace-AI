@@ -1,5 +1,6 @@
 package com.example.myfullstackapp.entity;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -10,6 +11,9 @@ import java.util.Set;
  * Frontend đọc danh sách này qua {@link Order#getAllowedNextStatuses()} thay vì tự sao chép.
  */
 public final class OrderStatusRules {
+    public static final long PAYMENT_HOLD_MINUTES = 30L;
+    public static final long PAYMENT_HOLD_SECONDS = PAYMENT_HOLD_MINUTES * 60L;
+
     public static final Set<String> KNOWN_STATUSES = Set.of(
             "PENDING_PAYMENT", "PAID", "CONFIRMED", "SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
 
@@ -39,5 +43,33 @@ public final class OrderStatusRules {
 
     public static boolean canTransition(String current, String next) {
         return nextStatuses(current).contains(normalize(next));
+    }
+
+    public static LocalDateTime paymentExpiresAt(LocalDateTime createdAt) {
+        return createdAt == null ? null : createdAt.plusMinutes(PAYMENT_HOLD_MINUTES);
+    }
+
+    public static boolean isPaymentHoldExempt(String paymentRef) {
+        if (paymentRef == null || paymentRef.isBlank()) {
+            return false;
+        }
+        return paymentRef.trim().toUpperCase(Locale.ROOT).contains("PENDING_ADMIN_APPROVAL");
+    }
+
+    public static boolean isPaymentHoldExpired(
+            String status,
+            LocalDateTime createdAt,
+            LocalDateTime paidAt,
+            String paymentRef,
+            LocalDateTime now
+    ) {
+        if (!"PENDING_PAYMENT".equals(normalize(status))) {
+            return false;
+        }
+        if (paidAt != null || isPaymentHoldExempt(paymentRef) || createdAt == null || now == null) {
+            return false;
+        }
+        LocalDateTime expiresAt = paymentExpiresAt(createdAt);
+        return expiresAt != null && !now.isBefore(expiresAt);
     }
 }

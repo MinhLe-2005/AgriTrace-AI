@@ -40,6 +40,10 @@ public class User {
     @Column(length = 500)
     private String address;
 
+    // Lưu ảnh đại diện (URL hoặc chuỗi WebP nén base64) trực tiếp vào database
+    @Column(name = "avatar_url", columnDefinition = "TEXT")
+    private String avatarUrl;
+
     @Builder.Default
     @Column(nullable = false)
     private boolean active = true;

@@ -13,5 +13,6 @@ public interface VoucherRepository extends JpaRepository<Voucher, Long> {
     List<Voucher> findByActiveTrueAndOwnerEmailIsNull();
     List<Voucher> findByActiveTrueAndOwnerEmailIgnoreCase(String ownerEmail);
     boolean existsByCodeIgnoreCase(String code);
+    Optional<Voucher> findByCodeIgnoreCase(String code);
     Optional<Voucher> findByCodeIgnoreCaseAndActiveTrue(String code);
 }

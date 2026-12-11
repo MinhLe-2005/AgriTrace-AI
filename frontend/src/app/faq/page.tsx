@@ -280,27 +280,27 @@ const FAQ_DATABASE: FAQItem[] = [
     question: "Chương trình tích điểm AgriClub và các hạng thành viên mang lại quyền lợi gì?",
     summary: "Tích lũy điểm thưởng tự động mỗi đơn hàng, đổi voucher tiền mặt và quà nông sản.",
     answerContent: {
-      lead: "Mỗi khi mua sắm thành công, hệ thống tự động cộng điểm thưởng vào tài khoản của bạn theo tỷ lệ 10.000đ = 1 đến 2 điểm AgriClub:",
+      lead: "Mỗi khi mua sắm thành công, hệ thống tự động cộng điểm thưởng theo giá trị tiền hàng thực trả (không tính phí vận chuyển) với tỷ lệ 10.000đ = 1 điểm cơ bản × hệ số hạng:",
       steps: [
         {
-          step: "Đồng (Bronze)",
-          title: "Hạng Khởi Đầu (Mặc định)",
-          desc: "Tích 1.0x điểm, tặng voucher Chào bạn mới 20.000đ.",
+          step: "BRONZE (Đồng)",
+          title: "Hạng Khởi Đầu (Từ 0 đ)",
+          desc: "Tích 1.0x điểm, đủ điều kiện đổi các gói voucher cơ bản từ điểm tích lũy.",
         },
         {
-          step: "Bạc (Silver)",
-          title: "Từ 500 điểm tích lũy",
-          desc: "Tích 1.2x điểm, tặng 2 mã Freeship xe lạnh hàng tháng, ưu tiên thu hoạch hàng sớm.",
+          step: "SILVER (Bạc)",
+          title: "Tổng chi tiêu từ 1.000.000 đ",
+          desc: "Tích 1.2x điểm (+50 điểm thưởng thăng hạng), mở khóa gói đổi voucher hạng Bạc.",
         },
         {
-          step: "Vàng (Gold)",
-          title: "Từ 2.000 điểm tích lũy",
-          desc: "Tích 1.5x điểm, giảm 5% trực tiếp mọi đơn, tặng 4 mã Freeship và voucher VIPGOLD 50k.",
+          step: "GOLD (Vàng)",
+          title: "Tổng chi tiêu từ 3.000.000 đ",
+          desc: "Tích 1.5x điểm (+100 điểm thưởng thăng hạng), mở khóa đặc quyền VIP & voucher Hạng Vàng.",
         },
         {
-          step: "Kim Cương",
-          title: "Từ 5.000 điểm tích lũy",
-          desc: "Tích 2.0x điểm, miễn phí ship không giới hạn, quà tặng nông sản đặc sản sinh nhật.",
+          step: "DIAMOND",
+          title: "Tổng chi tiêu từ 7.000.000 đ",
+          desc: "Tích 2.0x điểm tối đa (+200 điểm thưởng thăng hạng) và toàn bộ đặc quyền cao cấp.",
         },
       ],
       actionLink: {

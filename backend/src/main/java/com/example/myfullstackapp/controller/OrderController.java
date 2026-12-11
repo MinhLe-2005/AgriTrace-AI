@@ -42,6 +42,20 @@ public class OrderController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.repository.WarehouseOrderQuery warehouseOrderQuery;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.OrderDeliverySyncService deliverySyncService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.service.OrderCancellationService orderCancellationService;
+
+    private com.example.myfullstackapp.service.OrderCancellationService cancellationService() {
+        if (orderCancellationService == null) {
+            orderCancellationService = new com.example.myfullstackapp.service.OrderCancellationService(
+                    orderRepository, productRepository, loyaltyService, stockReservations, warehouseInventoryService);
+        }
+        return orderCancellationService;
+    }
+
     private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
 
 
@@ -140,11 +154,11 @@ public class OrderController {
         String orderCode = generateOrderCode();
 
         String paymentMethod = req.getPaymentMethod() != null ? req.getPaymentMethod().trim().toUpperCase(java.util.Locale.ROOT) : "COD";
-        if (!Set.of("COD", "PAYOS", "BANK").contains(paymentMethod))
+        if (!Set.of("COD", "PAYOS").contains(paymentMethod))
             throw new IllegalArgumentException("Phương thức thanh toán chưa được hỗ trợ.");
         // Order lifecycle initial status based on payment method
         String initialStatus = "CONFIRMED";
-        if ("PAYOS".equals(paymentMethod) || "BANK".equals(paymentMethod)) {
+        if ("PAYOS".equals(paymentMethod)) {
             initialStatus = "PENDING_PAYMENT";
         }
 
@@ -178,7 +192,7 @@ public class OrderController {
         long total = (req.getTotal() != null && req.getTotal() > 0L)
                 ? req.getTotal()
                 : Math.max(0L, subtotal + shippingFee - discount);
-        int points = Math.max(1, (int) (total / 10000L)); // 1 điểm cho mỗi 10.000đ
+        int points = com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(total, shippingFee);
 
         Order order = Order.builder()
                 .orderCode(orderCode)
@@ -245,12 +259,17 @@ public class OrderController {
         // For PENDING_PAYMENT (VietQR) points are awarded upon payment confirmation;
         // For COD points are awarded upon successful delivery & payment confirmation.
         if ("PAID".equalsIgnoreCase(saved.getStatus())) {
-            loyaltyService.awardOrderPoints(
-                    email,
-                    saved.getTotal() != null ? saved.getTotal() : 0L,
-                    saved.getOrderCode(),
-                    saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0 ? saved.getPointsAwarded() : 20
-            );
+            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
+                    ? saved.getPointsAwarded()
+                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            if (basePts > 0) {
+                loyaltyService.awardOrderPoints(
+                        email,
+                        saved.getTotal() != null ? saved.getTotal() : 0L,
+                        saved.getOrderCode(),
+                        basePts
+                );
+            }
         }
 
         return ResponseEntity.ok(saved);
@@ -282,29 +301,7 @@ public class OrderController {
 
     /** Hủy đơn: đặt trạng thái, hoàn tồn kho và thu hồi điểm đã tích (nếu đã cộng). Dùng chung cho /cancel và /status. */
     private void applyCancellation(Order order, String reason) {
-        String prevStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "";
-        boolean wasPaid = "PAID".equals(prevStatus) || order.getPaidAt() != null;
-        order.setStatus("CANCELLED");
-        order.setCancelledAt(LocalDateTime.now());
-        order.setCancelReason(reason);
-        boolean hadWarehouseReservation = stockReservations.hasAnyReservation(order.getId());
-        stockReservations.releaseForClosedOrder(order.getId());
-        if (wasPaid && (order.getPaymentRef() == null || !order.getPaymentRef().startsWith("REFUND-"))) {
-            order.setPaymentRef("REFUND-VIETQR-" + order.getOrderCode());
-        }
-        warehouseInventoryService.restoreToWarehouseOnOrderCancel(order.getOrderCode());
-        if (order.getItems() != null) {
-            order.getItems().stream()
-                    .filter(item -> item.getProductId() == null || !hadWarehouseReservation)
-                    .sorted(java.util.Comparator.comparing(OrderItem::getName))
-                    .forEach(item -> restoreProductStock(item.getProductId(), item.getName(), item.getQty()));
-        }
-        try {
-            loyaltyService.revokeOrderPoints(order.getUserEmail(), order.getOrderCode(),
-                    order.getTotal() != null ? order.getTotal() : 0L);
-        } catch (Exception e) {
-            log.warn("Non-fatal error revoking points for cancelled order #{}: {}", order.getOrderCode(), e.getMessage());
-        }
+        cancellationService().applyCancellation(order, reason);
     }
 
     @PatchMapping("/{orderCode}/status")
@@ -332,6 +329,9 @@ public class OrderController {
                     && callerEmail.equalsIgnoreCase(order.getUserEmail().trim());
             if (!isOwner || !"SHIPPING".equals(currentStatus) || !"DELIVERED".equals(newStatus)) {
                 throw new AccessDeniedException("Chỉ cho phép khách hàng xác nhận đã nhận đơn hàng đang giao của chính mình");
+            }
+            if ("COD".equalsIgnoreCase(order.getPaymentMethod())) {
+                throw new AccessDeniedException("Đơn thanh toán tiền mặt (COD) cần Tài xế giao hàng hoặc Quản trị viên xác nhận đã thu tiền.");
             }
         }
         if (!OrderStatusRules.KNOWN_STATUSES.contains(newStatus)) {
@@ -366,18 +366,32 @@ public class OrderController {
                 && order.getPaidAt() == null) {
             order.setPaidAt(LocalDateTime.now());
             if ("PENDING_ADMIN_APPROVAL".equals(order.getPaymentRef()) || order.getPaymentRef() == null) {
-                order.setPaymentRef("ADMIN_VERIFIED_VIETQR");
+                order.setPaymentRef("COD".equalsIgnoreCase(order.getPaymentMethod())
+                        ? "COD-PAID-" + order.getOrderCode()
+                        : "ADMIN_VERIFIED_VIETQR");
             }
         }
         Order saved = orderRepository.save(order);
+        if ("DELIVERED".equals(newStatus) && deliverySyncService != null) {
+            try {
+                deliverySyncService.syncCustomerDelivered(saved);
+            } catch (Exception e) {
+                log.warn("Non-fatal error syncing DELIVERED state for order #{}: {}", saved.getOrderCode(), e.getMessage());
+            }
+        }
         if ("PAID".equals(newStatus) || "DELIVERED".equals(newStatus)
                 || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
-            loyaltyService.awardOrderPoints(
-                    saved.getUserEmail(),
-                    saved.getTotal() != null ? saved.getTotal() : 0L,
-                    saved.getOrderCode(),
-                    saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0 ? saved.getPointsAwarded() : 20
-            );
+            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
+                    ? saved.getPointsAwarded()
+                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            if (basePts > 0) {
+                loyaltyService.awardOrderPoints(
+                        saved.getUserEmail(),
+                        saved.getTotal() != null ? saved.getTotal() : 0L,
+                        saved.getOrderCode(),
+                        basePts
+                );
+            }
         }
         return ApiResponse.ok("Cập nhật trạng thái đơn hàng thành công", saved);
     }
@@ -425,7 +439,7 @@ public class OrderController {
 
     private void deductProductStock(String productId, String productName, String qtyStr) {
         if (productId == null && productName == null) return;
-        int qty = parseQuantity(qtyStr);
+        int qty = com.example.myfullstackapp.service.OrderCancellationService.parseQuantity(qtyStr);
         if (productId != null && !productId.isBlank()) {
             Product p = productRepository.findById(productId.trim()).orElse(null);
             if (p != null && p.getStockLeft() != null) {
@@ -449,32 +463,6 @@ public class OrderController {
             }
         } catch (Exception e) {
             log.warn("Could not deduct stock for {}: {}", productName, e.getMessage());
-        }
-    }
-
-    private void restoreProductStock(String productId, String productName, String qtyStr) {
-        if (productId == null && productName == null) return;
-        try {
-            int qty = parseQuantity(qtyStr);
-            if (productId != null && !productId.isBlank()) {
-                Product p = productRepository.findById(productId.trim()).orElse(null);
-                if (p != null && p.getStockLeft() != null) {
-                    p.setStockLeft(p.getStockLeft() + qty);
-                    productRepository.save(p);
-                    return;
-                }
-            }
-            if (productName == null) return;
-            List<Product> products = productRepository.findAll();
-            for (Product p : products) {
-                if (productName.equalsIgnoreCase(p.getName()) && p.getStockLeft() != null) {
-                    p.setStockLeft(p.getStockLeft() + qty);
-                    productRepository.save(p);
-                    break;
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Could not restore stock for {}: {}", productName, e.getMessage());
         }
     }
 
@@ -509,16 +497,6 @@ public class OrderController {
             }
         } catch (Exception e) {
             log.debug("Could not enrich per-item lot summaries: {}", e.getMessage());
-        }
-    }
-
-    private int parseQuantity(String qtyStr) {
-        if (qtyStr == null || qtyStr.isBlank()) return 1;
-        try {
-            String firstToken = qtyStr.trim().split("\\s+")[0];
-            return Math.max(1, Integer.parseInt(firstToken.replaceAll("[^0-9]", "")));
-        } catch (Exception e) {
-            return 1;
         }
     }
 }

@@ -1067,6 +1067,14 @@ export function MainNavbar() {
                       ) : hasRole("FARMER") ? (
                         <>
                           <Link
+                            href="/dashboard/farmer?tab=profile"
+                            onClick={() => setUserOpen(false)}
+                            className="flex items-center gap-2 px-3 py-2 text-gray-700 hover:bg-emerald-50 hover:text-emerald-800 font-medium transition-colors"
+                          >
+                            <User size={14} className="text-gray-500" />
+                            <span>Hồ sơ của tôi</span>
+                          </Link>
+                          <Link
                             href="/dashboard/farmer"
                             onClick={() => setUserOpen(false)}
                             className="flex items-center gap-2 px-3 py-2 text-emerald-800 hover:bg-emerald-50 font-bold transition-colors"

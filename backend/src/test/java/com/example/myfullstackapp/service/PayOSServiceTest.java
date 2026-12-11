@@ -3,6 +3,7 @@ package com.example.myfullstackapp.service;
 import com.example.myfullstackapp.config.AppProperties;
 import com.example.myfullstackapp.dto.payment.PayOSWebhookRequest;
 import com.example.myfullstackapp.entity.Order;
+import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.repository.OrderRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.Optional;
 
@@ -58,6 +60,24 @@ class PayOSServiceTest {
         order.setStatus("CANCELLED");
         assertFalse(service.processWebhook(payment(50_000)));
         assertEquals("CANCELLED", order.getStatus());
+        verifyNoInteractions(loyalty);
+    }
+
+    @Test
+    void createPaymentLinkRejectsExpiredOrderPastThirtyMinuteHold() {
+        Order expired = Order.builder()
+                .id(88L)
+                .orderCode("AGRI-EXP88")
+                .userEmail("khach@agri.vn")
+                .total(120_000L)
+                .status("PENDING_PAYMENT")
+                .paymentMethod("PAYOS")
+                .createdAt(LocalDateTime.now().minusMinutes(31))
+                .build();
+        when(orders.findByOrderCodeForUpdate("AGRI-EXP88")).thenReturn(Optional.of(expired));
+
+        assertThrows(ConflictException.class,
+                () -> service.createPaymentLink("AGRI-EXP88", null, null));
         verifyNoInteractions(loyalty);
     }
 
