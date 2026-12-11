@@ -377,7 +377,7 @@ export function OrderChatDrawer({
                     : "text-stone-600 hover:text-stone-900"
                 }`}
               >
-                Nhà vườn (2 người)
+                Nhà vườn
               </button>
               <button
                 type="button"
@@ -388,7 +388,7 @@ export function OrderChatDrawer({
                     : "text-stone-600 hover:text-stone-900"
                 }`}
               >
-                Tài xế (2 người)
+                Tài xế
               </button>
               {hasAdminThread && (
                 <button

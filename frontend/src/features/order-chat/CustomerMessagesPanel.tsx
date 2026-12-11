@@ -661,7 +661,7 @@ export function CustomerMessagesPanel({
                       : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  Nhà vườn (2 người)
+                  Nhà vườn
                 </button>
                 <button
                   type="button"
@@ -672,7 +672,7 @@ export function CustomerMessagesPanel({
                       : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  Giao nhận (2 người)
+                  Giao nhận
                 </button>
                 {hasAdminThread && (
                   <button
@@ -698,10 +698,10 @@ export function CustomerMessagesPanel({
             >
               <div className="max-w-lg mx-auto px-4 py-2 rounded-xl bg-white border border-stone-200/80 text-center text-[11px] text-stone-500">
                 {isAdminChannel
-                  ? `Hội thoại riêng 2 người giữa ${realCustomerName} và Quản trị viên (Admin) về đơn #${activeConv.orderCode}.`
+                  ? `Đang trao đổi trực tiếp với Quản trị viên (Admin) về đơn #${activeConv.orderCode}.`
                   : isDeliveryChannel
-                  ? `Hội thoại riêng 2 người giữa ${realCustomerName} và Giao nhận / Tài xế. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`
-                  : `Hội thoại riêng 2 người giữa ${realCustomerName} và ${activeConv.farmName}. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`}
+                  ? `Trao đổi trực tiếp với Giao nhận / Tài xế về đơn #${activeConv.orderCode}. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`
+                  : `Trao đổi trực tiếp với ${activeConv.farmName} về đơn #${activeConv.orderCode}. Khi cần, bấm "Báo cáo đoạn chat" hoặc "Liên hệ Admin".`}
               </div>
 
               {messages.length === 0 && (
