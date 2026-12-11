@@ -559,6 +559,10 @@ function ProductsContent() {
   }
 
   function handleAddToCart(p: ApiProduct, qty = 1) {
+    if (p.stockLeft <= 0) {
+      toast.error("Sản phẩm hiện đã hết hàng trong kho!");
+      return;
+    }
     addItem(
       {
         id: p.id,
@@ -576,6 +580,10 @@ function ProductsContent() {
   }
 
   function handleBuyNow(p: ApiProduct, qty = 1) {
+    if (p.stockLeft <= 0) {
+      toast.error("Sản phẩm hiện đã hết hàng trong kho!");
+      return;
+    }
     setQuickBuyProduct(p);
     setQuickBuyQty(qty);
     setSelectedProduct(null);
@@ -1293,14 +1301,19 @@ function ProductsContent() {
 
                       <button
                         type="button"
+                        disabled={p.stockLeft <= 0}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleBuyNow(p, 1);
                         }}
-                        className="py-2.5 px-3 rounded-xl text-xs font-bold text-white bg-[#166534] hover:bg-[#14532D] shadow-2xs transition-colors flex items-center justify-center gap-1 cursor-pointer active:scale-95"
+                        className={`py-2.5 px-3 rounded-xl text-xs font-bold shadow-2xs transition-colors flex items-center justify-center gap-1 ${
+                          p.stockLeft <= 0
+                            ? "bg-stone-200 text-stone-500 cursor-not-allowed"
+                            : "text-white bg-[#166534] hover:bg-[#14532D] cursor-pointer active:scale-95"
+                        }`}
                       >
-                        <span>Mua ngay</span>
-                        <ArrowRight size={13} />
+                        <span>{p.stockLeft <= 0 ? "Hết hàng" : "Mua ngay"}</span>
+                        {p.stockLeft > 0 && <ArrowRight size={13} />}
                       </button>
                     </div>
                   </div>
@@ -1959,24 +1972,40 @@ function ProductsContent() {
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
+                  disabled={selectedProduct.stockLeft <= 0}
                   onClick={() => {
                     handleAddToCart(selectedProduct, modalQty);
                     setSelectedProduct(null);
                   }}
-                  className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                  className={`flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    selectedProduct.stockLeft <= 0
+                      ? "bg-stone-200 text-stone-500 cursor-not-allowed"
+                      : "text-emerald-900 bg-emerald-100 hover:bg-emerald-200 cursor-pointer active:scale-95"
+                  }`}
                 >
                   <Plus size={14} />
-                  <span>Thêm vào giỏ</span>
+                  <span>{selectedProduct.stockLeft <= 0 ? "Hết hàng" : "Thêm vào giỏ"}</span>
                 </button>
 
                 <button
                   type="button"
+                  disabled={selectedProduct.stockLeft <= 0}
                   onClick={() => handleBuyNow(selectedProduct, modalQty)}
-                  className="flex-1 sm:flex-none px-6 py-2.5 rounded-xl text-xs font-extrabold text-white bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                  className={`flex-1 sm:flex-none px-6 py-2.5 rounded-xl text-xs font-extrabold shadow-md transition-all flex items-center justify-center gap-1.5 ${
+                    selectedProduct.stockLeft <= 0
+                      ? "bg-stone-300 text-stone-500 cursor-not-allowed shadow-none"
+                      : "text-white bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 hover:shadow-lg cursor-pointer active:scale-95"
+                  }`}
                 >
-                  <Zap size={14} className="text-amber-300 fill-amber-300" />
-                  <span>MUA NGAY (Áp voucher)</span>
-                  <ChevronRight size={14} />
+                  {selectedProduct.stockLeft <= 0 ? (
+                    <span>Đã hết hàng trong kho</span>
+                  ) : (
+                    <>
+                      <Zap size={14} className="text-amber-300 fill-amber-300" />
+                      <span>MUA NGAY (Áp voucher)</span>
+                      <ChevronRight size={14} />
+                    </>
+                  )}
                 </button>
               </div>
             </div>
