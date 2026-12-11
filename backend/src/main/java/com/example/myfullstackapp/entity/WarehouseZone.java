@@ -86,4 +86,16 @@ public class WarehouseZone {
     @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    public boolean isQuarantine() {
+        return "QUARANTINE".equalsIgnoreCase(zoneType);
+    }
+
+    public boolean isReceiving() {
+        return "RECEIVING".equalsIgnoreCase(zoneType);
+    }
+
+    public boolean isAllocatable() {
+        return active && !isQuarantine() && !isReceiving();
+    }
 }

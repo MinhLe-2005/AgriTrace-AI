@@ -21,6 +21,9 @@ public interface WarehouseSensorDeviceRepository
 
     List<WarehouseSensorDevice> findByWarehouseIdOrderByCreatedAtAsc(UUID id);
 
+    List<WarehouseSensorDevice> findByWarehouseIdInAndActiveTrueOrderByCreatedAtAsc(
+            Collection<UUID> warehouseIds);
+
     Optional<WarehouseSensorDevice> findByIdAndWarehouseId(UUID id, UUID warehouseId);
 
     @Query("select d.warehouseId from WarehouseSensorDevice d where d.id=:id")

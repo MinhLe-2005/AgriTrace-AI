@@ -7,6 +7,7 @@ import com.example.myfullstackapp.repository.*;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +47,9 @@ public class WarehouseReconciliationService {
     private final ApplicationEventPublisher events;
     private final Clock clock;
     private final FarmerWarehouseInventoryService farmerInventory;
+
+    @Autowired(required = false)
+    private WarehouseAdvisoryLockService advisoryLocks;
 
     @Transactional
     public ReconciliationReport reconcileWarehouse(UUID warehouseId) {
@@ -125,32 +129,9 @@ public class WarehouseReconciliationService {
                 newActions,
                 openedEvents);
 
-        Map<String, String> discrepancies = new TreeMap<>();
-        for (var issue : documents.logisticsDiscrepancies(warehouseId, cutoff)) {
-            String reference = issue.getReference();
-            String message = switch (issue.getKind()) {
-                case "TRANSFER_NO_SHIPMENT" -> "Phiếu chuyển kho " + reference + " đang đi nhưng thiếu mã chuyến.";
-                case "TRANSFER_OVERDUE" -> "Phiếu chuyển kho " + reference + " chưa nhận đủ sau 24 giờ.";
-                case "SHIPMENT_NO_HANDOVER" -> "Chuyến giao khách " + reference + " thiếu bàn giao từ kho.";
-                case "INBOUND_RECEIPT_OVERDUE" -> "Chuyến nhập " + reference + " đã đến kho quá 24 giờ mà chưa nhận đủ.";
-                case "WAREHOUSE_DESTINATION_MISMATCH" -> "Điểm đến chuyến " + reference + " khác kho nhận trên chứng từ.";
-                default -> throw new IllegalStateException("Unknown logistics discrepancy " + issue.getKind());
-            };
-            discrepancies.put(LOGISTICS_PREFIX + issue.getKind() + ":" + reference, message);
-        }
-        for (var entry : discrepancies.entrySet()) {
-            syncAlert(warehouseId, entry.getKey(), "LOGISTICS_DISCREPANCY", "MEDIUM", true,
-                    entry.getValue(), now, dirtyAlerts, newActions, openedEvents);
-        }
-        for (var alert : alerts.findByWarehouseIdAndFingerprintStartingWithAndStatusNot(
-                warehouseId, LOGISTICS_PREFIX, "RESOLVED")) {
-            if (!discrepancies.containsKey(alert.getFingerprint())) {
-                alert.setStatus("RESOLVED");
-                alert.setUpdatedAt(now);
-                dirtyAlerts.add(alert);
-                newActions.add(action(alert.getId(), "RESOLVED", "Chứng từ và vận chuyển đã khớp."));
-            }
-        }
+        Instant fastCutoff = now.minus(30, ChronoUnit.MINUTES);
+        syncLogisticsDiscrepancies(
+                warehouseId, fastCutoff, cutoff, now, dirtyAlerts, newActions, openedEvents);
 
         if (!dirtyAlerts.isEmpty()) alerts.saveAllAndFlush(dirtyAlerts);
         if (!newActions.isEmpty()) actions.saveAll(newActions);
@@ -178,43 +159,19 @@ public class WarehouseReconciliationService {
      */
     @Transactional
     public void refreshLogisticsAlerts(UUID warehouseId) {
-        inventory.lock(warehouseId, null);
+        if (advisoryLocks != null
+                && !advisoryLocks.tryLockTransaction("wh_logistics", warehouseId)) {
+            return;
+        }
         Instant now = clock.instant();
         Instant fastCutoff = now.minus(30, ChronoUnit.MINUTES);
+        Instant severeCutoff = now.minus(STALE_HOURS, ChronoUnit.HOURS);
         List<RiskAlert> dirtyAlerts = new ArrayList<>();
         List<AlertAction> newActions = new ArrayList<>();
         List<AlertOpened> openedEvents = new ArrayList<>();
 
-        Map<String, String> discrepancies = new TreeMap<>();
-        for (var issue : documents.logisticsDiscrepancies(warehouseId, fastCutoff)) {
-            String reference = issue.getReference();
-            String message = switch (issue.getKind()) {
-                case "TRANSFER_NO_SHIPMENT" -> "Phiếu chuyển kho " + reference + " đang đi nhưng thiếu mã chuyến.";
-                case "TRANSFER_OVERDUE" -> "Phiếu chuyển kho " + reference + " chưa nhận đủ sau 30 phút.";
-                case "SHIPMENT_NO_HANDOVER" -> "Chuyến giao khách " + reference + " thiếu bàn giao từ kho.";
-                case "INBOUND_RECEIPT_OVERDUE" -> "Chuyến nhập " + reference + " đã đến kho nhưng vẫn còn thiếu hàng so với kế hoạch.";
-                case "WAREHOUSE_DESTINATION_MISMATCH" -> "Điểm đến chuyến " + reference + " khác kho nhận trên chứng từ.";
-                default -> throw new IllegalStateException("Unknown logistics discrepancy " + issue.getKind());
-            };
-            discrepancies.put(LOGISTICS_PREFIX + issue.getKind() + ":" + reference, message);
-        }
-        for (var entry : discrepancies.entrySet()) {
-            String type = entry.getKey().contains("INBOUND_RECEIPT_OVERDUE")
-                    ? "SHORTAGE_ALERT"
-                    : "LOGISTICS_DISCREPANCY";
-            String severity = "SHORTAGE_ALERT".equals(type) ? "HIGH" : "MEDIUM";
-            syncAlert(warehouseId, entry.getKey(), type, severity, true,
-                    entry.getValue(), now, dirtyAlerts, newActions, openedEvents);
-        }
-        for (var alert : alerts.findByWarehouseIdAndFingerprintStartingWithAndStatusNot(
-                warehouseId, LOGISTICS_PREFIX, "RESOLVED")) {
-            if (!discrepancies.containsKey(alert.getFingerprint())) {
-                alert.setStatus("RESOLVED");
-                alert.setUpdatedAt(now);
-                dirtyAlerts.add(alert);
-                newActions.add(action(alert.getId(), "RESOLVED", "Chứng từ và vận chuyển đã khớp."));
-            }
-        }
+        syncLogisticsDiscrepancies(
+                warehouseId, fastCutoff, severeCutoff, now, dirtyAlerts, newActions, openedEvents);
         if (!dirtyAlerts.isEmpty()) {
             alerts.saveAllAndFlush(dirtyAlerts);
             if (!newActions.isEmpty()) actions.saveAll(newActions);
@@ -222,6 +179,102 @@ public class WarehouseReconciliationService {
             events.publishEvent(new Changed(warehouseId, "ALERTS"));
         }
     }
+
+    private void syncLogisticsDiscrepancies(
+            UUID warehouseId,
+            Instant detectionCutoff,
+            Instant severeCutoff,
+            Instant now,
+            List<RiskAlert> dirtyAlerts,
+            List<AlertAction> newActions,
+            List<AlertOpened> openedEvents) {
+        var detected = documents.logisticsDiscrepancies(warehouseId, detectionCutoff);
+        if (detected == null) detected = List.of();
+        Set<String> severeKeys = new HashSet<>();
+        if (!detected.isEmpty()) {
+            var severe = documents.logisticsDiscrepancies(warehouseId, severeCutoff);
+            if (severe != null) {
+                for (var issue : severe) {
+                    severeKeys.add(LOGISTICS_PREFIX + issue.getKind() + ":" + issue.getReference());
+                }
+            }
+        }
+        Map<String, DiscrepancyAlert> discrepancies = new TreeMap<>();
+        for (var issue : detected) {
+            String reference = issue.getReference();
+            String fp = LOGISTICS_PREFIX + issue.getKind() + ":" + reference;
+            boolean overdue24h = severeKeys.contains(fp);
+            String type =
+                    "INBOUND_RECEIPT_OVERDUE".equals(issue.getKind())
+                            ? "SHORTAGE_ALERT"
+                            : "LOGISTICS_DISCREPANCY";
+            String severity =
+                    switch (issue.getKind()) {
+                        case "INBOUND_RECEIPT_OVERDUE" -> overdue24h ? "CRITICAL" : "HIGH";
+                        case "TRANSFER_OVERDUE" -> overdue24h ? "HIGH" : "MEDIUM";
+                        default -> "MEDIUM";
+                    };
+            String message =
+                    switch (issue.getKind()) {
+                        case "TRANSFER_NO_SHIPMENT" ->
+                                "Phiếu chuyển kho " + reference + " đang đi nhưng thiếu mã chuyến.";
+                        case "TRANSFER_OVERDUE" ->
+                                overdue24h
+                                        ? "Phiếu chuyển kho "
+                                                + reference
+                                                + " chưa nhận đủ quá 24 giờ."
+                                        : "Phiếu chuyển kho "
+                                                + reference
+                                                + " chưa nhận đủ sau 30 phút.";
+                        case "SHIPMENT_NO_HANDOVER" ->
+                                "Chuyến giao khách " + reference + " thiếu bàn giao từ kho.";
+                        case "INBOUND_RECEIPT_OVERDUE" ->
+                                overdue24h
+                                        ? "Chuyến nhập "
+                                                + reference
+                                                + " đã đến kho quá 24 giờ nhưng vẫn thiếu hàng so"
+                                                + " với kế hoạch."
+                                        : "Chuyến nhập "
+                                                + reference
+                                                + " đã đến kho nhưng vẫn còn thiếu hàng so với kế"
+                                                + " hoạch.";
+                        case "WAREHOUSE_DESTINATION_MISMATCH" ->
+                                "Điểm đến chuyến "
+                                        + reference
+                                        + " khác kho nhận trên chứng từ.";
+                        default ->
+                                throw new IllegalStateException(
+                                        "Unknown logistics discrepancy " + issue.getKind());
+                    };
+            discrepancies.put(fp, new DiscrepancyAlert(type, severity, message));
+        }
+        for (var entry : discrepancies.entrySet()) {
+            var item = entry.getValue();
+            syncAlert(
+                    warehouseId,
+                    entry.getKey(),
+                    item.type(),
+                    item.severity(),
+                    true,
+                    item.message(),
+                    now,
+                    dirtyAlerts,
+                    newActions,
+                    openedEvents);
+        }
+        for (var alert :
+                alerts.findByWarehouseIdAndFingerprintStartingWithAndStatusNot(
+                        warehouseId, LOGISTICS_PREFIX, "RESOLVED")) {
+            if (!discrepancies.containsKey(alert.getFingerprint())) {
+                alert.setStatus("RESOLVED");
+                alert.setUpdatedAt(now);
+                dirtyAlerts.add(alert);
+                newActions.add(action(alert.getId(), "RESOLVED", "Chứng từ và vận chuyển đã khớp."));
+            }
+        }
+    }
+
+    private record DiscrepancyAlert(String type, String severity, String message) {}
 
     private void syncAlert(
             UUID warehouseId,
@@ -253,20 +306,32 @@ public class WarehouseReconciliationService {
             } else {
                 var alert = existing.get();
                 boolean reopened = "RESOLVED".equals(alert.getStatus());
-                if (reopened || !message.equals(alert.getMessage())) {
+                boolean typeChanged = !type.equals(alert.getType());
+                boolean severityEscalated = severityRank(severity) > severityRank(alert.getSeverity());
+                String effectiveSeverity =
+                        reopened || severityEscalated ? severity : alert.getSeverity();
+                if (reopened
+                        || typeChanged
+                        || !effectiveSeverity.equals(alert.getSeverity())
+                        || !message.equals(alert.getMessage())) {
                     if (reopened) alert.setStatus("OPEN");
-                    alert.setSeverity(severity);
+                    alert.setType(type);
+                    alert.setSeverity(effectiveSeverity);
                     alert.setMessage(message);
                     alert.setUpdatedAt(now);
                     dirtyAlerts.add(alert);
-                    if (reopened) {
-                        newActions.add(action(alert.getId(), "OPEN", message));
+                    if (reopened || severityEscalated) {
+                        newActions.add(
+                                action(
+                                        alert.getId(),
+                                        alert.getStatus(),
+                                        reopened ? message : "Mức cảnh báo tăng: " + message));
                         openedEvents.add(
                                 new AlertOpened(
                                         UUID.randomUUID(),
                                         warehouseId,
                                         alert.getId(),
-                                        severity,
+                                        effectiveSeverity,
                                         message));
                     }
                 }
@@ -278,6 +343,12 @@ public class WarehouseReconciliationService {
             dirtyAlerts.add(alert);
             newActions.add(action(alert.getId(), "RESOLVED", "Đối soát cuối ngày đạt chuẩn"));
         }
+    }
+
+    private int severityRank(String severity) {
+        return "CRITICAL".equals(severity)
+                ? 3
+                : "HIGH".equals(severity) ? 2 : "MEDIUM".equals(severity) ? 1 : 0;
     }
 
     private AlertAction action(UUID alertId, String status, String note) {

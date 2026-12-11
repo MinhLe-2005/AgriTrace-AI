@@ -23,3 +23,4 @@ END $$;
 \ir P14_outbound_shipment.sql
 \ir P15_multi_warehouse_logistics.sql
 \ir P16_multi_warehouse_zones.sql
+\ir P17_warehouse_domain_hardening.sql

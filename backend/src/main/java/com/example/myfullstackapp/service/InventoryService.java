@@ -272,6 +272,7 @@ public class InventoryService {
                 throw new ResourceNotFoundException("Location not found in warehouse");
             if (warehouse.isActive()
                     && location.isActive()
+                    && (location.getZone() == null || location.getZone().isAllocatable())
                     && !balance.isHeld()
                     && balance.getQuantityKg().signum() > 0
                     && WarehouseExpiryPolicy.usableOn(balance.getExpiryDate(), today())
@@ -299,9 +300,12 @@ public class InventoryService {
                         balance -> {
                             var location = locationData.get(balance.getLocationId());
                             var lot = lotCache.get(balance.getLotId());
+                            boolean zoneAllocatable =
+                                    location.getZone() == null || location.getZone().isAllocatable();
                             boolean eligible =
                                     warehouse.isActive()
                                             && location.isActive()
+                                            && zoneAllocatable
                                             && !balance.isHeld()
                                             && WarehouseExpiryPolicy.usableOn(
                                                     balance.getExpiryDate(), today())
@@ -389,11 +393,15 @@ public class InventoryService {
         if (delta.signum() < 0
                 && balance.isHeld()
                 && !"COUNT".equals(type)
-                && !"ADJUSTMENT".equals(type))
+                && !"ADJUSTMENT".equals(type)
+                && !"DISPOSAL".equals(type))
             throw new ConflictException("Quarantined stock cannot be dispatched or transferred");
-        location(warehouseId, locationId, delta.signum() > 0);
+        var targetLocation = location(warehouseId, locationId, delta.signum() > 0);
         if (delta.signum() > 0) {
             checkCapacity(warehouseId, locationId, delta);
+            if (targetLocation.getZone() != null && targetLocation.getZone().isQuarantine()) {
+                balance.setHeld(true);
+            }
         }
         if (existing.isPresent()
                 && balance.getQuantityKg().signum() == 0
@@ -422,6 +430,21 @@ public class InventoryService {
         BigDecimal locationAfter = balances.sumQuantityByLocation(locationId).add(delta);
         if (locationAfter.compareTo(location.getCapacityTons().multiply(new BigDecimal("1000")))
                 > 0) throw new ConflictException("Location capacity exceeded");
+        var zone = location.getZone();
+        if (zone != null) {
+            if (!zone.isActive()) {
+                throw new ConflictException("Zone is inactive");
+            }
+            if (zone.getCapacityTons() != null) {
+                BigDecimal currentZoneStock = balances.sumQuantityByZone(warehouseId, zone.getId());
+                BigDecimal zoneAfter =
+                        (currentZoneStock == null ? BigDecimal.ZERO : currentZoneStock).add(delta);
+                if (zoneAfter.compareTo(zone.getCapacityTons().multiply(new BigDecimal("1000")))
+                        > 0) {
+                    throw new ConflictException("Zone capacity exceeded: " + zone.getCode());
+                }
+            }
+        }
     }
 
     public void checkCapacity(UUID warehouseId, UUID locationId, BigDecimal delta) {

@@ -82,6 +82,7 @@ public class StorageLocationService {
         if (storageLocationRepository.existsByWarehouseIdAndCode(warehouseId, code))
             throw new ConflictException("Storage location code already exists in warehouse");
         WarehouseZone zone = resolveZone(warehouseId, request.zoneId(), true);
+        validateZoneAllocation(warehouseId, zone, null, request.capacityTons());
         var allocated =
                 storageLocationRepository
                         .sumCapacityTonsByWarehouseId(warehouseId)
@@ -117,6 +118,14 @@ public class StorageLocationService {
         if (storageLocationRepository.existsByWarehouseIdAndCodeAndIdNot(warehouseId, code, id))
             throw new ConflictException("Storage location code already exists in warehouse");
         WarehouseZone zone = resolveZone(warehouseId, request.zoneId(), true);
+        java.math.BigDecimal previousInTargetZone =
+                location.getZone() != null
+                                && zone != null
+                                && location.getZone().getId().equals(zone.getId())
+                        ? location.getCapacityTons()
+                        : java.math.BigDecimal.ZERO;
+        validateZoneAllocation(
+                warehouseId, zone, previousInTargetZone, request.capacityTons());
         var allocated =
                 storageLocationRepository
                         .sumCapacityTonsByWarehouseId(warehouseId)
@@ -138,6 +147,12 @@ public class StorageLocationService {
         StorageLocation location = findLocation(warehouseId, id);
         if (active) {
             requireActive(warehouse);
+            if (location.getZone() != null && !location.getZone().isActive()) {
+                throw new ConflictException(
+                        "Khu vực '"
+                                + location.getZone().getCode()
+                                + "' đang ngừng hoạt động, hãy kích hoạt khu vực trước.");
+            }
         } else if (stockBalances != null) {
             var stock = stockBalances.sumQuantityByLocation(id);
             if (stock != null && stock.signum() > 0) {
@@ -149,6 +164,32 @@ public class StorageLocationService {
         }
         location.setActive(active);
         return storageLocationMapper.toResponse(storageLocationRepository.saveAndFlush(location));
+    }
+
+    private void validateZoneAllocation(
+            UUID warehouseId,
+            WarehouseZone zone,
+            java.math.BigDecimal subtractExisting,
+            java.math.BigDecimal requestedCapacity) {
+        if (zone == null || zone.getCapacityTons() == null) return;
+        java.math.BigDecimal current =
+                storageLocationRepository.sumCapacityTonsByWarehouseIdAndZoneId(
+                        warehouseId, zone.getId());
+        java.math.BigDecimal base = current == null ? java.math.BigDecimal.ZERO : current;
+        if (subtractExisting != null) {
+            base = base.subtract(subtractExisting);
+        }
+        java.math.BigDecimal projected = base.add(requestedCapacity);
+        if (projected.compareTo(zone.getCapacityTons()) > 0) {
+            throw new ConflictException(
+                    "Tổng sức chứa vị trí/kệ ("
+                            + projected.stripTrailingZeros().toPlainString()
+                            + " tấn) vượt sức chứa khu vực "
+                            + zone.getCode()
+                            + " ("
+                            + zone.getCapacityTons().stripTrailingZeros().toPlainString()
+                            + " tấn)");
+        }
     }
 
     private WarehouseZone resolveZone(UUID warehouseId, UUID zoneId, boolean requireActive) {

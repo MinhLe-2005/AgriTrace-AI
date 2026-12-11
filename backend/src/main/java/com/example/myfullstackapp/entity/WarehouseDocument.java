@@ -20,7 +20,9 @@ public class WarehouseDocument {
         OUTBOUND,
         COUNT,
         ADJUSTMENT,
-        TRANSFER
+        TRANSFER,
+        RETURN_IN,
+        DISPOSAL
     }
 
     public enum Status {

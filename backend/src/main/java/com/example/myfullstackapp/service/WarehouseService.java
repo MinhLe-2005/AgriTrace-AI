@@ -6,6 +6,7 @@ import com.example.myfullstackapp.entity.StockReservation;
 import com.example.myfullstackapp.entity.User;
 import com.example.myfullstackapp.entity.Warehouse;
 import com.example.myfullstackapp.entity.WarehouseDocument;
+import com.example.myfullstackapp.entity.WarehouseUserAssignment;
 import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.mapper.WarehouseMapper;
@@ -15,6 +16,8 @@ import com.example.myfullstackapp.repository.StorageLocationRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import com.example.myfullstackapp.repository.WarehouseDocumentRepository;
 import com.example.myfullstackapp.repository.WarehouseRepository;
+import com.example.myfullstackapp.repository.WarehouseUserAssignmentRepository;
+import com.example.myfullstackapp.repository.WarehouseZoneRepository;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
@@ -37,6 +40,12 @@ public class WarehouseService {
     private final StockBalanceRepository stockBalanceRepository;
     private final StockReservationRepository stockReservationRepository;
     private final WarehouseDocumentRepository warehouseDocumentRepository;
+
+    @Autowired(required = false)
+    private WarehouseZoneRepository warehouseZoneRepository;
+
+    @Autowired(required = false)
+    private WarehouseUserAssignmentRepository assignmentRepository;
 
     @Autowired
     public WarehouseService(
@@ -107,7 +116,9 @@ public class WarehouseService {
                         .tempTargetC(request.tempTargetC())
                         .humidityTarget(request.humidityTarget())
                         .build();
-        return warehouseMapper.toResponse(warehouseRepository.saveAndFlush(warehouse));
+        Warehouse saved = warehouseRepository.saveAndFlush(warehouse);
+        syncManagerAssignment(saved);
+        return warehouseMapper.toResponse(saved);
     }
 
     @Transactional
@@ -119,6 +130,15 @@ public class WarehouseService {
         }
         capacityValidationService.validateAllocation(
                 request.capacityTons(), storageLocationRepository.sumCapacityTonsByWarehouseId(id));
+        if (warehouseZoneRepository != null) {
+            var allocatedZones = warehouseZoneRepository.sumActiveCapacityTonsByWarehouseId(id);
+            if (allocatedZones != null && request.capacityTons().compareTo(allocatedZones) < 0) {
+                throw new ConflictException(
+                        "Không thể giảm sức chứa kho thấp hơn tổng sức chứa các khu vực đang hoạt động ("
+                                + allocatedZones.stripTrailingZeros().toPlainString()
+                                + " tấn)");
+            }
+        }
         warehouse.setManager(resolveManager(request.managerId()));
         warehouse.setCode(code);
         warehouse.setName(request.name().trim());
@@ -130,7 +150,31 @@ public class WarehouseService {
         warehouse.setCapacityTons(request.capacityTons());
         warehouse.setTempTargetC(request.tempTargetC());
         warehouse.setHumidityTarget(request.humidityTarget());
-        return warehouseMapper.toResponse(warehouseRepository.saveAndFlush(warehouse));
+        Warehouse saved = warehouseRepository.saveAndFlush(warehouse);
+        syncManagerAssignment(saved);
+        return warehouseMapper.toResponse(saved);
+    }
+
+    private void syncManagerAssignment(Warehouse warehouse) {
+        if (assignmentRepository == null || warehouse.getManager() == null) return;
+        var existing =
+                assignmentRepository.findByUserIdAndWarehouseId(
+                        warehouse.getManager().getId(), warehouse.getId());
+        if (existing.isPresent()) {
+            var current = existing.get();
+            if (current.getAccessRole() != WarehouseUserAssignment.AccessRole.MANAGER) {
+                current.setAccessRole(WarehouseUserAssignment.AccessRole.MANAGER);
+                assignmentRepository.saveAndFlush(current);
+            }
+        } else {
+            assignmentRepository.saveAndFlush(
+                    WarehouseUserAssignment.builder()
+                            .userId(warehouse.getManager().getId())
+                            .warehouseId(warehouse.getId())
+                            .accessRole(WarehouseUserAssignment.AccessRole.MANAGER)
+                            .assignedBy("SYSTEM_MANAGER_SYNC")
+                            .build());
+        }
     }
 
     @Transactional

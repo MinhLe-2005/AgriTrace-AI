@@ -22,8 +22,11 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
               and (:onlyAvailable=false or
                    (b.held=false and b.quantityKg>0 and b.expiryDate>=:today
                     and exists (select l.id from StorageLocation l
+                                left join l.zone z
                                 where l.id=b.locationId and l.warehouse.id=:warehouseId
-                                  and l.active=true and l.warehouse.active=true)))
+                                  and l.active=true and l.warehouse.active=true
+                                  and (z is null or (z.active=true
+                                       and upper(z.zoneType) not in ('QUARANTINE', 'RECEIVING'))))))
             """)
     Slice<StockBalance> searchWarehouse(
             @Param("warehouseId") UUID warehouseId,
@@ -37,6 +40,9 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
 
     List<StockBalance> findByWarehouseIdAndQuantityKgGreaterThanOrderByExpiryDateAscLotIdAscLocationIdAsc(
             UUID warehouseId, BigDecimal minQuantityKg);
+
+    List<StockBalance> findByWarehouseIdInAndQuantityKgGreaterThanOrderByExpiryDateAscLotIdAscLocationIdAsc(
+            Collection<UUID> warehouseIds, BigDecimal minQuantityKg);
 
     List<StockBalance> findByWarehouseIdAndIdIn(UUID warehouseId, Collection<UUID> ids);
 
@@ -99,4 +105,11 @@ public interface StockBalanceRepository extends JpaRepository<StockBalance, UUID
 
     @Query("select coalesce(sum(b.quantityKg),0) from StockBalance b where b.warehouseId=:id")
     BigDecimal sumQuantityByWarehouse(@Param("id") UUID warehouseId);
+
+    @Query(
+            "select coalesce(sum(b.quantityKg),0) from StockBalance b"
+                    + " join StorageLocation l on l.id=b.locationId"
+                    + " where b.warehouseId=:warehouseId and l.zone.id=:zoneId")
+    BigDecimal sumQuantityByZone(
+            @Param("warehouseId") UUID warehouseId, @Param("zoneId") UUID zoneId);
 }

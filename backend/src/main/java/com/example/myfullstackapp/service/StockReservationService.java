@@ -8,13 +8,16 @@ import com.example.myfullstackapp.repository.*;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 
 @Service
@@ -28,11 +31,18 @@ public class StockReservationService {
     private final FarmerWarehouseInventoryService farmerInventory;
     private final ApplicationEventPublisher events;
 
+    @Autowired(required = false)
+    private WarehouseRepository warehouses;
+
     @org.springframework.beans.factory.annotation.Value("${app.catalog.fallback-farm-stock:true}")
     private boolean fallbackFarmStock = false;
 
     void setFallbackFarmStock(boolean fallbackFarmStock) {
         this.fallbackFarmStock = fallbackFarmStock;
+    }
+
+    void setWarehouseRepository(WarehouseRepository warehouses) {
+        this.warehouses = warehouses;
     }
 
     public boolean hasAnyReservation(Long orderId) {
@@ -123,9 +133,19 @@ public class StockReservationService {
             stockByWarehouse.put(warehouseId, inventory.nonZeroViews(warehouseId, null));
         }
 
-        Map<UUID, List<StockReservation.Allocation>> byWarehouse = new TreeMap<>();
-        Set<String> affectedLots = new TreeSet<>();
-        String firstLotCode = null;
+        Map<UUID, Warehouse> warehouseMeta = new HashMap<>();
+        if (warehouses != null && !warehouseIds.isEmpty()) {
+            for (Warehouse w : warehouses.findAllById(warehouseIds)) {
+                warehouseMeta.put(w.getId(), w);
+            }
+        }
+        Map<UUID, Integer> geoTiers = computeGeoTiers(warehouseIds, warehouseMeta, order.getReceiverAddress());
+        LocalDate today = InventoryService.today();
+
+        // Pre-compute demands and candidate warehouses per managed product.
+        Map<String, Set<String>> keysByProduct = new LinkedHashMap<>();
+        Map<String, BigDecimal> demandByProduct = new LinkedHashMap<>();
+        Map<String, Set<UUID>> candidatesByProduct = new LinkedHashMap<>();
         for (String product : products) {
             String alias = aliases.get(product);
             var keys = alias == null ? Set.of(product) : Set.of(product, alias);
@@ -137,13 +157,45 @@ public class StockReservationService {
                 }
                 throw new ConflictException("Sản phẩm chưa có tồn đã xác nhận tại kho: " + product);
             }
-            var views = productWarehouses.stream()
-                    .flatMap(id -> stockByWarehouse.get(id).stream())
-                    .toList();
-            var demand = orders.demandKg(productWarehouses.iterator().next(), order.getId(), product);
-            var allocation = fefo.allocate(views, keys, demand, InventoryService.today());
+            keysByProduct.put(product, keys);
+            candidatesByProduct.put(product, productWarehouses);
+            demandByProduct.put(product, orders.demandKg(productWarehouses.iterator().next(), order.getId(), product));
+        }
+
+        UUID preferredSingleWarehouse =
+                selectSingleWarehouseIfPreferred(
+                        warehouseIds,
+                        stockByWarehouse,
+                        keysByProduct,
+                        demandByProduct,
+                        geoTiers,
+                        today);
+
+        Map<UUID, List<StockReservation.Allocation>> byWarehouse = new TreeMap<>();
+        Set<String> affectedLots = new TreeSet<>();
+        String firstLotCode = null;
+        for (var entry : demandByProduct.entrySet()) {
+            String product = entry.getKey();
+            var keys = keysByProduct.get(product);
+            var demand = entry.getValue();
+            var productWarehouses = candidatesByProduct.get(product);
+            List<AllocationView> allocation;
             Map<UUID, UUID> warehouseByBalance = new HashMap<>();
-            views.forEach(view -> warehouseByBalance.put(view.id(), view.warehouseId()));
+            if (preferredSingleWarehouse != null) {
+                var singleViews = stockByWarehouse.getOrDefault(preferredSingleWarehouse, List.of());
+                singleViews.forEach(view -> warehouseByBalance.put(view.id(), view.warehouseId()));
+                allocation = fefo.allocate(singleViews, keys, demand, today);
+            } else {
+                allocation =
+                        allocateByGeoTierFefo(
+                                productWarehouses,
+                                stockByWarehouse,
+                                geoTiers,
+                                keys,
+                                demand,
+                                today,
+                                warehouseByBalance);
+            }
             Map<String, BigDecimal> kgByLotCode = new LinkedHashMap<>();
             for (var line : allocation) {
                 byWarehouse.computeIfAbsent(warehouseByBalance.get(line.balanceId()), key -> new ArrayList<>())
@@ -574,5 +626,318 @@ public class StockReservationService {
                 lines,
                 orderCode,
                 orderStatus);
+    }
+
+    private UUID selectSingleWarehouseIfPreferred(
+            List<UUID> warehouseIds,
+            Map<UUID, List<BalanceView>> stockByWarehouse,
+            Map<String, Set<String>> keysByProduct,
+            Map<String, BigDecimal> demandByProduct,
+            Map<UUID, Integer> geoTiers,
+            LocalDate today) {
+        if (demandByProduct.isEmpty() || warehouseIds.isEmpty()) return null;
+        List<UUID> fullFulfillers = new ArrayList<>();
+        Map<UUID, LocalDate> earliestByWarehouse = new HashMap<>();
+        for (UUID wId : warehouseIds) {
+            var views = stockByWarehouse.getOrDefault(wId, List.of());
+            boolean canFulfillAll = true;
+            LocalDate earliest = null;
+            for (var entry : demandByProduct.entrySet()) {
+                var keys = keysByProduct.get(entry.getKey());
+                BigDecimal avail = BigDecimal.ZERO;
+                for (var b : views) {
+                    if (isEligibleForKeys(b, keys, today)) {
+                        avail = avail.add(b.availableKg());
+                        if (earliest == null || b.expiryDate().isBefore(earliest)) {
+                            earliest = b.expiryDate();
+                        }
+                    }
+                }
+                if (avail.compareTo(entry.getValue()) < 0) {
+                    canFulfillAll = false;
+                    break;
+                }
+            }
+            if (canFulfillAll) {
+                fullFulfillers.add(wId);
+                earliestByWarehouse.put(wId, earliest == null ? LocalDate.MAX : earliest);
+            }
+        }
+        if (fullFulfillers.isEmpty()) return null;
+        fullFulfillers.sort(
+                Comparator.comparingInt((UUID id) -> geoTiers.getOrDefault(id, 2))
+                        .thenComparing(id -> earliestByWarehouse.getOrDefault(id, LocalDate.MAX))
+                        .thenComparing(Comparator.naturalOrder()));
+        UUID best = fullFulfillers.getFirst();
+        int bestTier = geoTiers.getOrDefault(best, 2);
+        int closestTierWithStock =
+                geoTiers.values().stream().mapToInt(Integer::intValue).min().orElse(2);
+        boolean hasGeoSignal =
+                geoTiers.values().stream().distinct().count() > 1 || bestTier < 2;
+        if (hasGeoSignal) {
+            // Prefer single-warehouse fulfillment if it is in the customer's province/region (tier <= 1)
+            // or no strictly closer warehouse holds stock for this order.
+            return (bestTier <= 1 || bestTier <= closestTierWithStock) ? best : null;
+        }
+        // Without geo differentiation, avoid splitting unless another warehouse holds an urgent
+        // near-expiry lot (<= 3 days) that expires earlier than the single-warehouse candidate.
+        LocalDate urgentCutoff = today.plusDays(3);
+        LocalDate bestEarliest = earliestByWarehouse.getOrDefault(best, LocalDate.MAX);
+        for (UUID other : warehouseIds) {
+            if (other.equals(best)) continue;
+            for (var entry : keysByProduct.entrySet()) {
+                for (var b : stockByWarehouse.getOrDefault(other, List.of())) {
+                    if (isEligibleForKeys(b, entry.getValue(), today)
+                            && !b.expiryDate().isAfter(urgentCutoff)
+                            && b.expiryDate().isBefore(bestEarliest)) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private List<AllocationView> allocateByGeoTierFefo(
+            Set<UUID> productWarehouses,
+            Map<UUID, List<BalanceView>> stockByWarehouse,
+            Map<UUID, Integer> geoTiers,
+            Set<String> keys,
+            BigDecimal demand,
+            LocalDate today,
+            Map<UUID, UUID> warehouseByBalance) {
+        Map<Integer, List<UUID>> byTier = new TreeMap<>();
+        for (UUID wId : productWarehouses) {
+            byTier.computeIfAbsent(geoTiers.getOrDefault(wId, 2), k -> new ArrayList<>()).add(wId);
+        }
+        BigDecimal remaining = demand;
+        List<AllocationView> combined = new ArrayList<>();
+        for (var tierWarehouses : byTier.values()) {
+            if (remaining.signum() == 0) break;
+            List<BalanceView> tierViews = new ArrayList<>();
+            BigDecimal tierAvailable = BigDecimal.ZERO;
+            for (UUID wId : tierWarehouses) {
+                for (var b : stockByWarehouse.getOrDefault(wId, List.of())) {
+                    tierViews.add(b);
+                    warehouseByBalance.put(b.id(), b.warehouseId());
+                    if (isEligibleForKeys(b, keys, today)) {
+                        tierAvailable = tierAvailable.add(b.availableKg());
+                    }
+                }
+            }
+            if (tierAvailable.signum() <= 0) continue;
+            BigDecimal take = remaining.min(tierAvailable);
+            combined.addAll(fefo.allocate(tierViews, keys, take, today));
+            remaining = remaining.subtract(take);
+        }
+        if (remaining.signum() > 0) {
+            throw new ConflictException("Insufficient eligible stock");
+        }
+        return List.copyOf(combined);
+    }
+
+    private boolean isEligibleForKeys(BalanceView b, Set<String> keys, LocalDate today) {
+        return keys.contains(b.productId())
+                && !b.held()
+                && WarehouseExpiryPolicy.usableOn(b.expiryDate(), today)
+                && b.availableKg().signum() > 0;
+    }
+
+    private Map<UUID, Integer> computeGeoTiers(
+            List<UUID> warehouseIds, Map<UUID, Warehouse> warehouseMeta, String receiverAddress) {
+        Map<UUID, Integer> tiers = new HashMap<>();
+        String address = foldVietnamese(receiverAddress);
+        if (address.isBlank() || warehouseMeta.isEmpty()) {
+            for (UUID id : warehouseIds) tiers.put(id, 2);
+            return tiers;
+        }
+        String targetRegion = inferRegionFromAddress(address);
+        for (UUID id : warehouseIds) {
+            Warehouse w = warehouseMeta.get(id);
+            if (w == null) {
+                tiers.put(id, 2);
+                continue;
+            }
+            if (matchesWarehouseProvince(w, address)) {
+                tiers.put(id, 0);
+            } else {
+                String whRegion = normalizeRegionCode(w.getRegion());
+                if (targetRegion != null && targetRegion.equals(whRegion)) {
+                    tiers.put(id, 1);
+                } else if (targetRegion != null
+                        && whRegion != null
+                        && isAdjacentRegion(targetRegion, whRegion)) {
+                    tiers.put(id, 2);
+                } else if (targetRegion != null && whRegion != null) {
+                    tiers.put(id, 3);
+                } else {
+                    tiers.put(id, 2);
+                }
+            }
+        }
+        return tiers;
+    }
+
+    private boolean matchesWarehouseProvince(Warehouse w, String foldedAddress) {
+        String province = foldVietnamese(w.getProvince());
+        if (!province.isBlank()) {
+            if (foldedAddress.contains(province)) return true;
+            if ((province.contains("ho chi minh") || province.equals("tphcm") || province.equals("hcm"))
+                    && (foldedAddress.contains("ho chi minh")
+                            || foldedAddress.contains("tphcm")
+                            || foldedAddress.contains("tp hcm")
+                            || foldedAddress.contains("sai gon")
+                            || foldedAddress.contains("thu duc"))) {
+                return true;
+            }
+            if ((province.contains("ha noi") || province.equals("hn"))
+                    && (foldedAddress.contains("ha noi") || foldedAddress.contains("hanoi"))) {
+                return true;
+            }
+            if (province.contains("lam dong")
+                    && (foldedAddress.contains("da lat") || foldedAddress.contains("lam dong"))) {
+                return true;
+            }
+            if (province.contains("khanh hoa")
+                    && (foldedAddress.contains("nha trang") || foldedAddress.contains("khanh hoa"))) {
+                return true;
+            }
+        }
+        String loc = foldVietnamese(w.getLocation());
+        return !loc.isBlank() && loc.length() >= 4 && foldedAddress.contains(loc);
+    }
+
+    private String inferRegionFromAddress(String address) {
+        if (containsAny(
+                address,
+                "ho chi minh",
+                "tphcm",
+                "tp hcm",
+                "sai gon",
+                "thu duc",
+                "binh duong",
+                "dong nai",
+                "bien hoa",
+                "vung tau",
+                "ba ria",
+                "tay ninh",
+                "binh phuoc")) {
+            return "MIEN_NAM";
+        }
+        if (containsAny(
+                address,
+                "can tho",
+                "long an",
+                "tien giang",
+                "my tho",
+                "ben tre",
+                "vinh long",
+                "tra vinh",
+                "dong thap",
+                "an giang",
+                "long xuyen",
+                "kien giang",
+                "phu quoc",
+                "hau giang",
+                "soc trang",
+                "bac lieu",
+                "ca mau")) {
+            return "DONG_BANG_SONG_CUU_LONG";
+        }
+        if (containsAny(
+                address,
+                "lam dong",
+                "da lat",
+                "dak lak",
+                "buon ma thuot",
+                "gia lai",
+                "pleiku",
+                "kon tum",
+                "dak nong")) {
+            return "TAY_NGUYEN";
+        }
+        if (containsAny(
+                address,
+                "da nang",
+                "hue",
+                "quang nam",
+                "hoi an",
+                "quang ngai",
+                "binh dinh",
+                "quy nhon",
+                "phu yen",
+                "khanh hoa",
+                "nha trang",
+                "ninh thuan",
+                "binh thuan",
+                "phan thiet",
+                "quang binh",
+                "quang tri",
+                "ha tinh",
+                "nghe an",
+                "thanh hoa")) {
+            return "MIEN_TRUNG";
+        }
+        if (containsAny(
+                address,
+                "ha noi",
+                "hanoi",
+                "hai phong",
+                "quang ninh",
+                "ha long",
+                "bac ninh",
+                "hung yen",
+                "hai duong",
+                "vinh phuc",
+                "thai nguyen",
+                "nam dinh",
+                "ninh binh",
+                "bac giang",
+                "phu tho",
+                "lao cai",
+                "son la")) {
+            return "MIEN_BAC";
+        }
+        return null;
+    }
+
+    private String normalizeRegionCode(String region) {
+        if (region == null || region.isBlank()) return null;
+        String norm = foldVietnamese(region).replace(' ', '_').toUpperCase(Locale.ROOT);
+        if (norm.contains("CUU_LONG") || norm.contains("DBSCL") || norm.contains("MIEN_TAY")) {
+            return "DONG_BANG_SONG_CUU_LONG";
+        }
+        if (norm.contains("NAM")) return "MIEN_NAM";
+        if (norm.contains("TAY_NGUYEN")) return "TAY_NGUYEN";
+        if (norm.contains("TRUNG")) return "MIEN_TRUNG";
+        if (norm.contains("BAC")) return "MIEN_BAC";
+        return norm;
+    }
+
+    private boolean isAdjacentRegion(String r1, String r2) {
+        Set<String> pair = Set.of(r1, r2);
+        return pair.equals(Set.of("MIEN_NAM", "DONG_BANG_SONG_CUU_LONG"))
+                || pair.equals(Set.of("MIEN_NAM", "TAY_NGUYEN"))
+                || pair.equals(Set.of("TAY_NGUYEN", "MIEN_TRUNG"))
+                || pair.equals(Set.of("MIEN_TRUNG", "MIEN_BAC"));
+    }
+
+    private boolean containsAny(String haystack, String... needles) {
+        for (String needle : needles) {
+            if (haystack.contains(needle)) return true;
+        }
+        return false;
+    }
+
+    private String foldVietnamese(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String replaced = raw.replace('đ', 'd').replace('Đ', 'D');
+        String decomposed = Normalizer.normalize(replaced, Normalizer.Form.NFD);
+        return decomposed
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "")
+                .replaceAll("[^\\p{Alnum}\\s]", " ")
+                .replaceAll("\\s+", " ")
+                .trim()
+                .toLowerCase(Locale.ROOT);
     }
 }

@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -36,6 +37,9 @@ public class WarehouseMonitoringService {
     private final WarehouseMonitoringProperties properties;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+
+    @Autowired(required = false)
+    private WarehouseZoneRepository zones;
 
     @Transactional(readOnly = true)
     public SettingsView settings(UUID warehouseId) {
@@ -99,13 +103,21 @@ public class WarehouseMonitoringService {
     @Transactional
     public DeviceSecret createDevice(UUID warehouseId, DeviceInput input, String actor) {
         inventory.lock(warehouseId, null);
+        if (input.locationId() != null && input.zoneId() != null) {
+            throw new IllegalArgumentException(
+                    "Chỉ chọn phạm vi theo khu vực hoặc theo từng kệ, không chọn đồng thời cả hai");
+        }
         if (input.locationId() != null) inventory.location(warehouseId, input.locationId(), true);
+        if (input.zoneId() != null) requireZone(warehouseId, input.zoneId(), true);
         var current = devices.findByWarehouseIdOrderByCreatedAtAsc(warehouseId);
         if (current.stream().filter(WarehouseSensorDevice::isActive).count() >= 50)
             throw new ConflictException("At most 50 active sensors per warehouse");
         if (current.stream()
                 .anyMatch(
-                        d -> d.isActive() && Objects.equals(d.getLocationId(), input.locationId())))
+                        d ->
+                                d.isActive()
+                                        && Objects.equals(d.getLocationId(), input.locationId())
+                                        && Objects.equals(d.getZoneId(), input.zoneId())))
             throw new ConflictException(
                     "This scope already has an active sensor; disable it before replacement");
         byte[] secret = new byte[32];
@@ -113,6 +125,7 @@ public class WarehouseMonitoringService {
         String key = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
         var device = new WarehouseSensorDevice();
         device.setWarehouseId(warehouseId);
+        device.setZoneId(input.zoneId());
         device.setLocationId(input.locationId());
         device.setName(input.name().trim());
         device.setSimulated(input.simulated());
@@ -150,7 +163,12 @@ public class WarehouseMonitoringService {
     @Transactional
     public RuleView saveRule(UUID warehouseId, UUID id, RuleInput input, String actor) {
         inventory.lock(warehouseId, null);
+        if (input.locationId() != null && input.zoneId() != null) {
+            throw new IllegalArgumentException(
+                    "Chỉ chọn phạm vi theo khu vực hoặc theo từng kệ, không chọn đồng thời cả hai");
+        }
         if (input.locationId() != null) inventory.location(warehouseId, input.locationId(), false);
+        if (input.zoneId() != null) requireZone(warehouseId, input.zoneId(), false);
         boolean percent = input.kind() == RuleKind.SHELF_LIFE_LOW_HIGH_STOCK;
         boolean stock = input.kind() == RuleKind.NEAR_EXPIRY_HIGH_STOCK || percent;
         if (stock) {
@@ -186,6 +204,7 @@ public class WarehouseMonitoringService {
                 id == null
                         || rule.getKind() != input.kind()
                         || !Objects.equals(rule.getLocationId(), input.locationId())
+                        || !Objects.equals(rule.getZoneId(), input.zoneId())
                         || rule.getThreshold().compareTo(input.threshold()) != 0
                         || rule.getDurationMinutes() != input.durationMinutes()
                         || rule.getRecoveryMinutes() != input.recoveryMinutes()
@@ -198,6 +217,7 @@ public class WarehouseMonitoringService {
         rule.setWarehouseId(warehouseId);
         rule.setName(input.name().trim());
         rule.setKind(input.kind());
+        rule.setZoneId(input.zoneId());
         rule.setLocationId(input.locationId());
         rule.setThreshold(input.threshold());
         rule.setDurationMinutes(input.durationMinutes());
@@ -225,7 +245,8 @@ public class WarehouseMonitoringService {
                                     rule.getRecoveryMinutes(),
                                     rule.getMinQuantityKg(),
                                     rule.getSeverity(),
-                                    rule.isEnabled())));
+                                    rule.isEnabled(),
+                                    rule.getZoneId())));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot save rule revision", e);
         }
@@ -353,7 +374,8 @@ public class WarehouseMonitoringService {
                 d.isSimulated(),
                 d.getCreatedAt(),
                 latest == null ? null : latest.getRecordedAt(),
-                latest == null ? null : latest.getReceivedAt());
+                latest == null ? null : latest.getReceivedAt(),
+                d.getZoneId());
     }
 
     private RuleView ruleView(WarehouseMonitoringRule r) {
@@ -369,7 +391,8 @@ public class WarehouseMonitoringService {
                 r.getSeverity(),
                 r.isEnabled(),
                 r.getUpdatedBy(),
-                r.getUpdatedAt());
+                r.getUpdatedAt(),
+                r.getZoneId());
     }
 
     public static ReadingView readingView(
@@ -385,7 +408,21 @@ public class WarehouseMonitoringService {
                 r.getHumidity(),
                 !r.getRecordedAt().isBefore(now.minusSeconds(gap))
                         && !r.getRecordedAt().isAfter(now),
-                d.isSimulated());
+                d.isSimulated(),
+                r.getZoneId() != null ? r.getZoneId() : d.getZoneId());
+    }
+
+    private void requireZone(UUID warehouseId, UUID zoneId, boolean requireActive) {
+        if (zones == null) return;
+        WarehouseZone zone =
+                zones.findByIdAndWarehouseId(zoneId, warehouseId)
+                        .orElseThrow(
+                                () ->
+                                        new ResourceNotFoundException(
+                                                "Khu vực không tồn tại trong kho này"));
+        if (requireActive && !zone.isActive()) {
+            throw new ConflictException("Khu vực đã ngừng hoạt động");
+        }
     }
 
     public static String hash(String key) {

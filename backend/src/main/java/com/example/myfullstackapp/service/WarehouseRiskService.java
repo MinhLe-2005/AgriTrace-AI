@@ -7,6 +7,7 @@ import com.example.myfullstackapp.repository.*;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
@@ -26,6 +27,9 @@ public class WarehouseRiskService {
     private final AlertActionRepository actions;
     private final StockMovementRepository movements;
     private final ApplicationEventPublisher events;
+
+    @Autowired(required = false)
+    private WarehouseAdvisoryLockService advisoryLocks;
 
     @Transactional(readOnly = true)
     public RuleInput rule(UUID warehouseId) {
@@ -68,7 +72,9 @@ public class WarehouseRiskService {
 
     @Transactional
     public List<AlertView> refresh(UUID warehouseId) {
-        inventory.lock(warehouseId, null);
+        if (advisoryLocks != null && !advisoryLocks.tryLockTransaction("wh_risk", warehouseId)) {
+            return list(warehouseId);
+        }
         var rule = rule(warehouseId);
         var stock = inventory.getBalances(warehouseId);
         var existing = alerts.findByWarehouseIdOrderByUpdatedAtDesc(warehouseId);
@@ -140,7 +146,23 @@ public class WarehouseRiskService {
         // Low-stock is scoped per known product, including zero balances so stock-outs remain
         // visible.
         Map<String, BigDecimal> totals = new HashMap<>();
-        for (var b : stock) totals.merge(b.productId(), b.availableKg(), BigDecimal::add);
+        Map<String, String> displayNames = new HashMap<>();
+        for (var b : stock) {
+            totals.merge(b.productId(), b.availableKg(), BigDecimal::add);
+            if (b.productName() != null
+                    && !b.productName().isBlank()
+                    && !b.productName().equals(b.productId())) {
+                displayNames.putIfAbsent(b.productId(), b.productName());
+            }
+        }
+        var unresolved =
+                totals.keySet().stream().filter(k -> !displayNames.containsKey(k)).toList();
+        if (!unresolved.isEmpty()) {
+            var resolved = inventory.resolveProductNames(unresolved);
+            if (resolved != null) {
+                displayNames.putAll(resolved);
+            }
+        }
         for (var product : totals.entrySet())
             if (product.getValue().compareTo(rule.lowStockKg()) < 0)
                 stageUpsert(
@@ -156,7 +178,7 @@ public class WarehouseRiskService {
                                         product.getKey().getBytes(StandardCharsets.UTF_8)),
                         "LOW_STOCK",
                         "MEDIUM",
-                        product.getKey()
+                        displayNames.getOrDefault(product.getKey(), product.getKey())
                                 + ": còn "
                                 + kilograms(product.getValue())
                                 + " kg khả dụng",

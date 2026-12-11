@@ -8,6 +8,7 @@ import com.example.myfullstackapp.repository.*;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,12 +32,50 @@ public class WarehouseNetworkService {
     private final WarehouseMonitoringService monitoring;
     private final UserRepository users;
 
+    @Autowired(required = false)
+    private StockBalanceRepository stockBalances;
+
+    @Autowired(required = false)
+    private RiskRuleRepository riskRules;
+
+    @Autowired(required = false)
+    private WarehouseSensorDeviceRepository sensorDevices;
+
+    @Autowired(required = false)
+    private WarehouseSensorReadingRepository sensorReadings;
+
+    @Autowired(required = false)
+    private WarehouseMonitoringSettingsRepository monitoringSettings;
+
     @Transactional(readOnly = true)
     public NetworkOverviewResponse overview(String regionFilter) {
         var allWarehouses = warehouses.findAll(Sort.by("region", "name", "id"));
         LocalDate today = InventoryService.today();
+        Instant now = Instant.now();
         String normalizedFilter =
                 regionFilter == null || regionFilter.isBlank() ? null : regionFilter.trim();
+
+        List<Warehouse> filteredWarehouses = new ArrayList<>();
+        for (var w : allWarehouses) {
+            String region =
+                    w.getRegion() == null || w.getRegion().isBlank()
+                            ? "CHUA_PHAN_VUNG"
+                            : w.getRegion().trim();
+            if (normalizedFilter != null && !region.equalsIgnoreCase(normalizedFilter)) {
+                continue;
+            }
+            filteredWarehouses.add(w);
+        }
+
+        List<UUID> warehouseIds = filteredWarehouses.stream().map(Warehouse::getId).toList();
+        Map<UUID, List<WarehouseZone>> zonesByWarehouse = batchZones(warehouseIds);
+        Map<UUID, List<StorageLocation>> locationsByWarehouse = batchLocations(warehouseIds);
+        Map<UUID, List<BalanceView>> stockByWarehouse = batchNonZeroStock(warehouseIds);
+        Map<UUID, Integer> expiryDaysByWarehouse = batchExpiryWarningDays(warehouseIds);
+        Map<UUID, List<RiskAlert>> alertsByWarehouse = batchActiveAlerts(warehouseIds);
+        Map<UUID, Long> draftCountsByWarehouse = batchDraftCounts(warehouseIds);
+        Map<UUID, Long> inTransitCountsByWarehouse = batchInTransitCounts(warehouseIds);
+        Map<UUID, SensorSnapshot> sensorsByWarehouse = batchSensors(warehouseIds, now);
 
         List<WarehouseSummary> summaries = new ArrayList<>();
         Map<String, List<WarehouseSummary>> byRegion = new LinkedHashMap<>();
@@ -53,18 +92,17 @@ public class WarehouseNetworkService {
         long totalCriticalAlerts = 0;
         long totalInTransit = 0;
 
-        for (var w : allWarehouses) {
+        for (var w : filteredWarehouses) {
             String region =
-                    w.getRegion() == null || w.getRegion().isBlank() ? "CHUA_PHAN_VUNG" : w.getRegion().trim();
-            if (normalizedFilter != null && !region.equalsIgnoreCase(normalizedFilter)) {
-                continue;
-            }
+                    w.getRegion() == null || w.getRegion().isBlank()
+                            ? "CHUA_PHAN_VUNG"
+                            : w.getRegion().trim();
 
             UUID wId = w.getId();
-            var wZones = zones.findByWarehouseIdOrderByCodeAsc(wId);
-            var wLocations = locations.findByWarehouseIdOrderByCodeAsc(wId);
-            var stock = inventory.nonZeroViews(wId, null);
-            int expiryWarningDays = risks.rule(wId).expiryWarningDays();
+            var wZones = zonesByWarehouse.getOrDefault(wId, List.of());
+            var wLocations = locationsByWarehouse.getOrDefault(wId, List.of());
+            var stock = stockByWarehouse.getOrDefault(wId, List.of());
+            int expiryWarningDays = expiryDaysByWarehouse.getOrDefault(wId, 3);
 
             BigDecimal onHand =
                     stock.stream()
@@ -106,37 +144,20 @@ public class WarehouseNetworkService {
             long heldLots =
                     stock.stream().filter(b -> b.held() && b.quantityKg().signum() > 0).count();
 
-            var activeAlerts =
-                    alerts.findByWarehouseIdAndStatusNotOrderByUpdatedAtDesc(wId, "RESOLVED")
-                            .stream()
-                            .filter(
-                                    a ->
-                                            a.getMessage() == null
-                                                    || !a.getMessage().startsWith("[GIẢ LẬP] "))
-                            .toList();
+            var activeAlerts = alertsByWarehouse.getOrDefault(wId, List.of());
             long openAlertCount = activeAlerts.size();
             long criticalAlertCount =
                     activeAlerts.stream()
                             .filter(a -> "CRITICAL".equalsIgnoreCase(a.getSeverity()))
                             .count();
-            long draftCount =
-                    documents.countByWarehouseIdAndStatus(wId, WarehouseDocument.Status.DRAFT);
-            long incomingInTransit =
-                    documents.countByTargetWarehouseIdAndTypeAndStatus(
-                            wId,
-                            WarehouseDocument.Type.TRANSFER,
-                            WarehouseDocument.Status.IN_TRANSIT);
+            long draftCount = draftCountsByWarehouse.getOrDefault(wId, 0L);
+            long incomingInTransit = inTransitCountsByWarehouse.getOrDefault(wId, 0L);
 
-            var activeDevices =
-                    monitoring.devices(wId).stream().filter(DeviceView::active).toList();
-            var latestReadings = monitoring.latest(wId);
-            int sensorOnline =
-                    (int) latestReadings.stream().filter(ReadingView::fresh).count();
-            ReadingView primaryReading =
-                    latestReadings.stream()
-                            .filter(ReadingView::fresh)
-                            .findFirst()
-                            .orElse(latestReadings.isEmpty() ? null : latestReadings.get(0));
+            SensorSnapshot sensorSnap =
+                    sensorsByWarehouse.getOrDefault(wId, new SensorSnapshot(0, 0, null));
+            ReadingView primaryReading = sensorSnap.primaryReading();
+            int sensorOnline = sensorSnap.onlineCount();
+            int activeDeviceCount = sensorSnap.activeCount();
 
             int activeLocs = (int) wLocations.stream().filter(StorageLocation::isActive).count();
 
@@ -174,7 +195,7 @@ public class WarehouseNetworkService {
                             primaryReading == null ? null : primaryReading.temperature(),
                             primaryReading == null ? null : primaryReading.humidity(),
                             sensorOnline,
-                            activeDevices.size());
+                            activeDeviceCount);
 
             summaries.add(summary);
             byRegion.computeIfAbsent(region, k -> new ArrayList<>()).add(summary);
@@ -279,18 +300,32 @@ public class WarehouseNetworkService {
                         ? warehouses.findById(warehouseId).map(List::of).orElse(List.of())
                         : warehouses.findAll(Sort.by("region", "name", "id"));
 
-        List<NetworkStockItem> results = new ArrayList<>();
+        List<Warehouse> matchedWarehouses = new ArrayList<>();
         for (var w : allWarehouses) {
             String region =
-                    w.getRegion() == null || w.getRegion().isBlank() ? "CHUA_PHAN_VUNG" : w.getRegion().trim();
+                    w.getRegion() == null || w.getRegion().isBlank()
+                            ? "CHUA_PHAN_VUNG"
+                            : w.getRegion().trim();
             if (regionNorm != null && !region.equalsIgnoreCase(regionNorm)) continue;
+            matchedWarehouses.add(w);
+        }
+        List<UUID> matchedIds = matchedWarehouses.stream().map(Warehouse::getId).toList();
+        Map<UUID, List<StorageLocation>> locsByWarehouse = batchLocations(matchedIds);
+        Map<UUID, List<BalanceView>> stockByWarehouse = batchNonZeroStock(matchedIds);
+
+        List<NetworkStockItem> results = new ArrayList<>();
+        for (var w : matchedWarehouses) {
+            String region =
+                    w.getRegion() == null || w.getRegion().isBlank()
+                            ? "CHUA_PHAN_VUNG"
+                            : w.getRegion().trim();
 
             Map<UUID, StorageLocation> locById = new HashMap<>();
-            for (var loc : locations.findByWarehouseIdOrderByCodeAsc(w.getId())) {
+            for (var loc : locsByWarehouse.getOrDefault(w.getId(), List.of())) {
                 locById.put(loc.getId(), loc);
             }
 
-            for (var b : inventory.nonZeroViews(w.getId(), null)) {
+            for (var b : stockByWarehouse.getOrDefault(w.getId(), List.of())) {
                 StorageLocation loc = locById.get(b.locationId());
                 WarehouseZone zone = loc == null ? null : loc.getZone();
                 if (zoneTypeNorm != null
@@ -374,6 +409,180 @@ public class WarehouseNetworkService {
                                                 .sorted()
                                                 .toList()))
                 .toList();
+    }
+
+    private record SensorSnapshot(int activeCount, int onlineCount, ReadingView primaryReading) {}
+
+    private Map<UUID, List<WarehouseZone>> batchZones(List<UUID> warehouseIds) {
+        Map<UUID, List<WarehouseZone>> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        var batched = zones.findByWarehouseIdInOrderByCodeAsc(warehouseIds);
+        if (batched != null) {
+            for (var z : batched) {
+                map.computeIfAbsent(z.getWarehouse().getId(), k -> new ArrayList<>()).add(z);
+            }
+        }
+        return map;
+    }
+
+    private Map<UUID, List<StorageLocation>> batchLocations(List<UUID> warehouseIds) {
+        Map<UUID, List<StorageLocation>> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        var batched = locations.findByWarehouseIdInOrderByCodeAsc(warehouseIds);
+        if (batched != null) {
+            for (var loc : batched) {
+                map.computeIfAbsent(loc.getWarehouse().getId(), k -> new ArrayList<>()).add(loc);
+            }
+        }
+        return map;
+    }
+
+    private Map<UUID, List<BalanceView>> batchNonZeroStock(List<UUID> warehouseIds) {
+        Map<UUID, List<BalanceView>> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        if (stockBalances != null) {
+            var rows =
+                    stockBalances
+                            .findByWarehouseIdInAndQuantityKgGreaterThanOrderByExpiryDateAscLotIdAscLocationIdAsc(
+                                    warehouseIds, BigDecimal.ZERO);
+            if (rows != null && !rows.isEmpty()) {
+                for (var view : inventory.lotViews(rows).values()) {
+                    map.computeIfAbsent(view.warehouseId(), k -> new ArrayList<>()).add(view);
+                }
+            }
+            return map;
+        }
+        for (UUID wId : warehouseIds) {
+            var list = inventory.nonZeroViews(wId, null);
+            if (list != null && !list.isEmpty()) map.put(wId, list);
+        }
+        return map;
+    }
+
+    private Map<UUID, Integer> batchExpiryWarningDays(List<UUID> warehouseIds) {
+        Map<UUID, Integer> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        if (riskRules != null) {
+            for (var r : riskRules.findAllById(warehouseIds)) {
+                map.put(r.getWarehouseId(), r.getExpiryWarningDays());
+            }
+            return map;
+        }
+        for (UUID wId : warehouseIds) {
+            var r = risks.rule(wId);
+            if (r != null) map.put(wId, r.expiryWarningDays());
+        }
+        return map;
+    }
+
+    private Map<UUID, List<RiskAlert>> batchActiveAlerts(List<UUID> warehouseIds) {
+        Map<UUID, List<RiskAlert>> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        var batched =
+                alerts.findByWarehouseIdInAndStatusNotOrderByUpdatedAtDesc(warehouseIds, "RESOLVED");
+        if (batched != null) {
+            for (var a : batched) {
+                if (a.getMessage() == null || !a.getMessage().startsWith("[GIẢ LẬP] ")) {
+                    map.computeIfAbsent(a.getWarehouseId(), k -> new ArrayList<>()).add(a);
+                }
+            }
+        }
+        return map;
+    }
+
+    private Map<UUID, Long> batchDraftCounts(List<UUID> warehouseIds) {
+        Map<UUID, Long> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        var grouped =
+                documents.countByWarehouseIdInAndStatusGrouped(
+                        warehouseIds, WarehouseDocument.Status.DRAFT);
+        if (grouped != null) {
+            for (Object[] row : grouped) {
+                if (row[0] instanceof UUID id && row[1] instanceof Number count) {
+                    map.put(id, count.longValue());
+                }
+            }
+        }
+        return map;
+    }
+
+    private Map<UUID, Long> batchInTransitCounts(List<UUID> warehouseIds) {
+        Map<UUID, Long> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        var grouped =
+                documents.countByTargetWarehouseIdInAndTypeAndStatusGrouped(
+                        warehouseIds,
+                        WarehouseDocument.Type.TRANSFER,
+                        WarehouseDocument.Status.IN_TRANSIT);
+        if (grouped != null) {
+            for (Object[] row : grouped) {
+                if (row[0] instanceof UUID id && row[1] instanceof Number count) {
+                    map.put(id, count.longValue());
+                }
+            }
+        }
+        return map;
+    }
+
+    private Map<UUID, SensorSnapshot> batchSensors(List<UUID> warehouseIds, Instant now) {
+        Map<UUID, SensorSnapshot> map = new HashMap<>();
+        if (warehouseIds.isEmpty()) return map;
+        if (sensorDevices != null && sensorReadings != null) {
+            var activeDevices =
+                    sensorDevices.findByWarehouseIdInAndActiveTrueOrderByCreatedAtAsc(warehouseIds);
+            Map<UUID, List<WarehouseSensorDevice>> devicesByWh = new HashMap<>();
+            for (var d : activeDevices) {
+                devicesByWh.computeIfAbsent(d.getWarehouseId(), k -> new ArrayList<>()).add(d);
+            }
+            Map<UUID, Integer> gapByWh = new HashMap<>();
+            if (monitoringSettings != null) {
+                for (var s : monitoringSettings.findAllById(warehouseIds)) {
+                    gapByWh.put(s.getWarehouseId(), s.getMaxGapSeconds());
+                }
+            }
+            Map<UUID, WarehouseSensorReading> latestByDevice = new HashMap<>();
+            if (!activeDevices.isEmpty()) {
+                var deviceIds = activeDevices.stream().map(WarehouseSensorDevice::getId).toList();
+                sensorReadings.findLatestForDevices(deviceIds).stream()
+                        .sorted(
+                                Comparator.comparing(WarehouseSensorReading::getRecordedAt)
+                                        .thenComparing(WarehouseSensorReading::getReceivedAt)
+                                        .reversed())
+                        .forEach(r -> latestByDevice.putIfAbsent(r.getDeviceId(), r));
+            }
+            for (UUID wId : warehouseIds) {
+                var devs = devicesByWh.getOrDefault(wId, List.of());
+                int gap = gapByWh.getOrDefault(wId, 120);
+                List<ReadingView> views = new ArrayList<>();
+                for (var d : devs) {
+                    var r = latestByDevice.get(d.getId());
+                    if (r != null) {
+                        views.add(WarehouseMonitoringService.readingView(r, d, gap, now));
+                    }
+                }
+                int online = (int) views.stream().filter(ReadingView::fresh).count();
+                ReadingView primary =
+                        views.stream()
+                                .filter(ReadingView::fresh)
+                                .findFirst()
+                                .orElse(views.isEmpty() ? null : views.getFirst());
+                map.put(wId, new SensorSnapshot(devs.size(), online, primary));
+            }
+            return map;
+        }
+        for (UUID wId : warehouseIds) {
+            var activeDevices =
+                    monitoring.devices(wId).stream().filter(DeviceView::active).toList();
+            var latestReadings = monitoring.latest(wId);
+            int sensorOnline = (int) latestReadings.stream().filter(ReadingView::fresh).count();
+            ReadingView primaryReading =
+                    latestReadings.stream()
+                            .filter(ReadingView::fresh)
+                            .findFirst()
+                            .orElse(latestReadings.isEmpty() ? null : latestReadings.getFirst());
+            map.put(wId, new SensorSnapshot(activeDevices.size(), sensorOnline, primaryReading));
+        }
+        return map;
     }
 
     private String safe(String s) {

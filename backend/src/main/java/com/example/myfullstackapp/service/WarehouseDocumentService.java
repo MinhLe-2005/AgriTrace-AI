@@ -47,9 +47,13 @@ public class WarehouseDocumentService {
             throw new IllegalArgumentException("Transfer destination is required");
         if (type != Type.OUTBOUND && input.reservationId() != null)
             throw new IllegalArgumentException("Reservations are only used for outbound");
-        if ((type == Type.COUNT || type == Type.ADJUSTMENT)
+        if ((type == Type.COUNT
+                        || type == Type.ADJUSTMENT
+                        || type == Type.RETURN_IN
+                        || type == Type.DISPOSAL)
                 && (input.note() == null || input.note().isBlank()))
-            throw new IllegalArgumentException("Count and adjustment require a reason");
+            throw new IllegalArgumentException(
+                    "Count, adjustment, return-in and disposal require a reason");
         var document = new WarehouseDocument();
         document.setWarehouseId(warehouseId);
         document.setTargetWarehouseId(input.targetWarehouseId());
@@ -66,23 +70,28 @@ public class WarehouseDocumentService {
             if (type == Type.TRANSFER && Boolean.TRUE.equals(input.inTransit())
                     && !warehouseId.equals(input.targetWarehouseId())) {
                 document.setHandoverShipment(shipmentForHandover(document, input.shipmentCode()));
+            } else if (type == Type.RETURN_IN) {
+                document.setHandoverShipment(requireShipment(input.shipmentCode().trim()));
             } else if (type != Type.INBOUND) {
-                throw new ConflictException("Chỉ phiếu nhập và chuyển kho có vận chuyển mới được gắn chuyến.");
+                throw new ConflictException(
+                        "Chỉ phiếu nhập, hoàn nhập và chuyển kho có vận chuyển mới được gắn chuyến.");
             }
         }
         Set<String> keys = new HashSet<>();
         for (var inputLine : input.lines()) {
             boolean count = type == Type.COUNT || type == Type.ADJUSTMENT;
+            boolean allowExpiredOrHeld = count || type == Type.RETURN_IN || type == Type.DISPOSAL;
+            boolean requireActiveLocation = !count && type != Type.DISPOSAL;
             if (!count && inputLine.quantityKg().signum() <= 0)
                 throw new IllegalArgumentException("Movement quantity must be positive");
-            inventory.location(warehouseId, inputLine.locationId(), !count);
+            inventory.location(warehouseId, inputLine.locationId(), requireActiveLocation);
             var lot =
-                    count
+                    allowExpiredOrHeld
                             ? countLot(warehouseId, inputLine.locationId(), inputLine.lotId())
                             : lots.get(inputLine.lotId());
             if (!keys.add(key(inputLine.locationId(), lot.id())))
                 throw new IllegalArgumentException("Duplicate lot/location line");
-            if (!count) requireEligible(lot);
+            if (!allowExpiredOrHeld) requireEligible(lot);
             if (type == Type.TRANSFER) {
                 if (inputLine.targetLocationId() == null)
                     throw new IllegalArgumentException("Destination location is required");
@@ -162,6 +171,7 @@ public class WarehouseDocumentService {
         Type type = document.getType();
         if (type != Type.COUNT
                 && type != Type.ADJUSTMENT
+                && type != Type.DISPOSAL
                 && !inventory.requireWarehouse(warehouseId).isActive())
             throw new ConflictException("Warehouse is inactive");
         Map<String, LotSummary> lotData = new HashMap<>();
@@ -172,7 +182,7 @@ public class WarehouseDocumentService {
                         .distinct()
                         .sorted()
                         .toList()) {
-            if (type != Type.COUNT && type != Type.ADJUSTMENT) {
+            if (type == Type.INBOUND || type == Type.OUTBOUND || type == Type.TRANSFER) {
                 lotData.put(
                         lotId, type == Type.INBOUND ? lots.lockForReceipt(lotId) : lots.get(lotId));
             }
@@ -300,6 +310,48 @@ public class WarehouseDocumentService {
                                 null);
                     }
                 }
+                case RETURN_IN -> {
+                    lot = countLot(warehouseId, line.getLocationId(), line.getLotId());
+                    lotData.putIfAbsent(line.getLotId(), lot);
+                    var returnedBalance =
+                            inventory.change(
+                                    warehouseId,
+                                    line.getLocationId(),
+                                    lot,
+                                    quantity,
+                                    id,
+                                    "RETURN_IN",
+                                    actor,
+                                    null);
+                    // Returned goods MUST pass KCS before becoming allocatable to customer orders.
+                    if (!returnedBalance.isHeld()) {
+                        returnedBalance.setHeld(true);
+                        balances.saveAndFlush(returnedBalance);
+                    }
+                    var inspection = new QualityInspection();
+                    inspection.setWarehouseId(warehouseId);
+                    inspection.setBalanceId(returnedBalance.getId());
+                    inspection.setHeld(true);
+                    inspection.setNote(
+                            "Hoàn nhập giao thất bại/trả hàng (RETURN_IN) — tự động giữ chờ kiểm"
+                                    + " định KCS: "
+                                    + document.getNote());
+                    inspection.setActor(actor);
+                    inspections.save(inspection);
+                }
+                case DISPOSAL -> {
+                    lot = countLot(warehouseId, line.getLocationId(), line.getLotId());
+                    lotData.putIfAbsent(line.getLotId(), lot);
+                    inventory.change(
+                            warehouseId,
+                            line.getLocationId(),
+                            lot,
+                            quantity.negate(),
+                            id,
+                            "DISPOSAL",
+                            actor,
+                            null);
+                }
             }
         }
         if (document.getReservationId() != null) {
@@ -357,7 +409,11 @@ public class WarehouseDocumentService {
                     }
                     if (eventPublisher != null)
                         eventPublisher.publishEvent(new WarehouseLotInboundEvent(warehouseName, actor, lotCodes, fullyReceived));
-                } else if (eventPublisher != null && (type == Type.OUTBOUND || type == Type.TRANSFER)) {
+                } else if (eventPublisher != null
+                        && (type == Type.OUTBOUND
+                                || type == Type.TRANSFER
+                                || type == Type.RETURN_IN
+                                || type == Type.DISPOSAL)) {
                     String targetName = type == Type.TRANSFER && document.getTargetWarehouseId() != null
                             ? inventory.requireWarehouse(document.getTargetWarehouseId()).getName()
                             : null;

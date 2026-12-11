@@ -19,6 +19,8 @@ public interface StorageLocationRepository extends JpaRepository<StorageLocation
 
     List<StorageLocation> findByWarehouseIdOrderByCodeAsc(UUID warehouseId);
 
+    List<StorageLocation> findByWarehouseIdInOrderByCodeAsc(Collection<UUID> warehouseIds);
+
     List<StorageLocation> findByWarehouseIdAndZoneIdOrderByCodeAsc(UUID warehouseId, UUID zoneId);
 
     Optional<StorageLocation> findByIdAndWarehouseId(UUID id, UUID warehouseId);

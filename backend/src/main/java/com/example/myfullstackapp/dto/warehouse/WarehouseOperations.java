@@ -309,7 +309,39 @@ public final class WarehouseOperations {
             long openAlerts,
             long draftDocuments,
             LocalDate from,
-            LocalDate to) {}
+            LocalDate to,
+            BigDecimal returnedKg,
+            BigDecimal disposedKg) {
+        public Dashboard(
+                BigDecimal onHandKg,
+                BigDecimal reservedKg,
+                BigDecimal availableKg,
+                BigDecimal inboundKg,
+                BigDecimal outboundKg,
+                BigDecimal capacityKg,
+                long heldBalances,
+                long expiringBalances,
+                long openAlerts,
+                long draftDocuments,
+                LocalDate from,
+                LocalDate to) {
+            this(
+                    onHandKg,
+                    reservedKg,
+                    availableKg,
+                    inboundKg,
+                    outboundKg,
+                    capacityKg,
+                    heldBalances,
+                    expiringBalances,
+                    openAlerts,
+                    draftDocuments,
+                    from,
+                    to,
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO);
+        }
+    }
 
     public record LotSummary(
             String id,

@@ -7,6 +7,7 @@ import com.example.myfullstackapp.repository.*;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +28,9 @@ public class WarehouseTelemetryService {
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
+    @Autowired(required = false)
+    private WarehouseAdvisoryLockService advisoryLocks;
+
     @Transactional
     public ReadingView ingest(TelemetryInput input) {
         var credentials =
@@ -38,7 +42,9 @@ public class WarehouseTelemetryService {
                 supplied.getBytes(StandardCharsets.US_ASCII)))
             throw new WarehouseSensorAuthenticationException();
         UUID warehouseId = credentials.getWarehouseId();
-        inventory.lock(warehouseId, null);
+        if (advisoryLocks != null) {
+            advisoryLocks.lockTransaction("wh_telemetry_device", input.deviceId());
+        }
         var device =
                 devices.findByIdAndWarehouseId(input.deviceId(), warehouseId)
                         .orElseThrow(WarehouseSensorAuthenticationException::new);
@@ -78,6 +84,7 @@ public class WarehouseTelemetryService {
         var reading = new WarehouseSensorReading();
         reading.setWarehouseId(warehouseId);
         reading.setDeviceId(device.getId());
+        reading.setZoneId(device.getZoneId());
         reading.setLocationId(device.getLocationId());
         reading.setMessageId(input.messageId());
         reading.setRecordedAt(recordedAt);

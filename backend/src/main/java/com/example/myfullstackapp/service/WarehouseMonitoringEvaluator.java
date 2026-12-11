@@ -7,6 +7,7 @@ import com.example.myfullstackapp.repository.*;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.data.domain.PageRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,9 +30,26 @@ public class WarehouseMonitoringEvaluator {
     private final WarehouseMonitoringAlerts alertOperations;
     private final Clock clock;
 
+    @Autowired(required = false)
+    private WarehouseZoneRepository zones;
+
+    @Autowired(required = false)
+    private StorageLocationRepository locations;
+
+    @Autowired(required = false)
+    private WarehouseAdvisoryLockService advisoryLocks;
+
+    void setZoneCollaborators(
+            WarehouseZoneRepository zones, StorageLocationRepository locations) {
+        this.zones = zones;
+        this.locations = locations;
+    }
+
     @Transactional
     public void evaluateWarehouse(UUID warehouseId) {
-        inventory.lock(warehouseId, null);
+        if (advisoryLocks != null && !advisoryLocks.tryLockTransaction("wh_monitor", warehouseId)) {
+            return;
+        }
         if (!inventory.requireWarehouse(warehouseId).isActive()) return;
         var now = clock.instant();
         int gap =
@@ -101,15 +119,29 @@ public class WarehouseMonitoringEvaluator {
                         .add(sample);
             }
         }
+        Map<UUID, WarehouseZone> activeZoneById = new HashMap<>();
+        if (zones != null) {
+            for (var z : zones.findByWarehouseIdOrderByCodeAsc(warehouseId)) {
+                if (z.isActive()) activeZoneById.put(z.getId(), z);
+            }
+        }
+        Map<UUID, UUID> locationZoneId = new HashMap<>();
+        if (locations != null) {
+            for (var loc : locations.findByWarehouseIdOrderByCodeAsc(warehouseId)) {
+                if (loc.getZone() != null) {
+                    locationZoneId.put(loc.getId(), loc.getZone().getId());
+                }
+            }
+        }
         for (var rule : definitions) {
             if (rule.getKind() == RuleKind.NEAR_EXPIRY_HIGH_STOCK
                     || rule.getKind() == RuleKind.SHELF_LIFE_LOW_HIGH_STOCK) {
-                evaluateStock(warehouseId, rule);
+                evaluateStock(warehouseId, rule, locationZoneId);
                 continue;
             }
             for (var device : active) {
-                if (rule.getLocationId() != null
-                        && !rule.getLocationId().equals(device.getLocationId())) continue;
+                UUID deviceZoneId = effectiveZoneId(device, locationZoneId);
+                if (!ruleAppliesToDevice(rule, device, deviceZoneId)) continue;
                 var samples = history.getOrDefault(device.getId(), List.of());
                 if (samples.isEmpty()
                         || samples.getLast().getRecordedAt().isBefore(now.minusSeconds(gap)))
@@ -152,6 +184,163 @@ public class WarehouseMonitoringEvaluator {
                             "Số đo đã ổn định trong khoảng phục hồi của quy tắc");
             }
         }
+        evaluateZoneDefaultThresholds(
+                warehouseId, active, definitions, latestByDevice, activeZoneById, locationZoneId, gap, now);
+    }
+
+    private UUID effectiveZoneId(WarehouseSensorDevice device, Map<UUID, UUID> locationZoneId) {
+        if (device.getZoneId() != null) return device.getZoneId();
+        if (device.getLocationId() != null) return locationZoneId.get(device.getLocationId());
+        return null;
+    }
+
+    private boolean ruleAppliesToDevice(
+            WarehouseMonitoringRule rule, WarehouseSensorDevice device, UUID deviceZoneId) {
+        if (rule.getLocationId() != null) {
+            return rule.getLocationId().equals(device.getLocationId());
+        }
+        if (rule.getZoneId() != null) {
+            return rule.getZoneId().equals(deviceZoneId);
+        }
+        return true;
+    }
+
+    /**
+     * Enforce each active zone's temperature/humidity band automatically whenever a device belongs
+     * to that zone (directly or through its rack) and no explicit rule covers that metric yet.
+     */
+    private void evaluateZoneDefaultThresholds(
+            UUID warehouseId,
+            List<WarehouseSensorDevice> activeDevices,
+            List<WarehouseMonitoringRule> activeRules,
+            Map<UUID, WarehouseSensorReading> latestByDevice,
+            Map<UUID, WarehouseZone> activeZoneById,
+            Map<UUID, UUID> locationZoneId,
+            int gap,
+            Instant now) {
+        if (activeZoneById.isEmpty() || activeDevices.isEmpty()) return;
+        for (var device : activeDevices) {
+            UUID zoneId = effectiveZoneId(device, locationZoneId);
+            if (zoneId == null) continue;
+            WarehouseZone zone = activeZoneById.get(zoneId);
+            if (zone == null) continue;
+            var latest = latestByDevice.get(device.getId());
+            boolean fresh =
+                    latest != null
+                            && !latest.getRecordedAt().isBefore(now.minusSeconds(gap))
+                            && !latest.getRecordedAt().isAfter(now);
+            if (!fresh) continue;
+
+            evaluateZoneMetric(
+                    warehouseId,
+                    device,
+                    zone,
+                    activeRules,
+                    RuleKind.TEMPERATURE_HIGH,
+                    latest.getTemperature().compareTo(zone.getTempMaxC()) > 0,
+                    latest.getTemperature(),
+                    zone.getTempMaxC(),
+                    true);
+            evaluateZoneMetric(
+                    warehouseId,
+                    device,
+                    zone,
+                    activeRules,
+                    RuleKind.TEMPERATURE_LOW,
+                    latest.getTemperature().compareTo(zone.getTempMinC()) < 0,
+                    latest.getTemperature(),
+                    zone.getTempMinC(),
+                    true);
+            evaluateZoneMetric(
+                    warehouseId,
+                    device,
+                    zone,
+                    activeRules,
+                    RuleKind.HUMIDITY_HIGH,
+                    latest.getHumidity().compareTo(zone.getHumidityMax()) > 0,
+                    latest.getHumidity(),
+                    zone.getHumidityMax(),
+                    false);
+            evaluateZoneMetric(
+                    warehouseId,
+                    device,
+                    zone,
+                    activeRules,
+                    RuleKind.HUMIDITY_LOW,
+                    latest.getHumidity().compareTo(zone.getHumidityMin()) < 0,
+                    latest.getHumidity(),
+                    zone.getHumidityMin(),
+                    false);
+        }
+    }
+
+    private void evaluateZoneMetric(
+            UUID warehouseId,
+            WarehouseSensorDevice device,
+            WarehouseZone zone,
+            List<WarehouseMonitoringRule> activeRules,
+            RuleKind kind,
+            boolean violated,
+            BigDecimal actual,
+            BigDecimal bound,
+            boolean temperature) {
+        String fingerprint = "ZONE:" + zone.getId() + ":" + kind.name() + ":DEVICE:" + device.getId();
+        boolean coveredByExplicitRule =
+                activeRules.stream()
+                        .anyMatch(
+                                r ->
+                                        r.getKind() == kind
+                                                && ruleAppliesToDevice(r, device, zone.getId()));
+        if (coveredByExplicitRule) {
+            alertOperations.resolveFingerprint(
+                    warehouseId, fingerprint, "Đã có quy tắc giám sát riêng thay thế ngưỡng khu vực");
+            return;
+        }
+        if (violated) {
+            boolean criticalColdZone =
+                    temperature
+                            && ("FROZEN".equalsIgnoreCase(zone.getZoneType())
+                                    || "CHILLED".equalsIgnoreCase(zone.getZoneType())
+                                    || actual.subtract(bound).abs().compareTo(new BigDecimal("2.0"))
+                                            > 0);
+            String severity = criticalColdZone ? "CRITICAL" : "HIGH";
+            String unit = temperature ? " °C" : " %";
+            String metricLabel =
+                    switch (kind) {
+                        case TEMPERATURE_HIGH -> "Nhiệt độ vượt ngưỡng khu " + zone.getCode();
+                        case TEMPERATURE_LOW -> "Nhiệt độ thấp dưới ngưỡng khu " + zone.getCode();
+                        case HUMIDITY_HIGH -> "Độ ẩm vượt ngưỡng khu " + zone.getCode();
+                        case HUMIDITY_LOW -> "Độ ẩm thấp dưới ngưỡng khu " + zone.getCode();
+                        default -> "Vượt ngưỡng khu " + zone.getCode();
+                    };
+            String message =
+                    (device.isSimulated() ? "[GIẢ LẬP] " : "")
+                            + metricLabel
+                            + " · "
+                            + device.getName()
+                            + ": "
+                            + plain(actual)
+                            + unit
+                            + " (ngưỡng khu "
+                            + plain(bound)
+                            + unit
+                            + "). Cần kiểm tra chuỗi lạnh ngay.";
+            alertOperations.raise(
+                    warehouseId,
+                    fingerprint,
+                    kind.name(),
+                    severity,
+                    message,
+                    device.getLocationId(),
+                    null,
+                    device.getId(),
+                    null);
+        } else {
+            alertOperations.resolveFingerprint(
+                    warehouseId,
+                    fingerprint,
+                    "Số đo đã quay về trong dải chuẩn của khu " + zone.getCode());
+        }
     }
 
     private boolean continuous(
@@ -188,7 +377,8 @@ public class WarehouseMonitoringEvaluator {
         };
     }
 
-    private void evaluateStock(UUID warehouseId, WarehouseMonitoringRule rule) {
+    private void evaluateStock(
+            UUID warehouseId, WarehouseMonitoringRule rule, Map<UUID, UUID> locationZoneId) {
         Map<String, BigDecimal> quantity = new HashMap<>();
         Map<String, LocalDate> expiry = new HashMap<>();
         Map<String, String> codes = new HashMap<>();
@@ -196,6 +386,8 @@ public class WarehouseMonitoringEvaluator {
                 balances.findByWarehouseIdOrderByExpiryDateAscLotIdAscLocationIdAsc(warehouseId)) {
             if (rule.getLocationId() != null && !rule.getLocationId().equals(b.getLocationId()))
                 continue;
+            if (rule.getZoneId() != null
+                    && !rule.getZoneId().equals(locationZoneId.get(b.getLocationId()))) continue;
             quantity.merge(b.getLotId(), b.getQuantityKg(), BigDecimal::add);
             expiry.merge(b.getLotId(), b.getExpiryDate(), (a, c) -> a.isBefore(c) ? a : c);
             codes.put(b.getLotId(), b.getLotCode());

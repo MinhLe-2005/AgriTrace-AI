@@ -74,10 +74,13 @@ class WarehouseNetworkServiceTest {
                         .build();
 
         when(warehouses.findAll(any(Sort.class))).thenReturn(List.of(south, highland));
-        when(zones.findByWarehouseIdOrderByCodeAsc(any())).thenReturn(List.of());
-        when(locations.findByWarehouseIdOrderByCodeAsc(any())).thenReturn(List.of());
+        when(zones.findByWarehouseIdInOrderByCodeAsc(any())).thenReturn(List.of());
+        when(locations.findByWarehouseIdInOrderByCodeAsc(any())).thenReturn(List.of());
         when(risks.rule(any())).thenReturn(new RuleInput(3, 14, BigDecimal.TEN));
-        when(alerts.findByWarehouseIdAndStatusNotOrderByUpdatedAtDesc(any(), eq("RESOLVED")))
+        when(alerts.findByWarehouseIdInAndStatusNotOrderByUpdatedAtDesc(any(), eq("RESOLVED")))
+                .thenReturn(List.of());
+        when(documents.countByWarehouseIdInAndStatusGrouped(any(), any())).thenReturn(List.of());
+        when(documents.countByTargetWarehouseIdInAndTypeAndStatusGrouped(any(), any(), any()))
                 .thenReturn(List.of());
         when(monitoring.devices(any())).thenReturn(List.of());
         when(monitoring.latest(any())).thenReturn(List.of());
@@ -145,7 +148,7 @@ class WarehouseNetworkServiceTest {
                         .build();
 
         when(warehouses.findAll(any(Sort.class))).thenReturn(List.of(south));
-        when(locations.findByWarehouseIdOrderByCodeAsc(south.getId())).thenReturn(List.of(rack));
+        when(locations.findByWarehouseIdInOrderByCodeAsc(any())).thenReturn(List.of(rack));
 
         BalanceView balance =
                 new BalanceView(

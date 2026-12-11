@@ -70,10 +70,14 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
             select 'SHIPMENT_NO_HANDOVER', s.shipment_code
             from agri_shipments s
             where s.status in ('IN_TRANSIT','DELIVERED','RECEIVED')
+              and (s.origin_warehouse_id=:warehouseId or s.origin_warehouse_id is null)
               and exists (
                   select 1 from agri_orders o join wh_reservations r on r.order_id=o.id
-                  where o.shipment_code=s.shipment_code and r.warehouse_id=:warehouseId
+                  where r.warehouse_id=:warehouseId
                     and r.status in ('ACTIVE', 'CONSUMED')
+                    and (o.shipment_code=s.shipment_code
+                         or (s.order_codes is not null
+                             and o.order_code = any(string_to_array(replace(s.order_codes, ' ', ''), ','))))
                     and not exists (
                         select 1 from wh_reservations related join wh_documents d on d.reservation_id=related.id
                         where related.order_id=o.id and d.warehouse_id=r.warehouse_id
@@ -125,4 +129,20 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
 
     long countByWarehouseIdAndStatusAndCreatedAtBefore(
             UUID warehouseId, WarehouseDocument.Status status, java.time.Instant cutoff);
+
+    @Query(
+            "select d.warehouseId, count(d) from WarehouseDocument d where d.warehouseId in"
+                    + " :warehouseIds and d.status = :status group by d.warehouseId")
+    List<Object[]> countByWarehouseIdInAndStatusGrouped(
+            @Param("warehouseIds") Collection<UUID> warehouseIds,
+            @Param("status") WarehouseDocument.Status status);
+
+    @Query(
+            "select d.targetWarehouseId, count(d) from WarehouseDocument d where"
+                    + " d.targetWarehouseId in :warehouseIds and d.type = :type and d.status ="
+                    + " :status group by d.targetWarehouseId")
+    List<Object[]> countByTargetWarehouseIdInAndTypeAndStatusGrouped(
+            @Param("warehouseIds") Collection<UUID> warehouseIds,
+            @Param("type") WarehouseDocument.Type type,
+            @Param("status") WarehouseDocument.Status status);
 }

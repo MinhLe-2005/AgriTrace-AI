@@ -83,9 +83,8 @@ public class WarehouseZoneService {
         }
         String type = normalizeType(req.zoneType());
         validateRanges(req.tempMinC(), req.tempMaxC(), req.humidityMin(), req.humidityMax());
-        if (req.capacityTons() != null
-                && req.capacityTons().compareTo(warehouse.getCapacityTons()) > 0) {
-            throw new ConflictException("Sức chứa khu vực không được vượt tổng sức chứa kho");
+        if (req.capacityTons() != null) {
+            validateWarehouseZoneCapacity(warehouse, req.capacityTons(), null);
         }
 
         WarehouseZone zone =
@@ -128,9 +127,20 @@ public class WarehouseZoneService {
         }
         String type = normalizeType(req.zoneType());
         validateRanges(req.tempMinC(), req.tempMaxC(), req.humidityMin(), req.humidityMax());
-        if (req.capacityTons() != null
-                && req.capacityTons().compareTo(warehouse.getCapacityTons()) > 0) {
-            throw new ConflictException("Sức chứa khu vực không được vượt tổng sức chứa kho");
+        if (req.capacityTons() != null) {
+            if (zone.isActive()) {
+                validateWarehouseZoneCapacity(warehouse, req.capacityTons(), zoneId);
+            } else if (req.capacityTons().compareTo(warehouse.getCapacityTons()) > 0) {
+                throw new ConflictException("Sức chứa khu vực không được vượt tổng sức chứa kho");
+            }
+            BigDecimal allocatedRacks =
+                    locations.sumCapacityTonsByWarehouseIdAndZoneId(warehouseId, zoneId);
+            if (allocatedRacks != null && req.capacityTons().compareTo(allocatedRacks) < 0) {
+                throw new ConflictException(
+                        "Không thể giảm sức chứa khu vực thấp hơn tổng sức chứa các kệ hiện có ("
+                                + allocatedRacks.stripTrailingZeros().toPlainString()
+                                + " tấn)");
+            }
         }
         zone.setCode(code);
         zone.setName(req.name().trim());
@@ -163,6 +173,9 @@ public class WarehouseZoneService {
                         .orElseThrow(() -> new ResourceNotFoundException("Zone not found"));
         if (active && !warehouse.isActive()) {
             throw new ConflictException("Warehouse is inactive");
+        }
+        if (active && !zone.isActive() && zone.getCapacityTons() != null) {
+            validateWarehouseZoneCapacity(warehouse, zone.getCapacityTons(), zoneId);
         }
         if (!active) {
             var zoneLocations =
@@ -235,6 +248,28 @@ public class WarehouseZoneService {
                 occupancy,
                 z.getCreatedAt(),
                 z.getUpdatedAt());
+    }
+
+    private void validateWarehouseZoneCapacity(
+            Warehouse warehouse, BigDecimal requestedCapacity, UUID excludeZoneId) {
+        if (requestedCapacity.compareTo(warehouse.getCapacityTons()) > 0) {
+            throw new ConflictException("Sức chứa khu vực không được vượt tổng sức chứa kho");
+        }
+        BigDecimal otherZones =
+                excludeZoneId == null
+                        ? zones.sumActiveCapacityTonsByWarehouseId(warehouse.getId())
+                        : zones.sumActiveCapacityTonsByWarehouseIdExcluding(
+                                warehouse.getId(), excludeZoneId);
+        BigDecimal totalZones =
+                (otherZones == null ? BigDecimal.ZERO : otherZones).add(requestedCapacity);
+        if (totalZones.compareTo(warehouse.getCapacityTons()) > 0) {
+            throw new ConflictException(
+                    "Tổng sức chứa các khu vực hoạt động ("
+                            + totalZones.stripTrailingZeros().toPlainString()
+                            + " tấn) vượt tổng sức chứa kho ("
+                            + warehouse.getCapacityTons().stripTrailingZeros().toPlainString()
+                            + " tấn)");
+        }
     }
 
     private String normalizeCode(String code) {

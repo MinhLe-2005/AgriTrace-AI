@@ -64,6 +64,8 @@ public class WarehouseDashboardService {
                         .count(),
                 documents.countByWarehouseIdAndStatus(id, WarehouseDocument.Status.DRAFT),
                 from,
-                to);
+                to,
+                movements.sumDelta(id, "RETURN_IN", start, end),
+                movements.sumDelta(id, "DISPOSAL", start, end).abs());
     }
 }

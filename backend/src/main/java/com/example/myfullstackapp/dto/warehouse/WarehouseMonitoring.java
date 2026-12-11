@@ -1,5 +1,7 @@
 package com.example.myfullstackapp.dto.warehouse;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
@@ -30,7 +32,14 @@ public final class WarehouseMonitoring {
             boolean telegramConfigured) {}
 
     public record DeviceInput(
-            @NotBlank @Size(max = 100) String name, UUID locationId, boolean simulated) {}
+            @NotBlank @Size(max = 100) String name,
+            UUID locationId,
+            boolean simulated,
+            UUID zoneId) {
+        public DeviceInput(String name, UUID locationId, boolean simulated) {
+            this(name, locationId, simulated, null);
+        }
+    }
 
     public record DeviceView(
             UUID id,
@@ -41,10 +50,35 @@ public final class WarehouseMonitoring {
             boolean simulated,
             Instant createdAt,
             Instant latestRecordedAt,
-            Instant lastReceivedAt) {}
+            Instant lastReceivedAt,
+            UUID zoneId) {
+        public DeviceView(
+                UUID id,
+                UUID warehouseId,
+                UUID locationId,
+                String name,
+                boolean active,
+                boolean simulated,
+                Instant createdAt,
+                Instant latestRecordedAt,
+                Instant lastReceivedAt) {
+            this(
+                    id,
+                    warehouseId,
+                    locationId,
+                    name,
+                    active,
+                    simulated,
+                    createdAt,
+                    latestRecordedAt,
+                    lastReceivedAt,
+                    null);
+        }
+    }
 
     public record DeviceSecret(DeviceView device, String deviceKey) {}
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record RuleInput(
             @NotBlank @Size(max = 100) String name,
             @NotNull RuleKind kind,
@@ -54,7 +88,31 @@ public final class WarehouseMonitoring {
             @Min(0) @Max(1440) int recoveryMinutes,
             @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal minQuantityKg,
             @NotBlank @Pattern(regexp = "MEDIUM|HIGH|CRITICAL") String severity,
-            boolean enabled) {}
+            boolean enabled,
+            UUID zoneId) {
+        public RuleInput(
+                String name,
+                RuleKind kind,
+                UUID locationId,
+                BigDecimal threshold,
+                int durationMinutes,
+                int recoveryMinutes,
+                BigDecimal minQuantityKg,
+                String severity,
+                boolean enabled) {
+            this(
+                    name,
+                    kind,
+                    locationId,
+                    threshold,
+                    durationMinutes,
+                    recoveryMinutes,
+                    minQuantityKg,
+                    severity,
+                    enabled,
+                    null);
+        }
+    }
 
     public record RuleView(
             UUID id,
@@ -68,7 +126,37 @@ public final class WarehouseMonitoring {
             String severity,
             boolean enabled,
             String updatedBy,
-            Instant updatedAt) {}
+            Instant updatedAt,
+            UUID zoneId) {
+        public RuleView(
+                UUID id,
+                String name,
+                RuleKind kind,
+                UUID locationId,
+                BigDecimal threshold,
+                int durationMinutes,
+                int recoveryMinutes,
+                BigDecimal minQuantityKg,
+                String severity,
+                boolean enabled,
+                String updatedBy,
+                Instant updatedAt) {
+            this(
+                    id,
+                    name,
+                    kind,
+                    locationId,
+                    threshold,
+                    durationMinutes,
+                    recoveryMinutes,
+                    minQuantityKg,
+                    severity,
+                    enabled,
+                    updatedBy,
+                    updatedAt,
+                    null);
+        }
+    }
 
     public record RuleRevisionView(
             UUID id, RuleInput definition, String actor, Instant createdAt) {}
@@ -94,7 +182,33 @@ public final class WarehouseMonitoring {
             BigDecimal temperature,
             BigDecimal humidity,
             boolean fresh,
-            boolean simulated) {}
+            boolean simulated,
+            UUID zoneId) {
+        public ReadingView(
+                UUID id,
+                UUID deviceId,
+                UUID locationId,
+                String deviceName,
+                Instant recordedAt,
+                Instant receivedAt,
+                BigDecimal temperature,
+                BigDecimal humidity,
+                boolean fresh,
+                boolean simulated) {
+            this(
+                    id,
+                    deviceId,
+                    locationId,
+                    deviceName,
+                    recordedAt,
+                    receivedAt,
+                    temperature,
+                    humidity,
+                    fresh,
+                    simulated,
+                    null);
+        }
+    }
 
     public record DeliveryView(
             UUID id,
