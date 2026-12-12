@@ -65,8 +65,8 @@ export function QuickBuyModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [completedOrderCode, setCompletedOrderCode] = useState<string | null>(null);
 
-  // Terms and condition agreement & In-Modal View Switch (prevents glitchy overlapping modals)
-  const [agreeTerms, setAgreeTerms] = useState(true);
+  // Terms and condition agreement & In-Modal View Switch (never pre-checked by default)
+  const [agreeTerms, setAgreeTerms] = useState(false);
   const [isViewingTerms, setIsViewingTerms] = useState(false);
 
   // payOS VietQR Modal state & 30-minute hold countdown
@@ -90,7 +90,7 @@ export function QuickBuyModal({
       setShowPayosQr(false);
       setPayosData(null);
       setHoldSecondsLeft(1800);
-      setAgreeTerms(true);
+      setAgreeTerms(false);
       setIsViewingTerms(false);
       setHasCopiedContent(false);
 
@@ -1531,25 +1531,30 @@ export function QuickBuyModal({
               </div>
 
               {/* ── ĐỒNG Ý ĐIỀU KHOẢN MUA HÀNG VÀ CHÍNH SÁCH BẢO QUẢN ── */}
-              <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/90 space-y-2">
+              <div
+                className={cn(
+                  "p-3.5 rounded-2xl border space-y-2 transition-colors",
+                  agreeTerms
+                    ? "bg-emerald-50/70 border-emerald-300"
+                    : "bg-amber-50/60 border-amber-300"
+                )}
+              >
                 <div className="flex items-start gap-2.5">
                   <input
                     type="checkbox"
                     id="agreeTermsCheckbox"
                     checked={agreeTerms}
                     onChange={(e) => setAgreeTerms(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500 cursor-pointer accent-emerald-700"
+                    className="mt-0.5 w-4 h-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500 cursor-pointer accent-emerald-700 shrink-0"
                   />
-                  <label htmlFor="agreeTermsCheckbox" className="text-xs text-gray-800 leading-snug cursor-pointer select-none">
+                  <div className="text-xs text-gray-800 leading-snug">
                     <span className="text-emerald-950 font-bold">
-                      Tôi đã đọc và đồng ý với{" "}
+                      <label htmlFor="agreeTermsCheckbox" className="cursor-pointer select-none">
+                        Tôi đã đọc và đồng ý với{" "}
+                      </label>
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setIsViewingTerms(true);
-                        }}
+                        onClick={() => setIsViewingTerms(true)}
                         className="underline underline-offset-2 decoration-emerald-700 font-extrabold text-emerald-800 hover:text-emerald-950 cursor-pointer transition-colors"
                       >
                         Điều khoản dịch vụ
@@ -1557,32 +1562,31 @@ export function QuickBuyModal({
                       &{" "}
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setIsViewingTerms(true);
-                        }}
+                        onClick={() => setIsViewingTerms(true)}
                         className="underline underline-offset-2 decoration-emerald-700 font-extrabold text-emerald-800 hover:text-emerald-950 cursor-pointer transition-colors"
                       >
                         Chính sách bảo quản nông sản
                       </button>{" "}
-                      của AgriTrace AI.
+                      <label htmlFor="agreeTermsCheckbox" className="cursor-pointer select-none">
+                        của AgriTrace AI.
+                      </label>
                     </span>
                     <span className="block text-[11px] text-gray-600 mt-1">
                       Cam kết chuỗi cung ứng khép kín, đổi trả 1-đổi-1 miễn phí trong 24H nếu nông sản dập nát, hỏng hóc hoặc không đúng chuẩn kiểm định.{" "}
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setIsViewingTerms(true);
-                        }}
+                        onClick={() => setIsViewingTerms(true)}
                         className="text-emerald-700 hover:text-emerald-900 font-bold underline cursor-pointer inline-flex items-center gap-0.5"
                       >
                         [Xem chi tiết điều khoản]
                       </button>
                     </span>
-                  </label>
+                    {!agreeTerms && (
+                      <span className="block text-[11px] font-semibold text-amber-800 mt-1">
+                        * Vui lòng tích chọn đồng ý điều khoản bên trên để kích hoạt nút Xác nhận đặt hàng.
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center justify-between text-[10px] text-emerald-800 font-semibold bg-emerald-100/70 px-2.5 py-1 rounded-lg">
                   <div className="flex items-center gap-1.5">
