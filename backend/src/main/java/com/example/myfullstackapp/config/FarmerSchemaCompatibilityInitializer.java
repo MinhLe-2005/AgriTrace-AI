@@ -101,6 +101,9 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                             + "ON distributor_shipment_messages (lower(sender_email), client_message_id) "
                             + "WHERE client_message_id IS NOT NULL");
                     st.execute("ALTER TABLE IF EXISTS agri_reviews ALTER COLUMN comment TYPE TEXT");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_bin VARCHAR(16)");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_account_number VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_account_name VARCHAR(128)");
                     st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS owner_email VARCHAR(254)");
                     st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS min_tier VARCHAR(20) NOT NULL DEFAULT 'BRONZE'");
                     st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS max_discount BIGINT");

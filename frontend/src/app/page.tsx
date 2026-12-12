@@ -31,9 +31,12 @@ import { useEffect, useState, useRef } from "react";
 import {
   catalogService,
   ApiCategory,
+  ApiOrder,
   ApiProduct,
   ApiVoucher,
 } from "@/services/catalog.service";
+import { computePaymentRemainingSeconds, formatPaymentHoldClock } from "@/lib/payment-hold";
+import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
@@ -62,9 +65,12 @@ export default function HomePage() {
   const [quickQrInput, setQuickQrInput] = useState("AGRI-QR-XL-2026-08-DEMO");
 
   // Live data states loaded from Supabase
+  const { user } = useAuthStore();
   const [categories, setCategories] = useState<ApiCategory[]>([]);
   const [products, setProducts] = useState<ApiProduct[]>([]);
   const [vouchers, setVouchers] = useState<ApiVoucher[]>([]);
+  const [pendingOrders, setPendingOrders] = useState<ApiOrder[]>([]);
+  const [countdownTick, setCountdownTick] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
   const addItem = useCartStore((s) => s.addItem);
@@ -212,6 +218,43 @@ export default function HomePage() {
     loadSupabaseData();
   }, []);
 
+  useEffect(() => {
+    if (!user?.email) {
+      setPendingOrders([]);
+      return;
+    }
+    let mounted = true;
+    catalogService
+      .getOrders(user.email)
+      .then((list) => {
+        if (!mounted) return;
+        const unpaid = (list || []).filter(
+          (o) =>
+            (o.status || "").toUpperCase() === "PENDING_PAYMENT" &&
+            (o.paymentMethod || "").toUpperCase() === "PAYOS" &&
+            computePaymentRemainingSeconds(o.createdAt) > 0
+        );
+        setPendingOrders(unpaid);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [user?.email]);
+
+  useEffect(() => {
+    if (pendingOrders.length === 0) return;
+    const t = setInterval(() => setCountdownTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [pendingOrders.length]);
+
+  const activeUnpaidOrders = (() => {
+    void countdownTick;
+    return pendingOrders
+      .map((o) => ({ order: o, secondsLeft: computePaymentRemainingSeconds(o.createdAt) }))
+      .filter((entry) => entry.secondsLeft > 0);
+  })();
+
   function handleAddCart(p: ApiProduct, e?: React.MouseEvent) {
     if (e) e.stopPropagation();
     addItem(
@@ -276,6 +319,48 @@ export default function HomePage() {
           </div>
         </div>
       </div>
+
+      {/* ── Unpaid Order Reminder Banner (Homepage) ── */}
+      {activeUnpaidOrders.length > 0 && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
+          <div className="p-3 sm:p-3.5 rounded-2xl bg-amber-50 border border-amber-300 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                <Clock size={16} />
+              </div>
+              <div className="space-y-0.5">
+                <div className="font-bold text-amber-950 flex flex-wrap items-center gap-2">
+                  <span>
+                    Bạn có {activeUnpaidOrders.length} đơn hàng chưa thanh toán
+                  </span>
+                  <span className="font-mono font-black px-2 py-0.5 rounded-lg bg-amber-900 text-amber-100 text-[11px]">
+                    Còn {formatPaymentHoldClock(activeUnpaidOrders[0].secondsLeft)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-900/90">
+                  Đơn <strong>#{activeUnpaidOrders[0].order.orderCode}</strong> ·{" "}
+                  <strong>{(activeUnpaidOrders[0].order.total || 0).toLocaleString("vi-VN")} đ</strong> — Vui lòng thanh toán QR trước khi hết hạn giữ đơn.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                href={`/dashboard/customer?tab=orders&order=${encodeURIComponent(activeUnpaidOrders[0].order.orderCode)}&pay=1`}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
+              >
+                <QrCode size={14} />
+                <span>Thanh toán QR ngay →</span>
+              </Link>
+              <Link
+                href="/dashboard/customer?tab=orders"
+                className="px-3 py-2 rounded-xl bg-white hover:bg-amber-100 border border-amber-200 text-amber-900 font-semibold text-xs transition-colors"
+              >
+                Xem Đơn Mua
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Editorial Hero Section: Warm Alabaster Paper + Botanical Field Dossier ── */}
       <section className="relative overflow-hidden border-b border-[#E4DFD5] pt-8 pb-12 sm:pt-12 sm:pb-16">

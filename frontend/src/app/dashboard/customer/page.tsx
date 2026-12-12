@@ -274,6 +274,8 @@ function CustomerDashboardContent() {
 
   const tabParam = searchParams.get("tab");
   const orderParam = searchParams.get("order");
+  const payParam = searchParams.get("pay");
+  const autoOpenedPayOrderRef = useRef<string | null>(null);
 
   type TabType =
     | "orders"
@@ -600,11 +602,21 @@ function CustomerDashboardContent() {
       const match = orders.find((o) => o.id?.replace(/^#/, "").trim().toLowerCase() === cleanParam);
       if (match) {
         setSelectedOrder(match);
+        if (
+          payParam === "1" &&
+          match.status === "PENDING_PAYMENT" &&
+          !match.isHoldExpired &&
+          autoOpenedPayOrderRef.current !== match.id
+        ) {
+          autoOpenedPayOrderRef.current = match.id;
+          handleOpenPayOS(match.id);
+        }
       }
     } else if (tabParam === "messages") {
       setSelectedOrder(null);
     }
-  }, [tabParam, orderParam, orders]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabParam, orderParam, payParam, orders]);
 
   // Auto mark notifications as read when viewing the notifications tab
   useEffect(() => {
@@ -4382,7 +4394,21 @@ function CustomerDashboardContent() {
                     className={cn("w-48 h-48 object-contain rounded-xl", repayHoldSeconds <= 0 && "opacity-25 blur-[2px]")}
                   />
                 ) : (
-                  <div className="w-48 h-48 flex items-center justify-center text-xs text-gray-400">Đang tải QR...</div>
+                  <div className="w-52 py-6 px-3 flex flex-col items-center justify-center text-center gap-2.5 text-xs text-gray-600">
+                    <QrCode size={32} className="text-emerald-700" />
+                    <span>Bấm nút bên dưới để mở trang thanh toán QR PayOS chính thức cho đơn này.</span>
+                    {payosData.checkoutUrl && (
+                      <a
+                        href={payosData.checkoutUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                      >
+                        <ExternalLink size={13} />
+                        <span>Mở Mã QR PayOS ↗</span>
+                      </a>
+                    )}
+                  </div>
                 )}
                 {repayHoldSeconds <= 0 && (
                   <div className="absolute inset-0 flex items-center justify-center bg-white/75 p-3">
@@ -4399,14 +4425,18 @@ function CustomerDashboardContent() {
             </div>
 
             <div className="space-y-1.5 text-xs bg-gray-50 rounded-2xl p-3 border border-gray-100 text-gray-600">
-              <div className="flex justify-between">
-                <span className="text-gray-400">Ngân hàng:</span>
-                <span className="font-semibold text-gray-900">{payosData.bankName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-400">Số tài khoản:</span>
-                <span className="font-mono font-bold text-gray-900">{payosData.accountNumber}</span>
-              </div>
+              {payosData.bankName && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Ngân hàng:</span>
+                  <span className="font-semibold text-gray-900">{payosData.bankName}</span>
+                </div>
+              )}
+              {payosData.accountNumber && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Số tài khoản:</span>
+                  <span className="font-mono font-bold text-gray-900">{payosData.accountNumber}</span>
+                </div>
+              )}
               {payosData.accountName && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Chủ tài khoản:</span>

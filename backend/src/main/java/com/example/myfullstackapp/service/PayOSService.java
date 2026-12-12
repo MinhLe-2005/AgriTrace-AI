@@ -107,6 +107,15 @@ public class PayOSService {
 
         order.setPayosOrderCode(numericCode);
         order.setPaymentLinkId(linkId);
+        if (present(data.path("bin").asText(""))) {
+            order.setPayosBin(data.path("bin").asText(""));
+        }
+        if (present(data.path("accountNumber").asText(""))) {
+            order.setPayosAccountNumber(data.path("accountNumber").asText(""));
+        }
+        if (present(data.path("accountName").asText(""))) {
+            order.setPayosAccountName(data.path("accountName").asText(""));
+        }
         if (recovered) return existingLink(order, data, description, expireAtEpoch);
 
         return buildResponseFromProviderData(order, data, linkId, data.path("status").asText("PENDING"), description, expireAtEpoch);
@@ -211,9 +220,9 @@ public class PayOSService {
             long expireAtEpoch
     ) {
         long amount = order.getTotal() != null ? order.getTotal() : 0L;
-        String bin = data.path("bin").asText("");
-        String accountNumber = data.path("accountNumber").asText("");
-        String accountName = data.path("accountName").asText("");
+        String bin = present(data.path("bin").asText("")) ? data.path("bin").asText("") : safeText(order.getPayosBin());
+        String accountNumber = present(data.path("accountNumber").asText("")) ? data.path("accountNumber").asText("") : safeText(order.getPayosAccountNumber());
+        String accountName = present(data.path("accountName").asText("")) ? data.path("accountName").asText("") : safeText(order.getPayosAccountName());
         String qrImage = buildVietQrImageUrl(bin, accountNumber, accountName, amount, description);
         return PaymentLinkResponse.builder()
                 .orderCode(order.getOrderCode())
@@ -314,6 +323,10 @@ public class PayOSService {
     private boolean hasCredentials() {
         var config = appProperties.getPayos();
         return present(config.getClientId()) && present(config.getApiKey());
+    }
+
+    private static String safeText(String value) {
+        return value != null ? value.trim() : "";
     }
 
     private static boolean present(String value) {

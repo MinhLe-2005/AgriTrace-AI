@@ -132,6 +132,15 @@ public class Order {
 
     private Long payosOrderCode;
 
+    @Column(name = "payos_bin", length = 16)
+    private String payosBin;
+
+    @Column(name = "payos_account_number", length = 64)
+    private String payosAccountNumber;
+
+    @Column(name = "payos_account_name", length = 128)
+    private String payosAccountName;
+
     @Builder.Default
     private Long subtotal = 0L;
 
