@@ -124,6 +124,36 @@ class PayOSServiceTest {
         assertEquals("LE QUANG MINH", built.getAccountName());
     }
 
+    @Test
+    void detectsLegacyOrdersNeedingQrMetadataRecoverySafely() {
+        var legacyOrder = Order.builder()
+                .id(30L)
+                .orderCode("AGRI-3N8QN4LU")
+                .total(40_000L)
+                .status("PENDING_PAYMENT")
+                .paymentMethod("PAYOS")
+                .payosOrderCode(300_000L)
+                .paymentLinkId(LINK)
+                .build();
+        var pendingWithoutBin = mapper.createObjectNode()
+                .put("id", LINK)
+                .put("orderCode", 300_000L)
+                .put("amount", 40_000L)
+                .put("amountPaid", 0L)
+                .put("status", "PENDING");
+        assertTrue(PayOSService.needsQrMetadataRecovery(legacyOrder, pendingWithoutBin));
+
+        var partialPaid = mapper.createObjectNode()
+                .put("id", LINK)
+                .put("amountPaid", 10_000L)
+                .put("status", "PENDING");
+        assertFalse(PayOSService.needsQrMetadataRecovery(legacyOrder, partialPaid));
+
+        legacyOrder.setPayosBin("970422");
+        legacyOrder.setPayosAccountNumber("VQRQAOJHS7818");
+        assertFalse(PayOSService.needsQrMetadataRecovery(legacyOrder, pendingWithoutBin));
+    }
+
     private AppProperties configuration() {
         var properties = new AppProperties();
         properties.getPayos().setChecksumKey(CHECKSUM);

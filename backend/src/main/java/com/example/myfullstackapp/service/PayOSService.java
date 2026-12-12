@@ -86,14 +86,35 @@ public class PayOSService {
             if (holdExpired && !providerConfirmsFullPayment(order, existing)) {
                 throw new ConflictException("Mã QR thanh toán đã hết hạn (quá 30 phút giữ hàng). Vui lòng đặt lại đơn mới.");
             }
+            if (!holdExpired && needsQrMetadataRecovery(order, existing)) {
+                var recreated = cancelAndRecreatePaymentLink(
+                        order, existing, numericCode, amount, description, returnUrl, cancelUrl, expiresAt);
+                if (recreated != null) {
+                    return recreated;
+                }
+            }
             return existingLink(order, existing, description, expiresAt.getEpochSecond());
         }
 
+        return requestNewPaymentLink(order, numericCode, amount, description, returnUrl, cancelUrl, expiresAt);
+    }
+
+    private PaymentLinkResponse requestNewPaymentLink(
+            Order order,
+            long numericCode,
+            long amount,
+            String description,
+            String returnUrl,
+            String cancelUrl,
+            Instant expiresAt
+    ) {
+        var payos = appProperties.getPayos();
         String signed = "amount=" + amount + "&cancelUrl=" + cancelUrl + "&description=" + description
                 + "&orderCode=" + numericCode + "&returnUrl=" + returnUrl;
-        long expireAtEpoch = expiresAt.getEpochSecond();
+        long requestedExpireEpoch = expiresAt.getEpochSecond();
+        long providerExpireEpoch = Math.max(Instant.now().plusSeconds(60).getEpochSecond(), requestedExpireEpoch);
         var body = Map.of("orderCode", numericCode, "amount", amount, "description", description,
-                "cancelUrl", cancelUrl, "returnUrl", returnUrl, "expiredAt", expireAtEpoch,
+                "cancelUrl", cancelUrl, "returnUrl", returnUrl, "expiredAt", providerExpireEpoch,
                 "signature", hmac(signed, payos.getChecksumKey()));
 
         var data = callProvider(providerRequest(paymentRequestsUrl()).header("Content-Type", "application/json")
@@ -116,9 +137,50 @@ public class PayOSService {
         if (present(data.path("accountName").asText(""))) {
             order.setPayosAccountName(data.path("accountName").asText(""));
         }
-        if (recovered) return existingLink(order, data, description, expireAtEpoch);
+        if (recovered) return existingLink(order, data, description, requestedExpireEpoch);
 
-        return buildResponseFromProviderData(order, data, linkId, data.path("status").asText("PENDING"), description, expireAtEpoch);
+        return buildResponseFromProviderData(order, data, linkId, data.path("status").asText("PENDING"), description, requestedExpireEpoch);
+    }
+
+    static boolean needsQrMetadataRecovery(Order order, JsonNode existing) {
+        if (order == null || order.getId() == null || existing == null) return false;
+        String providerStatus = existing.path("status").asText("");
+        if (!"PENDING".equals(providerStatus) && !"CANCELLED".equals(providerStatus)) return false;
+        if (!equalsNumber(existing, "amountPaid", 0)) return false;
+        if ("CANCELLED".equals(providerStatus)) return true;
+        boolean missingPersisted = !present(order.getPayosBin()) || !present(order.getPayosAccountNumber());
+        boolean missingFromProvider = !present(existing.path("bin").asText(""))
+                || !present(existing.path("accountNumber").asText(""));
+        return missingPersisted && missingFromProvider;
+    }
+
+    private PaymentLinkResponse cancelAndRecreatePaymentLink(
+            Order order,
+            JsonNode existing,
+            long numericCode,
+            long amount,
+            String description,
+            String returnUrl,
+            String cancelUrl,
+            Instant expiresAt
+    ) {
+        String existingStatus = existing.path("status").asText("");
+        if (!"CANCELLED".equals(existingStatus)) {
+            var cancelBody = Map.of("cancellationReason", "Cap nhat ma VietQR cho don hang");
+            var cancelled = callProvider(providerRequest(paymentRequestsUrl() + "/" + numericCode + "/cancel")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.valueToTree(cancelBody).toString()))
+                    .build());
+            if (cancelled == null || !"CANCELLED".equals(cancelled.path("status").asText(""))
+                    || !equalsNumber(cancelled, "amountPaid", 0)) {
+                return null;
+            }
+        }
+        long baseCode = Math.multiplyExact(order.getId(), 10000L);
+        long nextNumericCode = (numericCode >= baseCode && numericCode < baseCode + 9999L)
+                ? numericCode + 1L
+                : baseCode + 1L;
+        return requestNewPaymentLink(order, nextNumericCode, amount, description, returnUrl, cancelUrl, expiresAt);
     }
 
     @Transactional
