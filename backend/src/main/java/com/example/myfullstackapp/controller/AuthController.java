@@ -22,7 +22,7 @@ public class AuthController {
     @PostMapping("/send-otp")
     @Operation(summary = "Send 6-digit OTP code to email")
     public ApiResponse<String> sendOtp(@Valid @RequestBody SendOtpRequest request) {
-        otpService.generateAndSendOtp(request.email());
+        otpService.generateAndSendOtp(request.email(), request.username());
         return ApiResponse.ok("Mã xác thực OTP đã được gửi đến email", request.email());
     }
 

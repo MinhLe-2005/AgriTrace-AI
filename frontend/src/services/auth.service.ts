@@ -28,8 +28,12 @@ export const authService = {
     const { data } = await api.post<ApiResponse<void>>("/auth/logout", { refreshToken });
     return unpack(data);
   },
-  async sendOtp(email: string) {
-    const { data } = await api.post<ApiResponse<string>>("/auth/send-otp", { email });
+  async sendOtp(email: string, username: string) {
+    const { data } = await api.post<ApiResponse<string>>(
+      "/auth/send-otp",
+      { email, username },
+      { skipErrorToast: true } as never
+    );
     return unpack(data);
   },
   async verifyOtp(email: string, otp: string) {
