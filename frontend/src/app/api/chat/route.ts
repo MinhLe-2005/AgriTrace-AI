@@ -768,6 +768,10 @@ function guardChatRequest(userMessage: string, hasImage: boolean): { kind: "secu
     "giao hang",
     "xe lanh",
     "chuoi lanh",
+    "kho lanh",
+    "fefo",
+    "nhiet do",
+    "do am",
     "qr",
     "gs1",
     "truy xuat",
@@ -1262,7 +1266,7 @@ export async function POST(req: NextRequest) {
       systemInstruction: buildSystemInstruction(liveContext),
       contents,
       temperature: 0.35,
-      maxOutputTokens: 1000,
+      maxOutputTokens: 2048,
       timeoutMs: 10000,
     });
 

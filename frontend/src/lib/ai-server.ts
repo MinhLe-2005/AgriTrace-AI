@@ -99,7 +99,14 @@ export async function callGeminiMultimodal(options: {
         continue;
       }
       const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+        ? (data.candidates[0].content.parts as Array<{ text?: string; thought?: boolean }>)
+        : [];
+      const text = parts
+        .filter((p) => !p?.thought && typeof p?.text === "string")
+        .map((p) => p.text)
+        .join("")
+        .trim() || parts[0]?.text || "";
       if (text) {
         return { text, model };
       }

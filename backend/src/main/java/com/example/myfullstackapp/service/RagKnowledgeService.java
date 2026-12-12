@@ -589,6 +589,13 @@ public class RagKnowledgeService {
     private List<SeedDoc> builtInKnowledgeDocs() {
         return List.of(
                 new SeedDoc(
+                        "faq:warehouse-coldchain-fefo",
+                        "FAQ",
+                        "Nhiệt độ kho lạnh và quy tắc xuất kho FEFO trên AgriTrace",
+                        "/traceability",
+                        "Hệ thống Kho Lạnh AgriTrace chia nhiều phân vùng (CHILLED 2°C - 6°C, FROZEN, RECEIVING, QUARANTINE cách ly kiểm dịch) với cảm biến IoT giám sát nhiệt độ (chuẩn 2°C - 5°C) và độ ẩm (75% - 95%) liên tục; nếu vượt ngưỡng sẽ tự động bật cảnh báo rủi ro. Khi xuất bán hoặc giữ hàng cho đơn đặt mua, hệ thống áp dụng nghiêm ngặt quy tắc FEFO (First Expired, First Out — Hết hạn sớm xuất trước): ưu tiên trừ tồn ở các lô hàng đã duyệt (APPROVED), không bị giữ kiểm định và còn hạn sử dụng gần nhất trước, đồng thời tự động loại khỏi kệ bán bất kỳ lô nào quá hạn sử dụng hoặc đang bị giữ kiểm dịch."
+                ),
+                new SeedDoc(
                         "faq:cold-chain-shipping",
                         "FAQ",
                         "Chuỗi lạnh AgriCold-Chain 2°C - 5°C & Phí ship / Khung giờ giao hàng",
