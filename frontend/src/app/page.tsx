@@ -1191,7 +1191,7 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {vouchers.map((v) => {
+            {vouchers.slice(0, 8).map((v) => {
               const isCopied = copiedCode === v.code;
 
               return (
@@ -1249,6 +1249,18 @@ export default function HomePage() {
               );
             })}
           </div>
+
+          {vouchers.length > 8 && (
+            <div className="mt-6 flex justify-center">
+              <Link
+                href="/vouchers"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white border border-[#E4DFD5] text-xs font-bold text-[#16261E] hover:bg-[#16261E] hover:text-white transition-all shadow-xs"
+              >
+                <span>Xem thêm {vouchers.length - 8} voucher khác trong Kho Ưu Đãi</span>
+                <ArrowRight size={14} />
+              </Link>
+            </div>
+          )}
         </section>
       </div>
 
