@@ -872,11 +872,18 @@ function CartContent() {
                 </div>
 
                 {/* Points Earned Info */}
-                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
-                  <Sparkles size={15} className="text-amber-600 shrink-0" />
-                  <span>
-                    Tích lũy <strong>+{pointsEarned} điểm thưởng</strong> hội viên khi hoàn tất.
-                  </span>
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <Sparkles size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span>
+                      Tích lũy <strong>+{pointsEarned} điểm thưởng</strong> hội viên khi hoàn tất.
+                    </span>
+                    <span className="block text-[10px] text-amber-800/80 mt-0.5">
+                      {selectedDiscountVoucher
+                        ? `Tính trên ${eligibleProductTotal.toLocaleString("vi-VN")}đ tiền hàng sau giảm giá (${subtotal.toLocaleString("vi-VN")}đ − ${selectedDiscountVoucher.discount.toLocaleString("vi-VN")}đ) × ${pointsMultiplier}x hạng`
+                        : `10.000đ tiền hàng = 1đ × ${pointsMultiplier}x hạng (không tính phí ship)`}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Next Step Button */}

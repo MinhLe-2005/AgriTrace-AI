@@ -170,7 +170,9 @@ export function QuickBuyModal({
         const res = await paymentService.checkPaymentStatus(completedOrderCode);
         if (res && res.status === "PAID") {
           clearInterval(interval);
-          const pts = Math.max(10, Math.round(((product?.price || 0) * (qty || 1)) / 5000));
+          const productSub = (product?.price || 0) * (qty || 1);
+          const eligibleAfterDiscount = Math.max(0, productSub - (selectedDiscountVoucher?.discount || 0));
+          const pts = calculateAgriClubPoints(eligibleAfterDiscount, pointsMultiplier);
           addNotification({
             id: `notif-paid-${completedOrderCode}`,
             title: `✅ Thanh toán VietQR thành công đơn #${completedOrderCode}`,
@@ -1428,8 +1430,10 @@ export function QuickBuyModal({
                   <Sparkles size={16} className="text-amber-600 shrink-0" />
                   <div className="min-w-0">
                     <span className="font-medium block">Tích lũy điểm thưởng đơn này:</span>
-                    <span className="text-[10px] text-amber-800/80 block">
-                      10.000đ tiền hàng = 1đ × {pointsMultiplier}x hạng (không tính phí ship)
+                    <span className="text-[10px] text-amber-800/85 block">
+                      {productDiscountAmount > 0
+                        ? `Tính trên ${eligibleProductTotal.toLocaleString("vi-VN")}đ tiền hàng sau giảm giá (${subtotal.toLocaleString("vi-VN")}đ − ${productDiscountAmount.toLocaleString("vi-VN")}đ) • 10.000đ = 1đ × ${pointsMultiplier}x hạng`
+                        : `Tính trên ${eligibleProductTotal.toLocaleString("vi-VN")}đ tiền hàng • 10.000đ = 1đ × ${pointsMultiplier}x hạng (không tính phí ship)`}
                     </span>
                   </div>
                 </div>
@@ -1452,7 +1456,7 @@ export function QuickBuyModal({
                   <div className="flex-1">
                     <span className="font-bold text-gray-950">{product.name}</span>
                     <span className="block text-[11px] text-gray-500 font-mono">
-                      Lô #{product.batchCode || "XL-2026-08"} • {qty} {product.unit || "KG"} x {(product.price || 0).toLocaleString("vi-VN")} đ
+                      Lô #{product.batchCode || "CHUAN-GAP"} • {qty} {product.unit || "KG"} x {(product.price || 0).toLocaleString("vi-VN")} đ
                     </span>
                   </div>
                   <span className="font-bold text-gray-900 shrink-0">
