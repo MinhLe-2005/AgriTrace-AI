@@ -6,12 +6,8 @@ export function resolveBackendApiBase(): string {
   return "http://localhost:8080/api/v1";
 }
 
-export function resolveGeminiApiKey(userApiKey?: string): string | null {
-  const rawKey =
-    userApiKey?.trim() ||
-    process.env.GEMINI_API_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim() ||
-    "";
+export function resolveGeminiApiKey(): string | null {
+  const rawKey = process.env.GEMINI_API_KEY?.trim() || "";
   if (!rawKey || (!rawKey.startsWith("AIza") && !rawKey.startsWith("AQ."))) {
     return null;
   }
