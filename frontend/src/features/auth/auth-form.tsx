@@ -156,6 +156,7 @@ export function AuthForm({
     handleSubmit,
     reset,
     clearErrors,
+    setError,
     setFocus,
     getValues,
     formState: { errors, isSubmitting }
@@ -273,7 +274,7 @@ export function AuthForm({
       // Register mode -> Call backend send OTP email!
       setIsSendingOtp(true);
       try {
-        await authService.sendOtp(values.email);
+        await authService.sendOtp(values.email, values.username);
         setPendingData(values);
         setStep("otp");
         setCountdown(60);
@@ -283,6 +284,12 @@ export function AuthForm({
         toast.success(`Mã xác thực OTP đã được gửi về Gmail: ${values.email}`);
       } catch (error) {
         const msg = getApiErrorMessage(error);
+        const normalizedMessage = msg.toLocaleLowerCase("vi");
+        if (normalizedMessage.includes("email")) {
+          setError("email", { type: "server", message: msg }, { shouldFocus: true });
+        } else if (normalizedMessage.includes("tên người dùng") || normalizedMessage.includes("tên tài khoản")) {
+          setError("username", { type: "server", message: msg }, { shouldFocus: true });
+        }
         toast.error(msg);
       } finally {
         setIsSendingOtp(false);
@@ -419,7 +426,7 @@ export function AuthForm({
   async function handleResendOtp() {
     if (!canResend || !pendingData) return;
     try {
-      await authService.sendOtp(pendingData.email);
+      await authService.sendOtp(pendingData.email, pendingData.username);
       setCountdown(60);
       setCanResend(false);
       setOtpDigits(["", "", "", "", "", ""]);
@@ -998,42 +1005,41 @@ export function AuthForm({
         )}
       </button>
 
-      {/* Demo Accounts Quick-Select for Login & Reference */}
-      <div className="pt-3 border-t border-gray-100">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-medium text-gray-500">
-            {isLogin ? "Tài khoản demo (Pass: 123456)" : "Tài khoản trải nghiệm nhanh (Pass: 123456)"}
-          </span>
-          <span className="text-[11px] text-emerald-600 font-medium">Bấm để tự điền</span>
+      {/* Demo accounts are only available on the login form. */}
+      {isLogin && (
+        <div className="pt-3 border-t border-gray-100">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-medium text-gray-500">
+              Tài khoản demo (Pass: 123456)
+            </span>
+            <span className="text-[11px] text-emerald-600 font-medium">Bấm để tự điền</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {DEMO_ACCOUNTS.map((acc) => {
+              const Icon = acc.icon;
+              const isSelected = activeDemo === acc.username;
+              return (
+                <button
+                  key={acc.username}
+                  type="button"
+                  onClick={() => {
+                    fillDemoAccount(acc);
+                  }}
+                  className={cn(
+                    "flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left text-xs transition-all",
+                    isSelected
+                      ? "border-emerald-600 bg-emerald-50 text-emerald-900 font-medium ring-2 ring-emerald-500/20"
+                      : "border-gray-200 bg-white text-gray-700 hover:border-emerald-300 hover:bg-emerald-50/40"
+                  )}
+                >
+                  <Icon className={cn("h-3.5 w-3.5 shrink-0", isSelected ? "text-emerald-700" : "text-gray-500")} />
+                  <span className="truncate">{acc.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-          {DEMO_ACCOUNTS.map((acc) => {
-            const Icon = acc.icon;
-            const isSelected = activeDemo === acc.username;
-            return (
-              <button
-                key={acc.username}
-                type="button"
-                onClick={() => {
-                  if (!isLogin) {
-                    router.push("/login");
-                  }
-                  fillDemoAccount(acc);
-                }}
-                className={cn(
-                  "flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left text-xs transition-all",
-                  isSelected
-                    ? "border-emerald-600 bg-emerald-50 text-emerald-900 font-medium ring-2 ring-emerald-500/20"
-                    : "border-gray-200 bg-white text-gray-700 hover:border-emerald-300 hover:bg-emerald-50/40"
-                )}
-              >
-                <Icon className={cn("h-3.5 w-3.5 shrink-0", isSelected ? "text-emerald-700" : "text-gray-500")} />
-                <span className="truncate">{acc.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      )}
     </form>
   );
 }

@@ -31,12 +31,14 @@ export interface AdminBlogPost {
 
 interface CampaignStore {
   campaigns: CampaignItem[];
+  adminCampaigns: CampaignItem[];
   blogPosts: AdminBlogPost[];
   campaignsLoaded: boolean;
   blogPostsLoaded: boolean;
 
   /** Tải sự kiện từ backend (bỏ qua nếu đã tải, trừ khi force). */
   loadCampaigns: (force?: boolean) => Promise<void>;
+  loadAdminCampaigns: () => Promise<void>;
   /** Tải bài viết; includeInactive=true dành cho admin. */
   loadBlogPosts: (includeInactive?: boolean) => Promise<void>;
 
@@ -81,9 +83,33 @@ function stripMeta<T extends { id?: string; createdAt?: string }>(item: T) {
 // campaignsRequestSeq đảm bảo chỉ phản hồi của lần gọi mới nhất được ghi vào store.
 let campaignsInFlight: Promise<void> | null = null;
 let campaignsRequestSeq = 0;
+let adminCampaignsRequestSeq = 0;
+
+function upsertCampaign(campaigns: CampaignItem[], saved: CampaignItem) {
+  return campaigns.some((campaign) => campaign.id === saved.id)
+    ? campaigns.map((campaign) => (campaign.id === saved.id ? saved : campaign))
+    : [saved, ...campaigns];
+}
+
+function campaignChanges(state: CampaignStore, saved: CampaignItem) {
+  return {
+    adminCampaigns: upsertCampaign(state.adminCampaigns, saved),
+    campaigns: saved.active
+      ? upsertCampaign(state.campaigns, saved)
+      : state.campaigns.filter((campaign) => campaign.id !== saved.id),
+    campaignsLoaded: false,
+  };
+}
+
+function invalidateCampaignLoad() {
+  campaignsRequestSeq++;
+  adminCampaignsRequestSeq++;
+  campaignsInFlight = null;
+}
 
 export const useCampaignStore = create<CampaignStore>()((set, get) => ({
       campaigns: [],
+      adminCampaigns: [],
       blogPosts: [],
       campaignsLoaded: false,
       blogPostsLoaded: false,
@@ -116,29 +142,47 @@ export const useCampaignStore = create<CampaignStore>()((set, get) => ({
         }
       },
 
+      loadAdminCampaigns: async () => {
+        const seq = ++adminCampaignsRequestSeq;
+        try {
+          const adminCampaigns = await contentService.listCampaigns(true);
+          if (seq === adminCampaignsRequestSeq) set({ adminCampaigns });
+        } catch (err) {
+          console.error("Failed to load admin campaigns:", err);
+        }
+      },
+
       // ── Admin Campaign Actions ──
       addCampaign: async (campaignData) => {
         const created = await contentService.createCampaign(campaignData);
-        set((state) => ({ campaigns: [created, ...state.campaigns] }));
+        invalidateCampaignLoad();
+        set((state) => campaignChanges(state, created));
         return created;
       },
 
       updateCampaign: async (id, updates) => {
-        const current = get().campaigns.find((c) => c.id === id);
+        const current = get().adminCampaigns.find((c) => c.id === id);
         if (!current) throw new Error("Không tìm thấy sự kiện cần cập nhật");
         const saved = await contentService.updateCampaign(id, stripMeta({ ...current, ...updates }));
-        set((state) => ({ campaigns: state.campaigns.map((c) => (c.id === id ? saved : c)) }));
+        invalidateCampaignLoad();
+        set((state) => campaignChanges(state, saved));
         return saved;
       },
 
       deleteCampaign: async (id) => {
         await contentService.deleteCampaign(id);
-        set((state) => ({ campaigns: state.campaigns.filter((c) => c.id !== id) }));
+        invalidateCampaignLoad();
+        set((state) => ({
+          campaigns: state.campaigns.filter((c) => c.id !== id),
+          adminCampaigns: state.adminCampaigns.filter((c) => c.id !== id),
+          campaignsLoaded: false,
+        }));
       },
 
       toggleCampaign: async (id) => {
         const saved = await contentService.toggleCampaign(id);
-        set((state) => ({ campaigns: state.campaigns.map((c) => (c.id === id ? saved : c)) }));
+        invalidateCampaignLoad();
+        set((state) => campaignChanges(state, saved));
       },
 
       // ── Admin Blog Actions ──

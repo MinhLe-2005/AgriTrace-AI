@@ -26,7 +26,7 @@ public class WarehouseTelegramClient {
         factory.setReadTimeout(Duration.ofSeconds(5));
         client =
                 RestClient.builder()
-                        .baseUrl("https://api.telegram.org")
+                        .baseUrl(properties.getTelegramApiBaseUrl())
                         .requestFactory(factory)
                         .build();
     }

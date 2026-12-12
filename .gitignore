@@ -7,6 +7,7 @@
 
 # Java / Maven
 backend/target/
+backend/data/rag-documents/
 backend/.mvn/wrapper/maven-wrapper.jar
 *.class
 *.log
@@ -32,3 +33,9 @@ Thumbs.db
 
 # Docker local overrides
 compose.local.yaml
+
+# Local QA harness and tunnel utilities
+qa/
+docs/qa/
+frontend/.public-url
+run-tunnel.ps1

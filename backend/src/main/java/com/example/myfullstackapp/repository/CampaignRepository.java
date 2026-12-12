@@ -7,6 +7,7 @@ import java.util.List;
 
 public interface CampaignRepository extends JpaRepository<Campaign, String> {
     List<Campaign> findAllByOrderByCreatedAtDesc();
+    List<Campaign> findByActiveTrueOrderByCreatedAtDesc();
 
     boolean existsBySlug(String slug);
 
