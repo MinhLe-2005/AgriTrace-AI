@@ -151,16 +151,16 @@ export function QuickBuyModal({
     return () => clearInterval(timer);
   }, [showPayosQr, payosData?.expiredAt]);
 
-  // Auto redirect to customer dashboard order details when order completes
+  // Auto redirect to customer dashboard order details when COD order completes (never hijack PayOS QR flow)
   useEffect(() => {
-    if (completedOrderCode && !showPayosQr) {
+    if (completedOrderCode && !showPayosQr && paymentMethod !== "payos") {
       const timer = setTimeout(() => {
         onClose();
         router.push(`/dashboard/customer?tab=orders&order=${completedOrderCode}`);
       }, 1500);
       return () => clearTimeout(timer);
     }
-  }, [completedOrderCode, showPayosQr, onClose, router]);
+  }, [completedOrderCode, showPayosQr, paymentMethod, onClose, router]);
 
   // Real-time automatic payment confirmation polling (Auto detect when money arrives via VietQR)
   useEffect(() => {
@@ -493,7 +493,6 @@ export function QuickBuyModal({
       const res = await catalogService.createOrder(orderPayload);
       const generatedOrderCode = res.orderCode;
       try { sessionStorage.setItem(`agri-order-phone:${generatedOrderCode}`, receiverPhone); } catch { /* guest lookup is optional */ }
-      setCompletedOrderCode(generatedOrderCode);
 
       if (voucherText) {
         catalogService.markVoucherUsedLocal(user?.email || "customer@gmail.com", voucherText);
@@ -514,7 +513,6 @@ export function QuickBuyModal({
           type: "order",
           link: `/dashboard/customer?tab=orders&order=${generatedOrderCode}`,
         });
-        toast.info(`Đã giữ hàng 30 phút cho đơn #${generatedOrderCode}! Vui lòng quét mã VietQR.`);
 
         try {
           const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
@@ -525,12 +523,18 @@ export function QuickBuyModal({
           );
           setPayosData(payLink);
           setShowPayosQr(true);
+          setCompletedOrderCode(generatedOrderCode);
+          toast.info(`Đã tạo mã VietQR & giữ hàng 30 phút cho đơn #${generatedOrderCode}. Vui lòng quét mã thanh toán!`);
           return;
         } catch {
-          toast.error("Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
+          toast.error("Chưa lấy được liên kết payOS ngay. Đang chuyển đến đơn hàng để bạn mở lại mã VietQR.");
+          onClose();
+          router.push(`/dashboard/customer?tab=orders&order=${generatedOrderCode}`);
           return;
         }
       }
+
+      setCompletedOrderCode(generatedOrderCode);
 
       // COD: Push bell notification & auto redirect directly to the order details page
       addNotification({
@@ -854,7 +858,7 @@ export function QuickBuyModal({
                 </div>
               </div>
             </div>
-          ) : completedOrderCode && !showPayosQr ? (
+          ) : completedOrderCode && !showPayosQr && paymentMethod !== "payos" ? (
             /* ═════════════════════════════════════════════════════════════ */
             /* STEP 4: ĐẶT HÀNG THÀNH CÔNG (TỰ ĐỘNG CHUYỂN SANG ĐƠN HÀNG)    */
             /* ═════════════════════════════════════════════════════════════ */
@@ -888,14 +892,14 @@ export function QuickBuyModal({
                   <span>Người nhận:</span>
                   <span className="font-semibold text-gray-900">{receiverName} ({receiverPhone})</span>
                 </div>
-                <div className="flex justify-between text-gray-600">
-                  <span>Địa chỉ giao hàng:</span>
-                  <span className="font-medium text-gray-900 text-right truncate max-w-[220px]">{receiverAddress}</span>
+                <div className="flex justify-between items-start gap-3 text-gray-600">
+                  <span className="shrink-0">Địa chỉ giao hàng:</span>
+                  <span className="font-medium text-gray-900 text-right break-words">{receiverAddress}</span>
                 </div>
                 <div className="flex justify-between text-gray-600">
                   <span>Phương thức:</span>
                   <span className="font-semibold text-emerald-800">
-                    {paymentMethod === "payos" ? "Đã thanh toán VietQR Napas 24/7" : "Thanh toán tiền mặt khi nhận hàng (COD)"}
+                    Thanh toán tiền mặt khi nhận hàng (COD)
                   </span>
                 </div>
                 <div className="pt-2 border-t border-gray-200 flex justify-between font-bold text-gray-900 text-sm">
@@ -1683,10 +1687,10 @@ export function QuickBuyModal({
                   )}
                   title={!agreeTerms ? "Vui lòng tick đồng ý điều khoản trước khi đặt hàng" : "Xác nhận đặt hàng"}
                 >
-                  {isSubmitting ? (
+                    {isSubmitting ? (
                     <>
                       <Loader2 size={14} className="animate-spin" />
-                      <span>Đang tạo đơn hàng...</span>
+                      <span>{paymentMethod === "payos" ? "Đang tạo mã VietQR..." : "Đang tạo đơn hàng..."}</span>
                     </>
                   ) : (
                     <>
