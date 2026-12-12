@@ -241,7 +241,9 @@ public class OrderController {
         long total = (req.getTotal() != null && req.getTotal() > 0L)
                 ? req.getTotal()
                 : Math.max(0L, subtotal + shippingFee - discount);
-        int points = com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(total, shippingFee);
+        int points = subtotal > 0L
+                ? com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(subtotal, 0L)
+                : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(total, shippingFee);
 
         Order order = Order.builder()
                 .orderCode(orderCode)
@@ -309,9 +311,7 @@ public class OrderController {
         // For PENDING_PAYMENT (VietQR) points are awarded upon payment confirmation;
         // For COD points are awarded upon successful delivery & payment confirmation.
         if ("PAID".equalsIgnoreCase(saved.getStatus())) {
-            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
-                    ? saved.getPointsAwarded()
-                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            int basePts = com.example.myfullstackapp.service.LoyaltyService.resolveOrderBasePoints(saved);
             if (basePts > 0) {
                 loyaltyService.awardOrderPoints(
                         email,
@@ -439,9 +439,7 @@ public class OrderController {
         }
         if ("PAID".equals(newStatus) || "DELIVERED".equals(newStatus)
                 || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
-            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
-                    ? saved.getPointsAwarded()
-                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            int basePts = com.example.myfullstackapp.service.LoyaltyService.resolveOrderBasePoints(saved);
             if (basePts > 0) {
                 loyaltyService.awardOrderPoints(
                         saved.getUserEmail(),

@@ -171,8 +171,7 @@ export function QuickBuyModal({
         if (res && res.status === "PAID") {
           clearInterval(interval);
           const productSub = (product?.price || 0) * (qty || 1);
-          const eligibleAfterDiscount = Math.max(0, productSub - (selectedDiscountVoucher?.discount || 0));
-          const pts = calculateAgriClubPoints(eligibleAfterDiscount, pointsMultiplier);
+          const pts = calculateAgriClubPoints(productSub, pointsMultiplier);
           addNotification({
             id: `notif-paid-${completedOrderCode}`,
             title: `✅ Thanh toán VietQR thành công đơn #${completedOrderCode}`,
@@ -250,8 +249,7 @@ export function QuickBuyModal({
   const discountAmount = productDiscountAmount + shippingDiscountAmount;
 
   const total = Math.max(0, subtotal + shippingFee - productDiscountAmount);
-  const eligibleProductTotal = Math.max(0, total - shippingFee);
-  const pointsEarned = calculateAgriClubPoints(eligibleProductTotal, pointsMultiplier);
+  const pointsEarned = calculateAgriClubPoints(subtotal, pointsMultiplier);
 
   function formatCountdown(sec: number) {
     return formatPaymentHoldClock(sec);
@@ -1431,9 +1429,9 @@ export function QuickBuyModal({
                   <div className="min-w-0">
                     <span className="font-semibold block">Tích lũy điểm thưởng đơn này:</span>
                     <span className="text-[11px] text-amber-800/85 block leading-snug">
-                      {productDiscountAmount > 0
-                        ? `Tính trên tiền hàng thực trả ${eligibleProductTotal.toLocaleString("vi-VN")}đ (sau trừ voucher ${productDiscountAmount.toLocaleString("vi-VN")}đ) · 10.000đ = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""}`
-                        : `Quy đổi 10.000đ tiền hàng = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""} (không tính phí giao hàng)`}
+                      {pointsMultiplier > 1
+                        ? `Đã áp dụng hệ số hạng thành viên (×${pointsMultiplier}) · Tự động cộng vào ví sau thanh toán.`
+                        : "Điểm thưởng tự động cộng vào Ví AgriClub sau khi hoàn tất thanh toán."}
                     </span>
                   </div>
                 </div>

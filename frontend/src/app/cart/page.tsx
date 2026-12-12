@@ -263,8 +263,7 @@ function CartContent() {
   const voucherDiscount = (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0) + (isFreeship ? baseShippingFee : 0);
   const shippingFee = isFreeship ? 0 : baseShippingFee;
   const total = Math.max(0, subtotal + (isFreeship ? 0 : baseShippingFee) - (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0));
-  const eligibleProductTotal = Math.max(0, total - shippingFee);
-  const pointsEarned = calculateAgriClubPoints(eligibleProductTotal, pointsMultiplier);
+  const pointsEarned = calculateAgriClubPoints(subtotal, pointsMultiplier);
 
   async function applyVoucherCode(rawCode: string, eligibleSubForVoucher?: number) {
     const clean = rawCode.trim().toUpperCase();
@@ -879,9 +878,9 @@ function CartContent() {
                       Tích lũy <strong>+{pointsEarned} điểm thưởng</strong> hội viên khi hoàn tất.
                     </span>
                     <span className="block text-[11px] text-amber-800/85 mt-0.5 leading-snug">
-                      {selectedDiscountVoucher
-                        ? `Tính trên tiền hàng thực trả ${eligibleProductTotal.toLocaleString("vi-VN")}đ (sau trừ voucher ${selectedDiscountVoucher.discount.toLocaleString("vi-VN")}đ) · 10.000đ = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""}`
-                        : `Quy đổi 10.000đ tiền hàng = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""} (không tính phí giao hàng)`}
+                      {pointsMultiplier > 1
+                        ? `Đã áp dụng hệ số hạng thành viên (×${pointsMultiplier}) theo giá trị sản phẩm.`
+                        : "Điểm được cộng tự động vào Ví AgriClub sau khi hoàn tất thanh toán."}
                     </span>
                   </div>
                 </div>

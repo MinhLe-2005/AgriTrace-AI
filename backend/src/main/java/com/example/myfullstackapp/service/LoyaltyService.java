@@ -237,13 +237,25 @@ public class LoyaltyService {
         };
     }
 
-    /** Tính điểm cơ bản theo giá trị tiền hàng thực trả (không tính phí giao hàng): 10.000 đ = 1 điểm. */
+    /** Tính điểm cơ bản theo giá trị tiền hàng (số lượng × đơn giá, không tính phí giao hàng): 10.000 đ = 1 điểm. */
     public static int computeBasePointsFromOrder(Long total, Long shippingFee) {
         long safeTotal = total != null ? total : 0L;
         long safeShip = shippingFee != null ? shippingFee : 0L;
         long eligibleProductAmount = Math.max(0L, safeTotal - safeShip);
         if (eligibleProductAmount <= 0L) return 0;
         return Math.max(1, (int) (eligibleProductAmount / 10000L));
+    }
+
+    /** Lấy điểm cơ bản của đơn: ưu tiên pointsAwarded đã chốt, sau đó theo subtotal (tiền hàng), cuối cùng fallback total - ship. */
+    public static int resolveOrderBasePoints(com.example.myfullstackapp.entity.Order order) {
+        if (order == null) return 0;
+        if (order.getPointsAwarded() != null && order.getPointsAwarded() > 0) {
+            return order.getPointsAwarded();
+        }
+        if (order.getSubtotal() != null && order.getSubtotal() > 0L) {
+            return computeBasePointsFromOrder(order.getSubtotal(), 0L);
+        }
+        return computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());
     }
 
     public static void validateDiscountFormat(String discount) {
