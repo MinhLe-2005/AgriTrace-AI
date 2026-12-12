@@ -191,30 +191,37 @@ export const catalogService = {
 
   async getUsedVouchers(email?: string): Promise<string[]> {
     const cleanEmail = (email || "").trim().toLowerCase();
-    const localSet = new Set<string>();
-    if (typeof window !== "undefined" && cleanEmail) {
-      try {
-        const raw = localStorage.getItem(`agritrace_used_vouchers_${cleanEmail}`);
-        if (raw) {
-          const parsed = JSON.parse(raw) as string[];
-          if (Array.isArray(parsed)) {
-            parsed.forEach((c) => localSet.add(c.trim().toUpperCase()));
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }
-    if (!cleanEmail) return Array.from(localSet);
+    if (!cleanEmail) return [];
+    const storageKey = `agritrace_used_vouchers_${cleanEmail}`;
     try {
       const res = await api.get<string[]>("/vouchers/used", { params: { email: cleanEmail } });
-      if (Array.isArray(res.data)) {
-        res.data.forEach((c) => localSet.add(c.trim().toUpperCase()));
+      const liveCodes = Array.isArray(res.data)
+        ? Array.from(new Set(res.data.map((c) => c.trim().toUpperCase()).filter(Boolean)))
+        : [];
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(liveCodes));
+        } catch {
+          // ignore
+        }
       }
+      return liveCodes;
     } catch {
-      // fallback to localSet if endpoint not reachable
+      if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem(storageKey);
+          if (raw) {
+            const parsed = JSON.parse(raw) as string[];
+            if (Array.isArray(parsed)) {
+              return Array.from(new Set(parsed.map((c) => c.trim().toUpperCase()).filter(Boolean)));
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return [];
     }
-    return Array.from(localSet);
   },
 
   markVoucherUsedLocal(email?: string, voucherString?: string) {
@@ -274,7 +281,17 @@ export const catalogService = {
       const res = await api.get<VoucherEligibilitySummary>("/vouchers/eligibility", {
         params: { email },
       });
-      return res.data;
+      const liveCodes = Array.isArray(res.data?.usedCodes)
+        ? Array.from(new Set(res.data.usedCodes.map((c) => c.trim().toUpperCase()).filter(Boolean)))
+        : [];
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(`agritrace_used_vouchers_${email.trim().toLowerCase()}`, JSON.stringify(liveCodes));
+        } catch {
+          // ignore
+        }
+      }
+      return { ...res.data, usedCodes: liveCodes };
     } catch {
       return {
         userTier: "BRONZE",

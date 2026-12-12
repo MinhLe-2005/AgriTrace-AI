@@ -183,8 +183,9 @@ function CartContent() {
   const [selectedFreeshipVoucher, setSelectedFreeshipVoucher] = useState<VoucherOption | null>(null);
   const selectedVoucher = selectedDiscountVoucher || selectedFreeshipVoucher;
 
-  // Re-evaluate already selected vouchers when cart items/subtotal change
+  // Re-evaluate already selected vouchers ONLY while customer is still editing Step 1
   useEffect(() => {
+    if (showPayosModal || currentStep !== 1) return;
     const itemsSnap = items.map((it) => ({ cert: it.cert, subtotal: it.price * it.qty }));
     const ctx = {
       subtotal,
@@ -217,10 +218,46 @@ function CartContent() {
         }
       }
     }
-  }, [items, subtotal, apiVouchers, userTier, firstOrderEligible, usedVoucherCodes, selectedDiscountVoucher, selectedFreeshipVoucher]);
+  }, [items, subtotal, currentStep, showPayosModal, apiVouchers, userTier, firstOrderEligible, usedVoucherCodes, selectedDiscountVoucher, selectedFreeshipVoucher]);
 
   // Completed order info
   const [completedOrderId, setCompletedOrderId] = useState("AGRI-8849");
+  const expiredCartOrderHandledRef = useRef<string | null>(null);
+
+  // Auto-cancel unpaid QR order when 30-minute timer reaches 00:00
+  useEffect(() => {
+    if (!showPayosModal || !completedOrderId || paymentMethod !== "payos" || holdSecondsLeft > 0) return;
+    if (expiredCartOrderHandledRef.current === completedOrderId) return;
+    expiredCartOrderHandledRef.current = completedOrderId;
+
+    (async () => {
+      try {
+        const res = await paymentService.checkPaymentStatus(completedOrderId);
+        if (res?.status === "PAID") {
+          setShowPayosModal(false);
+          clearCart();
+          router.push(`/dashboard/customer?tab=orders&order=${completedOrderId}`);
+          return;
+        }
+        await catalogService.cancelOrder(
+          completedOrderId,
+          "Tự động hủy đơn do quá hạn thanh toán QR 30 phút",
+          receiverPhone
+        );
+      } catch {
+        // Backend scheduler also cancels overdue orders
+      } finally {
+        const targetEmail = user?.email || "customer@gmail.com";
+        const voucherCodesText = [selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code]
+          .filter(Boolean)
+          .join(" + ");
+        if (voucherCodesText) {
+          catalogService.unmarkVoucherUsedLocal(targetEmail, voucherCodesText);
+        }
+        catalogService.getUsedVouchers(targetEmail).then(setUsedVoucherCodes).catch(() => {});
+      }
+    })();
+  }, [showPayosModal, completedOrderId, paymentMethod, holdSecondsLeft, receiverPhone, user?.email, selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code, clearCart, router]);
 
   // Real-time automatic payment confirmation polling (Auto detect when money arrives)
   useEffect(() => {
@@ -473,8 +510,6 @@ function CartContent() {
           type: "order",
           link: `/dashboard/customer?tab=orders&order=${code}`,
         });
-        toast.info(`Đã giữ hàng 30 phút cho đơn #${code}! Vui lòng quét mã VietQR.`);
-
         try {
           const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
           const payLink = await paymentService.createPayOSPaymentLink(
@@ -1439,12 +1474,12 @@ function CartContent() {
                   <Clock size={16} className={holdSecondsLeft <= 0 ? "text-rose-600 shrink-0" : "text-amber-600 shrink-0"} />
                   <div>
                     <span className={holdSecondsLeft <= 0 ? "font-bold text-rose-950 block" : "font-bold text-amber-950 block"}>
-                      {holdSecondsLeft <= 0 ? "Đã hết hạn giữ hàng 30 phút" : "Giữ hàng tồn kho 30 phút"}
+                      {holdSecondsLeft <= 0 ? "Đã hết hạn 30 phút — Đơn đã tự hủy" : "Thời hạn chuyển khoản QR (30 phút)"}
                     </span>
                     <span className={holdSecondsLeft <= 0 ? "text-[11px] text-rose-700" : "text-[11px] text-amber-800"}>
                       {holdSecondsLeft <= 0
-                        ? "Mã QR hết hiệu lực, hệ thống tự nhả hàng kho lạnh"
-                        : "Đã thông báo đơn chờ lên chuông 🔔"}
+                        ? "Hàng giữ & mã ưu đãi (nếu còn hạn) đã được mở khóa lại"
+                        : "Quá 30 phút chưa thanh toán, đơn sẽ tự hủy và hoàn voucher"}
                     </span>
                   </div>
                 </div>

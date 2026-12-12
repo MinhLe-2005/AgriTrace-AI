@@ -4,8 +4,12 @@ import com.example.myfullstackapp.entity.Voucher;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -139,5 +143,30 @@ public final class VoucherRuleHelper {
             }
         }
         return false;
+    }
+
+    /**
+     * Tách chính xác từng mã voucher đã dùng từ các chuỗi voucherUsed trên đơn không bị hủy
+     * (tránh đụng độ prefix như FREESHIP vs FREESHIP25).
+     */
+    public static List<String> extractDistinctUsedCodes(Collection<String> rawVoucherStrings) {
+        if (rawVoucherStrings == null || rawVoucherStrings.isEmpty()) {
+            return List.of();
+        }
+        Set<String> codes = new LinkedHashSet<>();
+        for (String raw : rawVoucherStrings) {
+            if (raw == null || raw.isBlank()) continue;
+            for (String part : raw.toUpperCase(Locale.ROOT).split("[+,;]")) {
+                String token = part.trim();
+                int parenIdx = token.indexOf('(');
+                if (parenIdx > 0) {
+                    token = token.substring(0, parenIdx).trim();
+                }
+                if (token.length() >= 3) {
+                    codes.add(token);
+                }
+            }
+        }
+        return new ArrayList<>(codes);
     }
 }

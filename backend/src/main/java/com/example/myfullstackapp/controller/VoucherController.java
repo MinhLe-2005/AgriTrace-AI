@@ -125,22 +125,7 @@ public class VoucherController {
         if (email == null || email.isBlank()) {
             return List.of();
         }
-        List<String> rawStrings = orderRepository.findUsedVoucherStringsByUser(email.trim());
-        Set<String> codes = new LinkedHashSet<>();
-        for (String raw : rawStrings) {
-            if (raw == null || raw.isBlank()) continue;
-            for (String part : raw.toUpperCase().split("[+,;]")) {
-                String token = part.trim();
-                int parenIdx = token.indexOf('(');
-                if (parenIdx > 0) {
-                    token = token.substring(0, parenIdx).trim();
-                }
-                if (token.length() >= 3) {
-                    codes.add(token);
-                }
-            }
-        }
-        return new ArrayList<>(codes);
+        return VoucherRuleHelper.extractDistinctUsedCodes(orderRepository.findUsedVoucherStringsByUser(email.trim()));
     }
 
     @GetMapping("/used")
@@ -324,10 +309,10 @@ public class VoucherController {
             }
         }
 
-        // Check if user already used this voucher (1 use per account)
+        // Check if user already used this voucher (1 use per account; cancelled orders unlock reuse)
         if (resolvedEmail != null && !resolvedEmail.isBlank()) {
-            boolean used = orderRepository.hasUserUsedVoucher(resolvedEmail, cleanCode);
-            if (used) {
+            List<String> usedCodes = extractUsedVoucherCodes(resolvedEmail);
+            if (usedCodes.contains(cleanCode)) {
                 return ResponseEntity.ok(Map.of(
                         "valid", false,
                         "code", cleanCode,

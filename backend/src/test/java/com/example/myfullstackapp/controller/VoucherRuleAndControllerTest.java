@@ -111,7 +111,7 @@ class VoucherRuleAndControllerTest {
                 .active(true)
                 .build();
         when(voucherRepository.findByCodeIgnoreCase("VIETGAP10")).thenReturn(Optional.of(vietgap));
-        when(orderRepository.hasUserUsedVoucher("u@test.com", "VIETGAP10")).thenReturn(false);
+        when(orderRepository.findUsedVoucherStringsByUser("u@test.com")).thenReturn(List.of("FREESHIP25 (Freeship)"));
 
         Map<String, Object> certFail = controller.validateVoucher("VIETGAP10", 200_000L, "u@test.com", "GlobalGAP", 200_000L, null).getBody();
         assertNotNull(certFail);
@@ -145,7 +145,7 @@ class VoucherRuleAndControllerTest {
 
         LoyaltyMembership gold = LoyaltyMembership.builder().tier("GOLD").build();
         when(loyaltyService.getOrCreateMembership("u@test.com")).thenReturn(gold);
-        when(orderRepository.hasUserUsedVoucher("u@test.com", "VIPGOLD")).thenReturn(false);
+        when(orderRepository.findUsedVoucherStringsByUser("u@test.com")).thenReturn(List.of());
 
         Map<String, Object> shortfall = controller.validateVoucher("VIPGOLD", 100_000L, "u@test.com", null, null, null).getBody();
         assertNotNull(shortfall);
@@ -156,5 +156,27 @@ class VoucherRuleAndControllerTest {
         assertNotNull(ok);
         assertEquals(true, ok.get("valid"));
         assertEquals(50_000L, ok.get("discount"));
+    }
+
+    @Test
+    void exactTokenUsedCheckDoesNotCollidePrefixAndFreesCancelledOrders() {
+        Voucher freeship = Voucher.builder()
+                .code("FREESHIP")
+                .discount("25000")
+                .minOrder("150000")
+                .exp("31/12/2028")
+                .active(true)
+                .build();
+        when(voucherRepository.findByCodeIgnoreCase("FREESHIP")).thenReturn(Optional.of(freeship));
+        when(orderRepository.findUsedVoucherStringsByUser("u@test.com")).thenReturn(List.of("FREESHIP25 (Freeship)"));
+
+        Map<String, Object> notBlockedByFreeship25 = controller.validateVoucher("FREESHIP", 200_000L, "u@test.com", null, null, null).getBody();
+        assertNotNull(notBlockedByFreeship25);
+        assertEquals(true, notBlockedByFreeship25.get("valid"));
+
+        when(orderRepository.findUsedVoucherStringsByUser("u@test.com")).thenReturn(List.of("FREESHIP (Freeship)"));
+        Map<String, Object> blockedByExactMatch = controller.validateVoucher("FREESHIP", 200_000L, "u@test.com", null, null, null).getBody();
+        assertNotNull(blockedByExactMatch);
+        assertEquals(false, blockedByExactMatch.get("valid"));
     }
 }

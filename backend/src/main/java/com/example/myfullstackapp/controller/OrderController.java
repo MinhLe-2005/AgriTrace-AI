@@ -185,6 +185,9 @@ public class OrderController {
                             .filter(c -> c != null && !c.isBlank())
                             .toList()
                     : java.util.List.of();
+            java.util.Set<String> usedCodes = new java.util.HashSet<>(
+                    com.example.myfullstackapp.service.VoucherRuleHelper.extractDistinctUsedCodes(
+                            orderRepository.findUsedVoucherStringsByUser(email.trim())));
             for (String part : parts) {
                 String token = part.trim();
                 int parenIdx = token.indexOf('(');
@@ -192,7 +195,7 @@ public class OrderController {
                     token = token.substring(0, parenIdx).trim();
                 }
                 if (token.length() < 3) continue;
-                if (orderRepository.hasUserUsedVoucher(email, token)) {
+                if (usedCodes.contains(token)) {
                     throw new IllegalArgumentException("Mỗi tài khoản chỉ được sử dụng mã giảm giá [" + token + "] 1 lần duy nhất. Bạn đã áp dụng mã này ở đơn hàng trước đó.");
                 }
                 if (voucherRepository != null) {

@@ -789,9 +789,13 @@ function CustomerDashboardContent() {
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [isProcessingPayos, setIsProcessingPayos] = useState(false);
   const [repayHoldSeconds, setRepayHoldSeconds] = useState(PAYMENT_HOLD_SECONDS);
+  const expiredRepayHandledRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!showPayosModal) return;
+    if (!showPayosModal) {
+      expiredRepayHandledRef.current = null;
+      return;
+    }
     if (payosData?.expiredAt) {
       setRepayHoldSeconds(computePaymentRemainingSeconds(null, payosData.expiredAt));
     }
@@ -853,6 +857,45 @@ function CustomerDashboardContent() {
     return () => clearInterval(interval);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosModal, payosData?.orderCode, addNotification]);
+
+  // Auto-cancel overdue QR order & unlock unexpired voucher when 30-min countdown hits 00:00
+  useEffect(() => {
+    if (!showPayosModal || !payosData?.orderCode || repayHoldSeconds > 0) return;
+    const code = payosData.orderCode;
+    if (expiredRepayHandledRef.current === code) return;
+    expiredRepayHandledRef.current = code;
+
+    (async () => {
+      try {
+        const res = await paymentService.checkPaymentStatus(code);
+        if (res?.status === "PAID") return;
+        await catalogService.cancelOrder(code, "Tự động hủy đơn do quá hạn thanh toán QR 30 phút");
+        const targetOrd = orders.find((o) => o.id === code);
+        const email = user?.email || "customer@gmail.com";
+        if (targetOrd?.voucherUsed) {
+          catalogService.unmarkVoucherUsedLocal(email, targetOrd.voucherUsed);
+        }
+        catalogService.getUsedVouchers(email).then((codes) => setUsedVoucherCodes(codes || [])).catch(() => {});
+        setOrders((prev) =>
+          prev.map((o) => {
+            if (o.id !== code) return o;
+            const d = getOrderStatusDetails("CANCELLED", o.paymentMethod, o.createdAtRaw, o.paidAt, o.paymentRef);
+            return {
+              ...o,
+              status: "CANCELLED",
+              statusText: d.text,
+              statusColor: d.color,
+              paymentStatusText: d.paymentStatusText,
+              paymentStatusColor: d.paymentStatusColor,
+              cancelReason: "Tự động hủy đơn do quá hạn thanh toán QR 30 phút",
+            };
+          })
+        );
+      } catch {
+        // Backend scheduler also cancels overdue orders
+      }
+    })();
+  }, [showPayosModal, payosData?.orderCode, repayHoldSeconds, orders, user?.email]);
 
   async function handleOpenPayOS(orderCode: string) {
     const targetOrder = orders.find((o) => o.id === orderCode);
@@ -4373,8 +4416,8 @@ function CustomerDashboardContent() {
                   </span>
                   <span className={cn("text-[11px]", repayHoldSeconds <= 0 ? "text-rose-700" : "text-amber-800")}>
                     {repayHoldSeconds <= 0
-                      ? "Mã QR đã hết hiệu lực, vui lòng đặt lại đơn mới"
-                      : "Hoàn tất thanh toán để xuất kho lạnh ngay"}
+                      ? "Đơn đã tự động hủy; tồn kho & voucher còn hạn đã được mở khóa"
+                      : "Quá 30 phút chưa chuyển khoản, đơn sẽ tự hủy"}
                   </span>
                 </div>
               </div>

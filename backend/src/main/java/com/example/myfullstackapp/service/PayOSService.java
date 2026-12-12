@@ -47,6 +47,8 @@ public class PayOSService {
     private final ObjectMapper objectMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private StockReservationService stockReservations;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderCancellationService orderCancellationService;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -149,8 +151,14 @@ public class PayOSService {
         }
         if (!hasCredentials() || order.getPayosOrderCode() == null || !present(order.getPaymentLinkId()))
             return status;
-        if (providerConfirmsFullPayment(order, fetchPayment(order.getPayosOrderCode())))
+        if (providerConfirmsFullPayment(order, fetchPayment(order.getPayosOrderCode()))) {
             confirmPayment(order, "PAYOS-" + order.getPayosOrderCode());
+        } else if (OrderStatusRules.isPaymentHoldExpired(
+                status, order.getCreatedAt(), order.getPaidAt(), order.getPaymentRef(), LocalDateTime.now())
+                && orderCancellationService != null) {
+            orderCancellationService.expireOverdueOrder(order.getOrderCode());
+            return "CANCELLED";
+        }
         return order.getStatus();
     }
 
