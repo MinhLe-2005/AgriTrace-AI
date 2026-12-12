@@ -72,7 +72,6 @@ export function QuickBuyModal({
   // payOS VietQR Modal state & 30-minute hold countdown
   const [showPayosQr, setShowPayosQr] = useState(false);
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
-  const [isCheckingPayment, setIsCheckingPayment] = useState(false);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(PAYMENT_HOLD_SECONDS); // 30 minutes = 1800 seconds
   const [activeVouchers, setActiveVouchers] = useState<ApiVoucher[]>([]);
   const [hasCopiedContent, setHasCopiedContent] = useState(false);
@@ -593,56 +592,6 @@ export function QuickBuyModal({
     }
   }
 
-  async function handleConfirmPayosPaid() {
-    if (!completedOrderCode) return;
-    setIsCheckingPayment(true);
-    try {
-      const { status } = await paymentService.checkPaymentStatus(completedOrderCode);
-      if (status !== "PAID") {
-        toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
-        return;
-      }
-      addNotification({
-        id: `notif-paid-${completedOrderCode}`,
-        title: `✅ Đã thanh toán VietQR đơn #${completedOrderCode}`,
-        message: `Hệ thống đã nhận ${total.toLocaleString("vi-VN")}đ cho đơn #${completedOrderCode}. Đơn hàng đang được đóng gói tại kho lạnh 2-5°C!`,
-        type: "order",
-        link: `/dashboard/customer?tab=orders&order=${completedOrderCode}`,
-      });
-      addNotification({
-        id: `notif-points-${completedOrderCode}`,
-        title: `🎁 Tích điểm thành công: +${pointsEarned} điểm AgriClub!`,
-        message: `Chúc mừng! Bạn vừa được cộng +${pointsEarned} điểm thưởng từ đơn #${completedOrderCode} vào Ví Hội Viên AgriClub. Bấm để kiểm tra điểm & đổi Voucher giảm giá!`,
-        type: "voucher",
-        link: `/dashboard/customer?tab=points`,
-      });
-      toast.success(`Thanh toán VietQR thành công & cộng +${pointsEarned} điểm AgriClub! Đang mở đơn #${completedOrderCode}...`);
-    } catch {
-      addNotification({
-        id: `notif-paid-${completedOrderCode}`,
-        title: `✅ Đã thanh toán VietQR đơn #${completedOrderCode}`,
-        message: `Hệ thống đã ghi nhận thanh toán cho đơn #${completedOrderCode}. Đơn hàng đang chờ đóng gói kho lạnh!`,
-        type: "order",
-        link: `/dashboard/customer?tab=orders&order=${completedOrderCode}`,
-      });
-      addNotification({
-        id: `notif-points-${completedOrderCode}`,
-        title: `🎁 Tích điểm thành công: +${pointsEarned} điểm AgriClub!`,
-        message: `Chúc mừng! Bạn vừa được cộng +${pointsEarned} điểm thưởng từ đơn #${completedOrderCode} vào Ví Hội Viên AgriClub!`,
-        type: "voucher",
-        link: `/dashboard/customer?tab=points`,
-      });
-      toast.success(`Đã ghi nhận thanh toán & cộng +${pointsEarned} điểm AgriClub! Đang chuyển đến đơn #${completedOrderCode}...`);
-    } finally {
-      setIsCheckingPayment(false);
-      setShowPayosQr(false);
-      setTimeout(() => {
-        onClose();
-        router.push(`/dashboard/customer?tab=orders&order=${completedOrderCode}`);
-      }, 700);
-    }
-  }
-
   function handleCopyTransferContent(text: string) {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       navigator.clipboard.writeText(text);
@@ -1081,19 +1030,8 @@ export function QuickBuyModal({
               </div>
 
               {/* Action Buttons */}
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
-                {payosData.checkoutUrl && holdSecondsLeft > 0 && (
-                  <a
-                    href={payosData.checkoutUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-emerald-600 text-emerald-800 hover:bg-emerald-50 text-xs font-bold transition-all flex items-center justify-center gap-1.5"
-                  >
-                    <ExternalLink size={14} />
-                    <span>Mở Trang Thanh Toán QR</span>
-                  </a>
-                )}
-                {holdSecondsLeft <= 0 ? (
+              {holdSecondsLeft <= 0 ? (
+                <div className="flex justify-center">
                   <button
                     type="button"
                     onClick={() => {
@@ -1105,37 +1043,32 @@ export function QuickBuyModal({
                     <RotateCcw size={14} />
                     <span>Xem Đơn Đã Hủy & Đặt Lại</span>
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleConfirmPayosPaid}
-                    disabled={isCheckingPayment}
-                    className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white text-xs font-black shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                  >
-                    {isCheckingPayment ? (
-                      <>
-                        <Loader2 size={14} className="animate-spin" />
-                        <span>Đang kiểm tra giao dịch...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check size={14} />
-                        <span>Đã Chuyển Khoản Thành Công</span>
-                      </>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-emerald-800 font-medium">
+                    Hệ thống tự động xác nhận đơn hàng ngay sau khi nhận được chuyển khoản.
+                  </p>
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                    {payosData.checkoutUrl && (
+                      <a
+                        href={payosData.checkoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full sm:w-auto px-4 py-2 rounded-xl border border-emerald-600 text-emerald-800 hover:bg-emerald-50 text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+                      >
+                        <ExternalLink size={14} />
+                        <span>Mở Trang Thanh Toán QR</span>
+                      </a>
                     )}
-                  </button>
-                )}
-              </div>
-
-              {holdSecondsLeft > 0 && (
-                <div className="text-center">
-                  <button
-                    type="button"
-                    onClick={handleSafeClose}
-                    className="text-xs text-amber-800 hover:text-amber-950 font-semibold underline cursor-pointer"
-                  >
-                    Thanh toán sau trong Đơn Mua (còn {formatCountdown(holdSecondsLeft)}) →
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleSafeClose}
+                      className="w-full sm:w-auto px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      Thanh toán sau trong Đơn Mua (còn {formatCountdown(holdSecondsLeft)}) →
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

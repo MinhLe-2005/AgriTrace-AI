@@ -787,7 +787,6 @@ function CustomerDashboardContent() {
   // PayOS QR modal state for re-payment
   const [showPayosModal, setShowPayosModal] = useState(false);
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
-  const [isProcessingPayos, setIsProcessingPayos] = useState(false);
   const [repayHoldSeconds, setRepayHoldSeconds] = useState(PAYMENT_HOLD_SECONDS);
   const expiredRepayHandledRef = useRef<string | null>(null);
 
@@ -916,63 +915,6 @@ function CustomerDashboardContent() {
       setShowPayosModal(true);
     } catch (err) {
       toast.error(getApiErrorMessage(err) || "Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
-    }
-  }
-
-  async function handleConfirmPayOS() {
-    if (!payosData) return;
-    setIsProcessingPayos(true);
-    try {
-      const { status } = await paymentService.checkPaymentStatus(payosData.orderCode);
-      if (status !== "PAID") {
-        toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
-        return;
-      }
-      const targetOrd = orders.find((o) => o.id === payosData.orderCode);
-      const pts = targetOrd?.pointsAwarded || 20;
-      addNotification({
-        id: `notif-paid-${payosData.orderCode}`,
-        title: `✅ Đã thanh toán VietQR đơn #${payosData.orderCode}`,
-        message: `Hệ thống đã nhận ${payosData.amount.toLocaleString("vi-VN")}đ cho đơn #${payosData.orderCode}. Đơn hàng đã chuyển sang Chờ đóng gói kho lạnh!`,
-        type: "order",
-        link: `/dashboard/customer?tab=orders&order=${payosData.orderCode}`,
-      });
-      addNotification({
-        id: `notif-points-${payosData.orderCode}`,
-        title: `🎁 Tích điểm thành công: +${pts} điểm AgriClub!`,
-        message: `Chúc mừng! Bạn vừa được cộng +${pts} điểm thưởng từ đơn #${payosData.orderCode} vào Ví Hội Viên AgriClub!`,
-        type: "voucher",
-        link: `/dashboard/customer?tab=points`,
-      });
-      toast.success(`Thanh toán VietQR thành công & cộng +${pts} điểm AgriClub!`);
-      setShowPayosModal(false);
-      loyaltyService.getLoyaltyMe(user?.email || "customer@gmail.com").then((lp) => {
-        if (lp) setLoyaltyProfile(lp);
-      }).catch(() => {});
-      setOrders((prev) =>
-        prev.map((o) => {
-          if (o.id !== payosData.orderCode) return o;
-          const nowIso = new Date().toISOString();
-          const d = getOrderStatusDetails("PAID", o.paymentMethod, o.createdAtRaw, nowIso, o.paymentRef);
-          const updated: Order = {
-            ...o,
-            status: "PAID",
-            paidAt: nowIso,
-            statusText: d.text,
-            statusColor: d.color,
-            paymentStatusText: d.paymentStatusText,
-            paymentStatusColor: d.paymentStatusColor,
-            holdMinutesLeft: 0,
-            timeline: o.timeline.map((step, i) => (i <= 1 ? { ...step, completed: true } : step)),
-          };
-          setSelectedOrder(updated);
-          return updated;
-        })
-      );
-    } catch {
-      toast.error("Không thể xác nhận thanh toán.");
-    } finally {
-      setIsProcessingPayos(false);
     }
   }
 
@@ -4491,14 +4433,22 @@ function CustomerDashboardContent() {
                   <span>Mua lại đơn này (Tạo mã QR mới)</span>
                 </button>
               ) : (
-                <button
-                  onClick={handleConfirmPayOS}
-                  disabled={isProcessingPayos}
-                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Sparkles size={15} />
-                  {isProcessingPayos ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
-                </button>
+                <div className="space-y-2">
+                  <p className="text-[11px] text-center text-emerald-800 font-medium">
+                    Hệ thống tự động xác nhận ngay sau khi bạn chuyển khoản xong.
+                  </p>
+                  {payosData.checkoutUrl && (
+                    <a
+                      href={payosData.checkoutUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-2.5 rounded-xl border border-emerald-600 text-emerald-800 hover:bg-emerald-50 text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <ExternalLink size={14} />
+                      <span>Mở Trang Thanh Toán QR</span>
+                    </a>
+                  )}
+                </div>
               )}
               <button
                 onClick={() => setShowPayosModal(false)}

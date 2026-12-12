@@ -113,7 +113,6 @@ function CartContent() {
   const [paymentMethod, setPaymentMethod] = useState<"payos" | "cod">("payos");
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [showPayosModal, setShowPayosModal] = useState(false);
-  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(1800); // 30 minutes = 1800s
   const subtotal = getSubtotal();
   const [usedVoucherCodes, setUsedVoucherCodes] = useState<string[]>([]);
@@ -541,45 +540,6 @@ function CartContent() {
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Không thể tạo đơn hàng. Vui lòng kiểm tra lại.";
       toast.error(errMsg);
-    }
-  }
-
-  async function handleConfirmPayosPaid() {
-    if (holdSecondsLeft <= 0) {
-      toast.error("Mã QR đã hết hiệu lực 30 phút. Vui lòng tạo lại đơn mới.");
-      return;
-    }
-    setIsProcessingPayment(true);
-    try {
-      if (completedOrderId) {
-        const { status } = await paymentService.checkPaymentStatus(completedOrderId);
-        if (status !== "PAID") {
-          toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
-          return;
-        }
-      }
-      addNotification({
-        id: `notif-paid-${completedOrderId}`,
-        title: `✅ Đã thanh toán VietQR đơn #${completedOrderId}`,
-        message: `Hệ thống đã nhận ${total.toLocaleString("vi-VN")}đ cho đơn #${completedOrderId}. Đơn hàng đã chuyển sang Chờ đóng gói kho lạnh!`,
-        type: "order",
-        link: `/dashboard/customer?tab=orders&order=${completedOrderId}`,
-      });
-      addNotification({
-        id: `notif-points-${completedOrderId}`,
-        title: `🎁 Tích điểm thành công: +${pointsEarned} điểm AgriClub!`,
-        message: `Chúc mừng! Bạn vừa được cộng +${pointsEarned} điểm thưởng từ đơn #${completedOrderId} vào Ví Hội Viên AgriClub!`,
-        type: "voucher",
-        link: `/dashboard/customer?tab=points`,
-      });
-      toast.success(`Thanh toán VietQR thành công & cộng +${pointsEarned} điểm AgriClub! Đang mở đơn #${completedOrderId}...`);
-      setShowPayosModal(false);
-      clearCart();
-      router.push(`/dashboard/customer?tab=orders&order=${completedOrderId}`);
-    } catch {
-      toast.error("Không thể xác nhận thanh toán.");
-    } finally {
-      setIsProcessingPayment(false);
     }
   }
 
@@ -1556,15 +1516,10 @@ function CartContent() {
                     Xem đơn hàng & Đặt lại đơn mới
                   </button>
                 ) : (
-                  <>
-                    <button
-                      onClick={handleConfirmPayosPaid}
-                      disabled={isProcessingPayment}
-                      className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Sparkles size={15} />
-                      {isProcessingPayment ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
-                    </button>
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-center text-emerald-800 font-medium">
+                      Hệ thống tự động xác nhận ngay sau khi nhận được chuyển khoản.
+                    </p>
                     <div className="flex gap-2">
                       {payosData.checkoutUrl && (
                         <a
@@ -1580,15 +1535,14 @@ function CartContent() {
                         onClick={() => {
                           setShowPayosModal(false);
                           clearCart();
-                          toast.info(`Đơn #${payosData.orderCode} đã được lưu tại mục Chờ thanh toán (Giữ hàng 30 phút).`);
                           router.push(`/dashboard/customer?tab=orders&order=${payosData.orderCode}`);
                         }}
                         className="flex-1 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold"
                       >
-                        ⏳ Thanh toán sau (Giữ 30p)
+                        Thanh toán sau (còn {formatCountdown(holdSecondsLeft)})
                       </button>
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
             </div>
