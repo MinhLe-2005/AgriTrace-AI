@@ -878,10 +878,10 @@ function CartContent() {
                     <span>
                       Tích lũy <strong>+{pointsEarned} điểm thưởng</strong> hội viên khi hoàn tất.
                     </span>
-                    <span className="block text-[10px] text-amber-800/80 mt-0.5">
+                    <span className="block text-[11px] text-amber-800/85 mt-0.5 leading-snug">
                       {selectedDiscountVoucher
-                        ? `Tính trên ${eligibleProductTotal.toLocaleString("vi-VN")}đ tiền hàng sau giảm giá (${subtotal.toLocaleString("vi-VN")}đ − ${selectedDiscountVoucher.discount.toLocaleString("vi-VN")}đ) × ${pointsMultiplier}x hạng`
-                        : `10.000đ tiền hàng = 1đ × ${pointsMultiplier}x hạng (không tính phí ship)`}
+                        ? `Tính trên tiền hàng thực trả ${eligibleProductTotal.toLocaleString("vi-VN")}đ (sau trừ voucher ${selectedDiscountVoucher.discount.toLocaleString("vi-VN")}đ) · 10.000đ = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""}`
+                        : `Quy đổi 10.000đ tiền hàng = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""} (không tính phí giao hàng)`}
                     </span>
                   </div>
                 </div>

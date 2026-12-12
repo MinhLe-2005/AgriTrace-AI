@@ -1429,11 +1429,11 @@ export function QuickBuyModal({
                 <div className="flex items-center gap-2 min-w-0">
                   <Sparkles size={16} className="text-amber-600 shrink-0" />
                   <div className="min-w-0">
-                    <span className="font-medium block">Tích lũy điểm thưởng đơn này:</span>
-                    <span className="text-[10px] text-amber-800/85 block">
+                    <span className="font-semibold block">Tích lũy điểm thưởng đơn này:</span>
+                    <span className="text-[11px] text-amber-800/85 block leading-snug">
                       {productDiscountAmount > 0
-                        ? `Tính trên ${eligibleProductTotal.toLocaleString("vi-VN")}đ tiền hàng sau giảm giá (${subtotal.toLocaleString("vi-VN")}đ − ${productDiscountAmount.toLocaleString("vi-VN")}đ) • 10.000đ = 1đ × ${pointsMultiplier}x hạng`
-                        : `Tính trên ${eligibleProductTotal.toLocaleString("vi-VN")}đ tiền hàng • 10.000đ = 1đ × ${pointsMultiplier}x hạng (không tính phí ship)`}
+                        ? `Tính trên tiền hàng thực trả ${eligibleProductTotal.toLocaleString("vi-VN")}đ (sau trừ voucher ${productDiscountAmount.toLocaleString("vi-VN")}đ) · 10.000đ = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""}`
+                        : `Quy đổi 10.000đ tiền hàng = 1 điểm${pointsMultiplier > 1 ? ` × ${pointsMultiplier}x hạng` : ""} (không tính phí giao hàng)`}
                     </span>
                   </div>
                 </div>
