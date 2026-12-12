@@ -4,8 +4,11 @@ Set-Location $PSScriptRoot
 # Set JAVA_HOME
 if (-not $env:JAVA_HOME) {
     $javaCandidates = @(
-        "C:\Program Files\Java\jdk-24",
-        "C:\Program Files\Java\jdk-21",
+        Get-ChildItem -Path "C:\Program Files\Java" -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like "jdk-21*" } |
+            Sort-Object Name -Descending |
+            Select-Object -ExpandProperty FullName
+        "C:\Program Files\Java\jdk-21"
         "C:\Program Files\Java\jdk-17"
     )
     foreach ($cand in $javaCandidates) {

@@ -41,7 +41,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class PayOSService {
-    private static final String PAYOS_API = "https://api-merchant.payos.vn/v2/payment-requests";
     private final AppProperties appProperties;
     private final OrderRepository orderRepository;
     private final LoyaltyService loyaltyService;
@@ -95,7 +94,7 @@ public class PayOSService {
                 "cancelUrl", cancelUrl, "returnUrl", returnUrl, "expiredAt", expireAtEpoch,
                 "signature", hmac(signed, payos.getChecksumKey()));
 
-        var data = callProvider(providerRequest(PAYOS_API).header("Content-Type", "application/json")
+        var data = callProvider(providerRequest(paymentRequestsUrl()).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.valueToTree(body).toString())).build());
         boolean recovered = data == null;
         if (recovered) data = fetchPayment(numericCode);
@@ -230,7 +229,11 @@ public class PayOSService {
     }
 
     private JsonNode fetchPayment(long code) {
-        return hasCredentials() ? callProvider(providerRequest(PAYOS_API + "/" + code).GET().build()) : null;
+        return hasCredentials() ? callProvider(providerRequest(paymentRequestsUrl() + "/" + code).GET().build()) : null;
+    }
+
+    private String paymentRequestsUrl() {
+        return appProperties.getPayos().getApiBaseUrl().replaceFirst("/+$", "") + "/v2/payment-requests";
     }
 
     private HttpRequest.Builder providerRequest(String url) {
