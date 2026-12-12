@@ -1,13 +1,15 @@
 "use client";
 
-import { AlertCircle, ArrowLeft, Check, CheckCircle2, ChevronRight, Clock, Copy, CreditCard, ExternalLink, FileText, Leaf, Loader2, Lock, MapPin, Minus, Package, Phone, Plus, QrCode, RotateCcw, ShieldCheck, Sparkles, Tag, Truck, User, X, Zap } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, ChevronRight, Clock, Copy, CreditCard, ExternalLink, FileText, Leaf, Loader2, Lock, MapPin, Minus, Package, Phone, Plus, QrCode, RotateCcw, ShieldCheck, Sparkles, Tag, Truck, User, X, Zap } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import { computePaymentRemainingSeconds, formatPaymentHoldClock, PAYMENT_HOLD_SECONDS } from "@/lib/payment-hold";
 import { calculateAgriClubPoints } from "@/lib/loyalty-points";
-import { catalogService, type ApiProduct } from "@/services/catalog.service";
+import { catalogService, type ApiProduct, type ApiVoucher } from "@/services/catalog.service";
+import { ShopeeVoucherPicker } from "@/components/cart/shopee-voucher-picker";
+import { evaluateVoucher, type EvaluatedVoucher, type VoucherCategory } from "@/lib/voucher-rules";
 import { loyaltyService } from "@/services/loyalty.service";
 import { paymentService, type PaymentLinkResponse } from "@/services/payment.service";
 import { useAuthStore } from "@/stores/auth-store";
@@ -30,12 +32,6 @@ type AppliedVoucher = {
   message: string;
 };
 
-const QUICK_VOUCHERS = [
-  { code: "FREESHIP", label: "Freeship 25k", desc: "Đơn từ 150k", min: 150000 },
-  { code: "AGRI30", label: "Giảm 30%", desc: "Đơn từ 100k (Tối đa 50k)", min: 100000 },
-  { code: "VIPGOLD", label: "VIP Gold -50k", desc: "Đơn từ 300k", min: 300000 },
-];
-
 export function QuickBuyModal({
   isOpen,
   onClose,
@@ -55,11 +51,13 @@ export function QuickBuyModal({
   );
   const [deliveryNote, setDeliveryNote] = useState("");
 
-  const [voucherInput, setVoucherInput] = useState("");
-  const [appliedVoucher, setAppliedVoucher] = useState<AppliedVoucher | null>(null);
+  const [selectedDiscountVoucher, setSelectedDiscountVoucher] = useState<AppliedVoucher | null>(null);
+  const [selectedFreeshipVoucher, setSelectedFreeshipVoucher] = useState<AppliedVoucher | null>(null);
   const [voucherError, setVoucherError] = useState<string | null>(null);
   const [isValidatingVoucher, setIsValidatingVoucher] = useState(false);
   const [usedVoucherCodes, setUsedVoucherCodes] = useState<string[]>([]);
+  const [userTier, setUserTier] = useState<string>("BRONZE");
+  const [firstOrderEligible, setFirstOrderEligible] = useState<boolean>(true);
 
   const [paymentMethod, setPaymentMethod] = useState<"payos" | "cod">("payos");
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
@@ -76,7 +74,7 @@ export function QuickBuyModal({
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [isCheckingPayment, setIsCheckingPayment] = useState(false);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(PAYMENT_HOLD_SECONDS); // 30 minutes = 1800 seconds
-  const [activeVouchers, setActiveVouchers] = useState<{ code: string; label: string; desc: string }[]>(QUICK_VOUCHERS);
+  const [activeVouchers, setActiveVouchers] = useState<ApiVoucher[]>([]);
   const [hasCopiedContent, setHasCopiedContent] = useState(false);
   const [pointsMultiplier, setPointsMultiplier] = useState<number>(1.0);
 
@@ -85,8 +83,8 @@ export function QuickBuyModal({
     if (isOpen) {
       setCurrentStep(1);
       setQty(initialQty > 0 ? initialQty : 1);
-      setVoucherInput("");
-      setAppliedVoucher(null);
+      setSelectedDiscountVoucher(null);
+      setSelectedFreeshipVoucher(null);
       setVoucherError(null);
       setCompletedOrderCode(null);
       setShowPayosQr(false);
@@ -100,28 +98,38 @@ export function QuickBuyModal({
       if (user?.phone) setReceiverPhone(user.phone);
       if (user?.address) setReceiverAddress(user.address);
 
-      // Fetch used vouchers for this user account (1-use per account)
-      catalogService.getUsedVouchers(user?.email || "customer@gmail.com").then((used) => {
-        setUsedVoucherCodes(used);
-      }).catch(() => {});
-
-      loyaltyService.getLoyaltyMe(user?.email).then((lp) => {
-        setPointsMultiplier(lp?.pointsMultiplier && lp.pointsMultiplier > 0 ? lp.pointsMultiplier : 1.0);
-      }).catch(() => setPointsMultiplier(1.0));
-
-      // Fetch live active vouchers from backend (respects Admin toggles/deletions)
-      catalogService.getVouchers(user?.email).then((list) => {
-        if (list && list.length > 0) {
-          const mapped = list.map((v) => ({
-            code: v.code,
-            label: v.badge || (v.code.includes("10K") ? "-10K" : v.discount.includes("%") ? `-${v.discount}` : v.code),
-            desc: v.title || v.description,
-          }));
-          setActiveVouchers(mapped);
-        } else {
-          setActiveVouchers([]);
+      const targetEmail = user?.email || undefined;
+      Promise.all([
+        catalogService.getVoucherEligibility(targetEmail).catch(() => null),
+        catalogService.getVouchers(targetEmail).catch(() => []),
+        targetEmail ? catalogService.getWalletVouchers(targetEmail).catch(() => []) : Promise.resolve([]),
+        loyaltyService.getLoyaltyMe(targetEmail).catch(() => null),
+      ]).then(([elig, floorList, walletList, lp]) => {
+        if (elig) {
+          setUsedVoucherCodes(elig.usedCodes || []);
+          setUserTier(elig.userTier || "BRONZE");
+          setFirstOrderEligible(Boolean(elig.firstOrderEligible));
+        } else if (targetEmail) {
+          catalogService.getUsedVouchers(targetEmail).then(setUsedVoucherCodes).catch(() => {});
         }
-      }).catch(() => {});
+
+        if (lp?.pointsMultiplier && lp.pointsMultiplier > 0) {
+          setPointsMultiplier(lp.pointsMultiplier);
+        } else {
+          setPointsMultiplier(1.0);
+        }
+        if (lp?.tier && !elig?.userTier) {
+          setUserTier(lp.tier);
+        }
+
+        const merged = new Map<string, ApiVoucher>();
+        for (const v of [...(walletList || []), ...(floorList || [])]) {
+          if (v && v.code) {
+            merged.set(v.code.toUpperCase(), v);
+          }
+        }
+        setActiveVouchers(Array.from(merged.values()));
+      });
     }
   }, [isOpen, initialQty, user]);
 
@@ -190,19 +198,56 @@ export function QuickBuyModal({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosQr, completedOrderCode, onClose, router, addNotification]);
 
+  // Re-evaluate already selected vouchers when quantity/subtotal changes (e.g. drops below minOrder)
+  useEffect(() => {
+    if (!isOpen || !product) return;
+    const sub = (product.price || 0) * (qty || 1);
+    const itemsSnap = [{ cert: product.cert, subtotal: sub }];
+    const ctx = {
+      subtotal: sub,
+      shippingFee: 25000,
+      items: itemsSnap,
+      userTier,
+      firstOrderEligible,
+      usedCodes: usedVoucherCodes,
+    };
+
+    if (selectedDiscountVoucher) {
+      const found = activeVouchers.find((v) => v.code.toUpperCase() === selectedDiscountVoucher.code.toUpperCase());
+      if (found) {
+        const ev = evaluateVoucher(found, ctx);
+        if (!ev.eligible) {
+          setSelectedDiscountVoucher(null);
+          toast.info(`Đã tự động gỡ mã ${ev.code}: ${ev.reasonText}`);
+        } else if (ev.estimatedDiscount !== selectedDiscountVoucher.discount) {
+          setSelectedDiscountVoucher((prev) => (prev ? { ...prev, discount: ev.estimatedDiscount } : null));
+        }
+      }
+    }
+
+    if (selectedFreeshipVoucher) {
+      const found = activeVouchers.find((v) => v.code.toUpperCase() === selectedFreeshipVoucher.code.toUpperCase());
+      if (found) {
+        const ev = evaluateVoucher(found, ctx);
+        if (!ev.eligible) {
+          setSelectedFreeshipVoucher(null);
+          toast.info(`Đã tự động gỡ mã ${ev.code}: ${ev.reasonText}`);
+        }
+      }
+    }
+  }, [isOpen, product, qty, activeVouchers, userTier, firstOrderEligible, usedVoucherCodes, selectedDiscountVoucher, selectedFreeshipVoucher]);
+
   if (!isOpen || !product) return null;
 
   const subtotal = (product.price || 0) * (qty || 1);
   const baseShipping = 25000;
-  const isFreeship = appliedVoucher?.type === "freeship";
+  const isFreeship = Boolean(selectedFreeshipVoucher);
   const shippingFee = isFreeship ? 0 : baseShipping;
-  const discountAmount = appliedVoucher
-    ? appliedVoucher.type === "freeship"
-      ? baseShipping
-      : appliedVoucher.discount
-    : 0;
+  const productDiscountAmount = selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0;
+  const shippingDiscountAmount = isFreeship ? baseShipping : 0;
+  const discountAmount = productDiscountAmount + shippingDiscountAmount;
 
-  const total = Math.max(0, subtotal + shippingFee - (appliedVoucher?.type === "discount" ? appliedVoucher.discount : 0));
+  const total = Math.max(0, subtotal + shippingFee - productDiscountAmount);
   const eligibleProductTotal = Math.max(0, total - shippingFee);
   const pointsEarned = calculateAgriClubPoints(eligibleProductTotal, pointsMultiplier);
 
@@ -235,12 +280,12 @@ export function QuickBuyModal({
     router.push("/login");
   }
 
-  async function handleApplyVoucher(codeToApply?: string) {
+  async function handleApplyVoucher(codeToApply: string) {
     if (!user) {
       redirectToLoginForOrder();
       return;
     }
-    const targetCode = (codeToApply || voucherInput).trim().toUpperCase();
+    const targetCode = codeToApply.trim().toUpperCase();
     if (!targetCode) {
       setVoucherError("Vui lòng nhập mã ưu đãi.");
       return;
@@ -248,7 +293,6 @@ export function QuickBuyModal({
 
     if (usedVoucherCodes.includes(targetCode)) {
       const msg = `Mỗi tài khoản chỉ được dùng mã [${targetCode}] 1 lần duy nhất. Bạn đã sử dụng mã này ở đơn hàng trước.`;
-      setAppliedVoucher(null);
       setVoucherError(msg);
       toast.error(msg);
       return;
@@ -262,22 +306,28 @@ export function QuickBuyModal({
         code: targetCode,
         subtotal,
         email: user?.email || "customer@gmail.com",
+        certs: product?.cert || undefined,
+        eligibleSubtotal: subtotal,
       });
 
       if (!res.valid) {
-        setAppliedVoucher(null);
         setVoucherError(res.message);
         toast.error(res.message);
       } else {
-        setAppliedVoucher({
+        const applied: AppliedVoucher = {
           code: res.code,
           type: res.type || "discount",
           discount: res.discount || 0,
           message: res.message,
-        });
-        setVoucherInput(res.code);
+        };
+        if (applied.type === "freeship") {
+          setSelectedFreeshipVoucher(applied);
+          toast.success(`Đã áp dụng mã Freeship ${res.code} (-${baseShipping.toLocaleString("vi-VN")}đ phí ship)`);
+        } else {
+          setSelectedDiscountVoucher(applied);
+          toast.success(`Đã áp dụng mã ${res.code}: Giảm ${(res.discount || 0).toLocaleString("vi-VN")} đ`);
+        }
         setVoucherError(null);
-        toast.success(`Đã áp dụng mã ${res.code}: ${res.type === "freeship" ? "Miễn phí vận chuyển 25k" : "Giảm " + (res.discount || 0).toLocaleString("vi-VN") + " đ"}`);
       }
     } catch {
       setVoucherError("Không thể kiểm tra mã ưu đãi. Vui lòng thử lại!");
@@ -286,11 +336,30 @@ export function QuickBuyModal({
     }
   }
 
-  function handleRemoveVoucher() {
-    setAppliedVoucher(null);
-    setVoucherInput("");
+  async function handleSelectPickerVoucher(ev: EvaluatedVoucher) {
+    if (!user) {
+      redirectToLoginForOrder();
+      return;
+    }
+    if (
+      (ev.category === "discount" && selectedDiscountVoucher?.code === ev.code) ||
+      (ev.category === "freeship" && selectedFreeshipVoucher?.code === ev.code)
+    ) {
+      handleRemoveVoucherCategory(ev.category);
+      return;
+    }
+    await handleApplyVoucher(ev.code);
+  }
+
+  function handleRemoveVoucherCategory(category: VoucherCategory) {
+    if (category === "freeship") {
+      setSelectedFreeshipVoucher(null);
+      toast.info("Đã gỡ mã miễn phí vận chuyển.");
+    } else {
+      setSelectedDiscountVoucher(null);
+      toast.info("Đã gỡ mã giảm giá đơn hàng.");
+    }
     setVoucherError(null);
-    toast.info("Đã gỡ mã ưu đãi.");
   }
 
   function handleGoToStep2() {
@@ -377,9 +446,15 @@ export function QuickBuyModal({
     setIsSubmitting(true);
 
     try {
-      const voucherText = appliedVoucher
-        ? `${appliedVoucher.code} (${appliedVoucher.type === "freeship" ? "Freeship" : "-" + appliedVoucher.discount.toLocaleString("vi-VN") + "đ"})`
-        : undefined;
+      const voucherText =
+        [
+          selectedDiscountVoucher
+            ? `${selectedDiscountVoucher.code} (-${selectedDiscountVoucher.discount.toLocaleString("vi-VN")}đ)`
+            : null,
+          selectedFreeshipVoucher ? `${selectedFreeshipVoucher.code} (Freeship)` : null,
+        ]
+          .filter(Boolean)
+          .join(" + ") || undefined;
 
       const slotLabels: Record<string, string> = {
         all_day: "Giao hỏa tốc xe lạnh 24H",
@@ -422,8 +497,11 @@ export function QuickBuyModal({
 
       if (voucherText) {
         catalogService.markVoucherUsedLocal(user?.email || "customer@gmail.com", voucherText);
-        if (appliedVoucher) {
-          setUsedVoucherCodes((prev) => Array.from(new Set([...prev, appliedVoucher.code.toUpperCase()])));
+        const newlyUsed: string[] = [];
+        if (selectedDiscountVoucher) newlyUsed.push(selectedDiscountVoucher.code.toUpperCase());
+        if (selectedFreeshipVoucher) newlyUsed.push(selectedFreeshipVoucher.code.toUpperCase());
+        if (newlyUsed.length > 0) {
+          setUsedVoucherCodes((prev) => Array.from(new Set([...prev, ...newlyUsed])));
         }
       }
 
@@ -1136,110 +1214,23 @@ export function QuickBuyModal({
                 </div>
               </div>
 
-              {/* Voucher Application Section */}
-              <div className="space-y-3 p-4 rounded-2xl bg-gray-50/90 border border-gray-200">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900 uppercase tracking-wide">
-                    <Tag size={14} className="text-amber-600" />
-                    <span>Áp Dụng Mã Ưu Đãi (Mỗi mã 1 lần/Tài khoản)</span>
-                  </div>
-                  {appliedVoucher && (
-                    <button
-                      type="button"
-                      onClick={handleRemoveVoucher}
-                      className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
-                    >
-                      Bỏ áp dụng
-                    </button>
-                  )}
-                </div>
-
-                {/* Input & Apply Button */}
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={voucherInput}
-                    onChange={(e) => {
-                      setVoucherInput(e.target.value.toUpperCase());
-                      setVoucherError(null);
-                    }}
-                    placeholder="Nhập mã: FREESHIP, AGRI30, VIPGOLD..."
-                    disabled={!!appliedVoucher}
-                    className="flex-1 h-10 px-3.5 text-xs rounded-xl border border-gray-300 bg-white uppercase font-bold text-gray-900 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-500 outline-none disabled:bg-gray-100 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleApplyVoucher()}
-                    disabled={isValidatingVoucher || !!appliedVoucher}
-                    className="px-5 h-10 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white text-xs font-bold transition-all disabled:opacity-50 shrink-0 flex items-center gap-1 cursor-pointer"
-                  >
-                    {isValidatingVoucher ? <Loader2 size={13} className="animate-spin" /> : "Áp dụng"}
-                  </button>
-                </div>
-
-                {/* Voucher Error Banner */}
-                {voucherError && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
-                    <AlertCircle size={14} className="shrink-0 text-rose-600" />
-                    <span>{voucherError}</span>
-                  </div>
-                )}
-
-                {/* Applied Voucher Success Banner */}
-                {appliedVoucher && (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 flex items-center justify-between shadow-2xs">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 size={16} className="text-emerald-700 shrink-0" />
-                      <span>
-                        Đã áp dụng mã <strong>{appliedVoucher.code}</strong>: Giảm{" "}
-                        <strong className="text-emerald-800">
-                          {appliedVoucher.type === "freeship"
-                            ? "25.000đ (Miễn phí vận chuyển)"
-                            : `${(appliedVoucher.discount || 0).toLocaleString("vi-VN")} đ`}
-                        </strong>
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-bold text-emerald-800 bg-emerald-200/70 px-2 py-0.5 rounded-md">
-                      Thành công
-                    </span>
-                  </div>
-                )}
-
-                {/* Quick Voucher Chips */}
-                {!appliedVoucher && (
-                  <div className="space-y-1.5 pt-1">
-                    <span className="text-gray-500 text-[11px] font-semibold block">
-                      Mã ưu đãi có sẵn (Mỗi tài khoản chỉ được dùng 1 lần/mã):
-                    </span>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {activeVouchers.map((v) => {
-                        const isUsed = usedVoucherCodes.includes(v.code.toUpperCase());
-                        return (
-                          <button
-                            key={v.code}
-                            type="button"
-                            disabled={isUsed}
-                            onClick={() => handleApplyVoucher(v.code)}
-                            className={cn(
-                              "px-2.5 py-1.5 rounded-xl border font-bold text-xs shrink-0 transition-all shadow-2xs flex items-center gap-1.5",
-                              isUsed
-                                ? "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed line-through"
-                                : "border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-50 text-amber-950 hover:bg-amber-100 hover:border-amber-400 cursor-pointer active:scale-95"
-                            )}
-                            title={isUsed ? `Bạn đã sử dụng mã ${v.code} ở đơn trước (Giới hạn 1 lần/tài khoản)` : `Áp dụng mã ${v.code}`}
-                          >
-                            <Tag size={12} className={isUsed ? "text-gray-400" : "text-amber-600"} />
-                            <span>{v.code}</span>
-                            <span className={cn("text-[10px] font-normal", isUsed ? "text-gray-400 no-underline" : "text-amber-800")}>
-                              {isUsed ? "(Đã dùng 1/1)" : `(${v.label})`}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Shopee-style Voucher Picker Section */}
+              <ShopeeVoucherPicker
+                vouchers={activeVouchers}
+                subtotal={subtotal}
+                shippingFee={baseShipping}
+                items={[{ cert: product.cert, subtotal }]}
+                userTier={userTier}
+                firstOrderEligible={firstOrderEligible}
+                usedCodes={usedVoucherCodes}
+                selectedDiscountCode={selectedDiscountVoucher?.code ?? null}
+                selectedFreeshipCode={selectedFreeshipVoucher?.code ?? null}
+                onSelectVoucher={handleSelectPickerVoucher}
+                onRemoveCategory={handleRemoveVoucherCategory}
+                onApplyCustomCode={handleApplyVoucher}
+                isApplyingCode={isValidatingVoucher}
+                customError={voucherError}
+              />
 
               {/* Step 1 Price Breakdown */}
               <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-2 text-xs">
@@ -1251,16 +1242,19 @@ export function QuickBuyModal({
                   <span>Phí giao hàng xe lạnh 24H:</span>
                   <span>
                     {isFreeship ? (
-                      <strong className="text-emerald-700">Miễn phí (Freeship)</strong>
+                      <strong className="text-emerald-700">
+                        <span className="line-through text-gray-400 font-normal mr-1.5">25.000 đ</span>
+                        Miễn phí ({selectedFreeshipVoucher?.code})
+                      </strong>
                     ) : (
                       "25.000 đ"
                     )}
                   </span>
                 </div>
-                {discountAmount > 0 && (
+                {productDiscountAmount > 0 && selectedDiscountVoucher && (
                   <div className="flex justify-between text-emerald-700 font-bold">
-                    <span>Mã giảm giá ({appliedVoucher?.code}):</span>
-                    <span>-{discountAmount.toLocaleString("vi-VN")} đ</span>
+                    <span>Mã giảm giá ({selectedDiscountVoucher.code}):</span>
+                    <span>-{productDiscountAmount.toLocaleString("vi-VN")} đ</span>
                   </div>
                 )}
                 <div className="pt-2 border-t border-gray-200 flex justify-between text-sm font-extrabold text-gray-900">
@@ -1487,7 +1481,11 @@ export function QuickBuyModal({
                   <div className="flex justify-between items-center text-emerald-700 font-bold bg-emerald-50/80 px-2 py-1 rounded-lg border border-emerald-200/60">
                     <div className="flex items-center gap-1 text-[11px]">
                       <Tag size={13} className="text-emerald-600" />
-                      <span>Ưu đãi áp dụng ({appliedVoucher?.code}):</span>
+                      <span>
+                        Ưu đãi áp dụng (
+                        {[selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code].filter(Boolean).join(" + ")}
+                        ):
+                      </span>
                     </div>
                     <span>-{discountAmount.toLocaleString("vi-VN")} đ</span>
                   </div>

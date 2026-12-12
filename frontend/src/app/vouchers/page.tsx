@@ -7,6 +7,7 @@ import { catalogService, type ApiVoucher } from "@/services/catalog.service";
 import { loyaltyService } from "@/services/loyalty.service";
 import { getApiErrorMessage } from "@/lib/api";
 import { formatLoyaltyTierLabel, formatVoucherMoneyOrPct, meetsLoyaltyTier, normalizeLoyaltyTier } from "@/lib/loyalty-points";
+import { extractVoucherExpDisplay, parseVoucherMoneyVnd } from "@/lib/voucher-rules";
 import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
@@ -21,6 +22,9 @@ type VoucherCardModel = {
   shortDiscount: string;
   minOrder: string;
   minTier: string;
+  maxDiscount: number | null;
+  firstOrderOnly: boolean;
+  applicableCert: string | null;
   expiry: string;
   tag: string;
   theme: {
@@ -42,15 +46,19 @@ function mapApiVoucherToCard(v: ApiVoucher): VoucherCardModel {
     ? d
     : `${Math.round(Number(d.replace(/[^0-9]/g, "")) / 1000) || 10}K`;
 
+  const minOrderNum = parseVoucherMoneyVnd(v.minOrder);
   return {
     code,
     category,
     title: v.title,
-    discountText: d.endsWith("%") ? `Giảm ${d}` : `Giảm ${formatVoucherMoneyOrPct(d)}`,
+    discountText: d.endsWith("%") ? `Giảm ${d.replace(/[^0-9.%]/g, "")}` : `Giảm ${formatVoucherMoneyOrPct(d)}`,
     shortDiscount,
-    minOrder: formatVoucherMoneyOrPct(v.minOrder),
+    minOrder: minOrderNum > 0 ? `${minOrderNum.toLocaleString("vi-VN")} đ` : "Từ 0 đ",
     minTier,
-    expiry: v.exp || "31/12/2026",
+    maxDiscount: v.maxDiscount && v.maxDiscount > 0 ? Number(v.maxDiscount) : null,
+    firstOrderOnly: Boolean(v.firstOrderOnly),
+    applicableCert: v.applicableCert ? v.applicableCert.trim().toUpperCase() : null,
+    expiry: extractVoucherExpDisplay(v.exp),
     tag: isShipping ? "Freeship" : isVip ? `Hạng ${minTier}` : v.badge || "Giảm giá",
     theme: isShipping
       ? { stubBg: "from-emerald-600 to-teal-700", accent: "text-emerald-700 bg-emerald-50 border-emerald-200" }
@@ -340,13 +348,28 @@ export default function VouchersPage() {
                         {v.title}
                       </h3>
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 mt-1.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 mt-1.5">
                         <span>
                           Đơn tối thiểu: <strong className="text-gray-700">{v.minOrder}</strong>
                         </span>
+                        {v.maxDiscount && (
+                          <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                            Giảm tối đa {v.maxDiscount.toLocaleString("vi-VN")} đ
+                          </span>
+                        )}
                         {v.minTier !== "BRONZE" && (
                           <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
                             Từ {formatLoyaltyTierLabel(v.minTier)}
+                          </span>
+                        )}
+                        {v.firstOrderOnly && (
+                          <span className="text-[11px] font-semibold text-sky-800 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
+                            Đơn đầu tiên
+                          </span>
+                        )}
+                        {v.applicableCert && (
+                          <span className="text-[11px] font-semibold text-lime-800 bg-lime-50 px-2 py-0.5 rounded-md border border-lime-200">
+                            Chỉ hàng {v.applicableCert}
                           </span>
                         )}
                       </div>

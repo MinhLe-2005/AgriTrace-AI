@@ -48,9 +48,19 @@ export type ApiVoucher = {
   discount: string;
   minOrder: string;
   minTier?: string;
+  maxDiscount?: number | null;
+  firstOrderOnly?: boolean | null;
+  applicableCert?: string | null;
   exp: string;
   ownerEmail?: string | null;
   active: boolean;
+};
+
+export type VoucherEligibilitySummary = {
+  userTier: string;
+  nonCancelledOrderCount: number;
+  firstOrderEligible: boolean;
+  usedCodes: string[];
 };
 
 export type ApiTraceability = {
@@ -251,11 +261,43 @@ export const catalogService = {
     }
   },
 
-  async validateVoucher(params: { code: string; subtotal?: number; email?: string }): Promise<{
+  async getVoucherEligibility(email?: string): Promise<VoucherEligibilitySummary> {
+    if (!email) {
+      return {
+        userTier: "BRONZE",
+        nonCancelledOrderCount: 0,
+        firstOrderEligible: true,
+        usedCodes: [],
+      };
+    }
+    try {
+      const res = await api.get<VoucherEligibilitySummary>("/vouchers/eligibility", {
+        params: { email },
+      });
+      return res.data;
+    } catch {
+      return {
+        userTier: "BRONZE",
+        nonCancelledOrderCount: 0,
+        firstOrderEligible: true,
+        usedCodes: await this.getUsedVouchers(email),
+      };
+    }
+  },
+
+  async validateVoucher(params: {
+    code: string;
+    subtotal?: number;
+    email?: string;
+    certs?: string;
+    eligibleSubtotal?: number;
+  }): Promise<{
     valid: boolean;
     code: string;
     type?: "freeship" | "discount";
     discount?: number;
+    maxDiscount?: number;
+    minOrder?: number;
     message: string;
   }> {
     const res = await api.get("/vouchers/validate", { params });

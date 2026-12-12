@@ -39,5 +39,12 @@ public class CreateVoucherRequest {
     @Size(max = 20)
     private String minTier;
 
+    private Long maxDiscount;
+
+    private Boolean firstOrderOnly;
+
+    @Size(max = 32)
+    private String applicableCert;
+
     private Boolean active;
 }

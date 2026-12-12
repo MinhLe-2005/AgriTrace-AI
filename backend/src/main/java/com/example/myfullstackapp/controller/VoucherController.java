@@ -6,6 +6,7 @@ import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.repository.OrderRepository;
 import com.example.myfullstackapp.repository.VoucherRepository;
 import com.example.myfullstackapp.service.LoyaltyService;
+import com.example.myfullstackapp.service.VoucherRuleHelper;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -13,6 +14,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.*;
 
 @RestController
@@ -30,16 +32,46 @@ public class VoucherController {
             Authentication authentication
     ) {
         String resolvedEmail = resolveOptionalEmail(email, authentication);
+        LocalDate today = LocalDate.now();
         Map<String, Voucher> result = new LinkedHashMap<>();
         for (Voucher v : voucherRepository.findByActiveTrueAndOwnerEmailIsNull()) {
-            result.put(v.getCode().toUpperCase(), v);
-        }
-        if (resolvedEmail != null && !resolvedEmail.isBlank()) {
-            for (Voucher v : voucherRepository.findByActiveTrueAndOwnerEmailIgnoreCase(resolvedEmail)) {
+            if (!VoucherRuleHelper.isExpired(v.getExp(), today)) {
                 result.put(v.getCode().toUpperCase(), v);
             }
         }
+        if (resolvedEmail != null && !resolvedEmail.isBlank()) {
+            for (Voucher v : voucherRepository.findByActiveTrueAndOwnerEmailIgnoreCase(resolvedEmail)) {
+                if (!VoucherRuleHelper.isExpired(v.getExp(), today)) {
+                    result.put(v.getCode().toUpperCase(), v);
+                }
+            }
+        }
         return ResponseEntity.ok(new ArrayList<>(result.values()));
+    }
+
+    @GetMapping("/eligibility")
+    public ResponseEntity<Map<String, Object>> getVoucherEligibility(
+            @RequestParam(required = false) String email,
+            Authentication authentication
+    ) {
+        String resolvedEmail = resolveOptionalEmail(email, authentication);
+        String userTier = "BRONZE";
+        long nonCancelledOrderCount = 0L;
+        List<String> usedCodes = List.of();
+        if (resolvedEmail != null && !resolvedEmail.isBlank()) {
+            var membership = loyaltyService.getOrCreateMembership(resolvedEmail);
+            if (membership != null) {
+                userTier = LoyaltyService.normalizeTier(membership.getTier());
+            }
+            nonCancelledOrderCount = orderRepository.countByUserEmailIgnoreCaseAndStatusNot(resolvedEmail.trim(), "CANCELLED");
+            usedCodes = extractUsedVoucherCodes(resolvedEmail.trim());
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("userTier", userTier);
+        body.put("nonCancelledOrderCount", nonCancelledOrderCount);
+        body.put("firstOrderEligible", nonCancelledOrderCount == 0L);
+        body.put("usedCodes", usedCodes);
+        return ResponseEntity.ok(body);
     }
 
     @GetMapping("/wallet")
@@ -89,13 +121,12 @@ public class VoucherController {
         return ResponseEntity.ok(voucherRepository.findAll());
     }
 
-    @GetMapping("/used")
-    public ResponseEntity<List<String>> getUsedVouchers(@RequestParam(required = false) String email) {
+    private List<String> extractUsedVoucherCodes(String email) {
         if (email == null || email.isBlank()) {
-            return ResponseEntity.ok(List.of());
+            return List.of();
         }
         List<String> rawStrings = orderRepository.findUsedVoucherStringsByUser(email.trim());
-        java.util.Set<String> codes = new java.util.LinkedHashSet<>();
+        Set<String> codes = new LinkedHashSet<>();
         for (String raw : rawStrings) {
             if (raw == null || raw.isBlank()) continue;
             for (String part : raw.toUpperCase().split("[+,;]")) {
@@ -109,7 +140,12 @@ public class VoucherController {
                 }
             }
         }
-        return ResponseEntity.ok(new java.util.ArrayList<>(codes));
+        return new ArrayList<>(codes);
+    }
+
+    @GetMapping("/used")
+    public ResponseEntity<List<String>> getUsedVouchers(@RequestParam(required = false) String email) {
+        return ResponseEntity.ok(extractUsedVoucherCodes(email));
     }
 
     @GetMapping("/{code}")
@@ -138,6 +174,10 @@ public class VoucherController {
                 .discount(discount)
                 .minOrder(req.getMinOrder())
                 .minTier(LoyaltyService.normalizeTier(req.getMinTier()))
+                .maxDiscount(req.getMaxDiscount() != null && req.getMaxDiscount() > 0 ? req.getMaxDiscount() : null)
+                .firstOrderOnly(Boolean.TRUE.equals(req.getFirstOrderOnly()))
+                .applicableCert(req.getApplicableCert() != null && !req.getApplicableCert().isBlank()
+                        ? req.getApplicableCert().trim().toUpperCase() : null)
                 .exp(req.getExp())
                 .active(req.getActive() == null || req.getActive())
                 .build();
@@ -167,6 +207,10 @@ public class VoucherController {
         existing.setDiscount(discount);
         existing.setMinOrder(req.getMinOrder());
         existing.setMinTier(LoyaltyService.normalizeTier(req.getMinTier()));
+        existing.setMaxDiscount(req.getMaxDiscount() != null && req.getMaxDiscount() > 0 ? req.getMaxDiscount() : null);
+        existing.setFirstOrderOnly(Boolean.TRUE.equals(req.getFirstOrderOnly()));
+        existing.setApplicableCert(req.getApplicableCert() != null && !req.getApplicableCert().isBlank()
+                ? req.getApplicableCert().trim().toUpperCase() : null);
         existing.setExp(req.getExp());
         if (req.getActive() != null) {
             existing.setActive(req.getActive());
@@ -198,6 +242,8 @@ public class VoucherController {
             @RequestParam String code,
             @RequestParam(required = false, defaultValue = "0") long subtotal,
             @RequestParam(required = false) String email,
+            @RequestParam(required = false) String certs,
+            @RequestParam(required = false) Long eligibleSubtotal,
             Authentication authentication
     ) {
         String cleanCode = code.trim().toUpperCase();
@@ -215,7 +261,15 @@ public class VoucherController {
             return ResponseEntity.ok(Map.of(
                     "valid", false,
                     "code", cleanCode,
-                    "message", "Mã ưu đãi [" + cleanCode + "] hiện đang tạm dừng hoặc đã hết hiệu lực."
+                    "message", "Mã ưu đãi [" + cleanCode + "] hiện đang tạm dừng."
+            ));
+        }
+
+        if (VoucherRuleHelper.isExpired(voucher.getExp(), LocalDate.now())) {
+            return ResponseEntity.ok(Map.of(
+                    "valid", false,
+                    "code", cleanCode,
+                    "message", "Mã ưu đãi [" + cleanCode + "] đã hết hạn sử dụng (" + voucher.getExp() + ")."
             ));
         }
 
@@ -252,6 +306,24 @@ public class VoucherController {
             }
         }
 
+        if (Boolean.TRUE.equals(voucher.getFirstOrderOnly())) {
+            if (resolvedEmail == null || resolvedEmail.isBlank()) {
+                return ResponseEntity.ok(Map.of(
+                        "valid", false,
+                        "code", cleanCode,
+                        "message", "Mã [" + cleanCode + "] chỉ áp dụng cho đơn hàng đầu tiên. Vui lòng đăng nhập."
+                ));
+            }
+            long orderCount = orderRepository.countByUserEmailIgnoreCaseAndStatusNot(resolvedEmail.trim(), "CANCELLED");
+            if (orderCount > 0) {
+                return ResponseEntity.ok(Map.of(
+                        "valid", false,
+                        "code", cleanCode,
+                        "message", "Mã [" + cleanCode + "] chỉ áp dụng cho đơn hàng đầu tiên trên AgriTrace."
+                ));
+            }
+        }
+
         // Check if user already used this voucher (1 use per account)
         if (resolvedEmail != null && !resolvedEmail.isBlank()) {
             boolean used = orderRepository.hasUserUsedVoucher(resolvedEmail, cleanCode);
@@ -264,53 +336,47 @@ public class VoucherController {
             }
         }
 
-        // Min order check
-        long minOrder = 0L;
-        if (voucher.getMinOrder() != null && !voucher.getMinOrder().isBlank()) {
-            try {
-                minOrder = Long.parseLong(voucher.getMinOrder().replaceAll("[^0-9]", ""));
-            } catch (Exception ignored) {
-                minOrder = 0L;
+        // Check product certification eligibility if applicableCert is configured
+        if (voucher.getApplicableCert() != null && !voucher.getApplicableCert().isBlank()
+                && certs != null && !certs.isBlank()) {
+            List<String> certList = Arrays.stream(certs.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList();
+            if (!VoucherRuleHelper.matchesCert(voucher.getApplicableCert(), certList)) {
+                return ResponseEntity.ok(Map.of(
+                        "valid", false,
+                        "code", cleanCode,
+                        "message", "Mã [" + cleanCode + "] chỉ áp dụng cho nông sản đạt chứng nhận " + voucher.getApplicableCert() + "."
+                ));
             }
         }
 
-        if (subtotal > 0 && subtotal < minOrder) {
+        // Min order check
+        long minOrder = VoucherRuleHelper.parseAmountVnd(voucher.getMinOrder());
+        long scopedSubtotal = (eligibleSubtotal != null && eligibleSubtotal > 0) ? eligibleSubtotal : subtotal;
+        if (scopedSubtotal < minOrder) {
+            long shortfall = Math.max(0L, minOrder - scopedSubtotal);
             return ResponseEntity.ok(Map.of(
                     "valid", false,
                     "code", cleanCode,
-                    "message", String.format("Đơn hàng tối thiểu phải từ %,d đ để áp dụng mã [%s].", minOrder, cleanCode)
+                    "message", String.format("Đơn hàng tối thiểu từ %,d đ (cần mua thêm %,d đ) để áp dụng mã [%s].", minOrder, shortfall, cleanCode)
             ));
         }
 
-        // Discount computation from DB configuration
-        long discountAmount = 0L;
-        if (voucher.getDiscount() != null && !voucher.getDiscount().isBlank()) {
-            String d = voucher.getDiscount().trim();
-            if (d.endsWith("%")) {
-                try {
-                    double pct = Double.parseDouble(d.replace("%", "").trim()) / 100.0;
-                    discountAmount = Math.round(subtotal * pct);
-                } catch (Exception ignored) {
-                    discountAmount = 0L;
-                }
-            } else {
-                try {
-                    discountAmount = Long.parseLong(d.replaceAll("[^0-9]", ""));
-                } catch (Exception ignored) {
-                    discountAmount = 0L;
-                }
-            }
+        long discountAmount = VoucherRuleHelper.computeDiscountAmount(voucher, subtotal, scopedSubtotal);
+        String type = VoucherRuleHelper.resolveVoucherType(voucher);
+
+        Map<String, Object> okBody = new LinkedHashMap<>();
+        okBody.put("valid", true);
+        okBody.put("code", cleanCode);
+        okBody.put("type", type);
+        okBody.put("discount", discountAmount);
+        if (voucher.getMaxDiscount() != null && voucher.getMaxDiscount() > 0) {
+            okBody.put("maxDiscount", voucher.getMaxDiscount());
         }
-
-        String badgeText = voucher.getBadge() != null ? voucher.getBadge().toUpperCase() : "";
-        String type = (cleanCode.contains("SHIP") || badgeText.contains("FREESHIP")) ? "freeship" : "discount";
-
-        return ResponseEntity.ok(Map.of(
-                "valid", true,
-                "code", cleanCode,
-                "type", type,
-                "discount", discountAmount,
-                "message", "Áp dụng mã giảm giá thành công!"
-        ));
+        okBody.put("minOrder", minOrder);
+        okBody.put("message", "Áp dụng mã ưu đãi thành công!");
+        return ResponseEntity.ok(okBody);
     }
 }
