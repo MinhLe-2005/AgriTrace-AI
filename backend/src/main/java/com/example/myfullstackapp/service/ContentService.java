@@ -9,6 +9,7 @@ import com.example.myfullstackapp.repository.BlogPostRepository;
 import com.example.myfullstackapp.repository.CampaignRepository;
 import com.example.myfullstackapp.util.SlugUtil;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +24,9 @@ import java.util.UUID;
 public class ContentService {
     private final CampaignRepository campaignRepository;
     private final BlogPostRepository blogPostRepository;
+
+    @Autowired(required = false)
+    private RagKnowledgeService ragKnowledgeService;
 
     // ───────────── Campaigns ─────────────
 
@@ -111,7 +115,9 @@ public class ContentService {
         p.setId("blog-" + shortId());
         p.setSlug(SlugUtil.uniqueSlug(req.getSlug(), req.getTitle(), blogPostRepository::existsBySlug));
         applyBlogPost(p, req);
-        return blogPostRepository.save(p);
+        BlogPost saved = blogPostRepository.save(p);
+        if (ragKnowledgeService != null) ragKnowledgeService.syncBlogPost(saved);
+        return saved;
     }
 
     @Transactional
@@ -119,19 +125,24 @@ public class ContentService {
         BlogPost p = findBlogPost(id);
         p.setSlug(SlugUtil.uniqueSlug(req.getSlug(), req.getTitle(), s -> blogPostRepository.existsBySlugAndIdNot(s, id)));
         applyBlogPost(p, req);
-        return blogPostRepository.save(p);
+        BlogPost saved = blogPostRepository.save(p);
+        if (ragKnowledgeService != null) ragKnowledgeService.syncBlogPost(saved);
+        return saved;
     }
 
     @Transactional
     public BlogPost toggleBlogPost(String id) {
         BlogPost p = findBlogPost(id);
         p.setActive(!Boolean.TRUE.equals(p.getActive()));
-        return blogPostRepository.save(p);
+        BlogPost saved = blogPostRepository.save(p);
+        if (ragKnowledgeService != null) ragKnowledgeService.syncBlogPost(saved);
+        return saved;
     }
 
     @Transactional
     public void deleteBlogPost(String id) {
         blogPostRepository.delete(findBlogPost(id));
+        if (ragKnowledgeService != null) ragKnowledgeService.deactivateBySourceKey("blog:" + id);
     }
 
     private BlogPost findBlogPost(String id) {

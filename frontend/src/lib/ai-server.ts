@@ -109,3 +109,84 @@ export async function callGeminiMultimodal(options: {
   }
   return null;
 }
+
+export async function embedGeminiText(options: {
+  apiKey: string;
+  text: string;
+  taskType?: "RETRIEVAL_QUERY" | "RETRIEVAL_DOCUMENT";
+  title?: string;
+  outputDimensionality?: number;
+  timeoutMs?: number;
+}): Promise<number[] | null> {
+  const cleanText = (options.text || "").trim();
+  if (!cleanText) return null;
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${options.apiKey}`;
+    const payload: Record<string, unknown> = {
+      content: { parts: [{ text: cleanText.slice(0, 6000) }] },
+      taskType: options.taskType ?? "RETRIEVAL_QUERY",
+      outputDimensionality: options.outputDimensionality ?? 768,
+    };
+    if (options.title && options.taskType === "RETRIEVAL_DOCUMENT") {
+      payload.title = options.title.slice(0, 200);
+    }
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 5000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const values = data?.embedding?.values;
+    return Array.isArray(values) && values.length === (options.outputDimensionality ?? 768) ? values : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncPendingRagEmbeddings(options: {
+  apiBase: string;
+  apiKey: string;
+  limit?: number;
+}): Promise<number> {
+  try {
+    const res = await fetch(
+      `${options.apiBase}/rag/pending-embeddings?limit=${options.limit ?? 20}`,
+      { cache: "no-store", signal: AbortSignal.timeout(3500) }
+    );
+    if (!res.ok) return 0;
+    const json = (await res.json()) as {
+      data?: Array<{ id: string; title: string; content: string; contentHash: string }>;
+    };
+    const pending = Array.isArray(json?.data) ? json.data : [];
+    if (pending.length === 0) return 0;
+
+    const embedded = await Promise.all(
+      pending.map(async (item) => {
+        const vector = await embedGeminiText({
+          apiKey: options.apiKey,
+          text: `${item.title}\n${item.content}`,
+          taskType: "RETRIEVAL_DOCUMENT",
+          title: item.title,
+          timeoutMs: 6000,
+        });
+        return vector ? { id: item.id, contentHash: item.contentHash, embedding: vector } : null;
+      })
+    );
+    const ready = embedded.filter((x): x is { id: string; contentHash: string; embedding: number[] } => x !== null);
+    if (ready.length === 0) return 0;
+
+    const saveRes = await fetch(`${options.apiBase}/rag/embeddings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: ready }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!saveRes.ok) return 0;
+    const savedJson = (await saveRes.json()) as { data?: { updated?: number } };
+    return Number(savedJson?.data?.updated ?? ready.length);
+  } catch {
+    return 0;
+  }
+}

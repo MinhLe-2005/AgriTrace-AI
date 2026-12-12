@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   callGeminiMultimodal,
+  embedGeminiText,
   parseDataUrlImage,
   resolveBackendApiBase,
   resolveGeminiApiKey,
+  syncPendingRagEmbeddings,
   type GeminiContent,
   type GeminiPart,
 } from "@/lib/ai-server";
@@ -61,6 +63,16 @@ interface CustomerLoyaltyEntry {
   pointsMultiplier: number;
 }
 
+interface RagMatchEntry {
+  id: string;
+  sourceType: string;
+  title: string;
+  url?: string | null;
+  content: string;
+  score: number;
+  vectorMatched: boolean;
+}
+
 interface LiveStoreContext {
   products: CatalogEntry[];
   campaigns: CampaignItem[];
@@ -69,6 +81,7 @@ interface LiveStoreContext {
   loyalty: CustomerLoyaltyEntry | null;
   matchedTrace: Record<string, unknown> | null;
   matchedJourney: Record<string, unknown> | null;
+  ragMatches: RagMatchEntry[];
   pageContext?: WebPageContext;
   isAuthenticated: boolean;
   userName?: string;
@@ -261,6 +274,7 @@ async function fetchLiveStoreContext(options: {
   userName?: string;
   lastUserMessage: string;
   pageContext?: WebPageContext;
+  geminiApiKey?: string | null;
 }): Promise<LiveStoreContext> {
   const apiBase = resolveBackendApiBase();
   const rawToken = typeof options.authToken === "string" ? options.authToken.trim() : "";
@@ -293,7 +307,21 @@ async function fetchLiveStoreContext(options: {
     ? options.lastUserMessage.match(/\bAGRI-[A-Z0-9-]{2,}\b/i) || pageProbeText.match(/\bAGRI-[A-Z0-9-]{2,}\b/i)
     : null;
 
-  const [rawProducts, rawCampaigns, rawVouchers, rawWalletVouchers, rawOrders, rawLoyalty, rawTrace, rawJourney] =
+  const queryVectorPromise =
+    options.geminiApiKey && options.lastUserMessage.trim().length > 0
+      ? (async () => {
+          // Lazily backfill any un-embedded chunks (up to 15 per turn) so pgvector stays warm
+          await syncPendingRagEmbeddings({ apiBase, apiKey: options.geminiApiKey!, limit: 15 });
+          return embedGeminiText({
+            apiKey: options.geminiApiKey!,
+            text: options.lastUserMessage,
+            taskType: "RETRIEVAL_QUERY",
+            timeoutMs: 4500,
+          });
+        })()
+      : Promise.resolve(null);
+
+  const [rawProducts, rawCampaigns, rawVouchers, rawWalletVouchers, rawOrders, rawLoyalty, rawTrace, rawJourney, queryVector] =
     await Promise.all([
       safeFetchJson(`${apiBase}/products`),
       safeFetchJson(`${apiBase}/campaigns`),
@@ -313,7 +341,35 @@ async function fetchLiveStoreContext(options: {
       orderMatch && isAuthenticated
         ? safeFetchJson(`${apiBase}/orders/${encodeURIComponent(orderMatch[0].toUpperCase())}/journey`, authHeaders)
         : Promise.resolve(null),
+      queryVectorPromise,
     ]);
+
+  let ragMatches: RagMatchEntry[] = [];
+  if (options.lastUserMessage.trim().length > 0) {
+    try {
+      const ragRes = await fetch(`${apiBase}/rag/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: options.lastUserMessage,
+          embedding: queryVector ?? null,
+          topK: 5,
+        }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(4500),
+      });
+      if (ragRes.ok) {
+        const ragJson = (await ragRes.json()) as { data?: RagMatchEntry[] };
+        if (Array.isArray(ragJson?.data)) {
+          ragMatches = ragJson.data.filter(
+            (m) => m && m.content && (m.vectorMatched ? m.score >= 0.32 : m.score >= 0.2)
+          );
+        }
+      }
+    } catch {
+      // Keep chat responsive even if RAG search times out
+    }
+  }
 
   const activeCampaigns: CampaignItem[] = Array.isArray(rawCampaigns)
     ? filterActiveCampaigns(rawCampaigns as CampaignItem[])
@@ -425,6 +481,7 @@ async function fetchLiveStoreContext(options: {
     loyalty,
     matchedTrace,
     matchedJourney,
+    ragMatches,
     pageContext: options.pageContext,
     isAuthenticated,
     userName: isAuthenticated ? verifiedName : undefined,
@@ -546,6 +603,19 @@ function buildSystemInstruction(ctx: LiveStoreContext): string {
     }${ctx.pageContext.visibleText ? `\n- Nội dung hiển thị trên màn hình:\n${ctx.pageContext.visibleText}` : ""}\n`;
   }
 
+  let ragSection = "";
+  if (ctx.ragMatches && ctx.ragMatches.length > 0) {
+    const ragLines = ctx.ragMatches
+      .map(
+        (m, i) =>
+          `  ${i + 1}. [${m.sourceType}${m.vectorMatched ? ` · pgvector ${Math.round(m.score * 100)}%` : ""}] ${m.title}${
+            m.url ? ` (${m.url})` : ""
+          }\n     ${m.content}`
+      )
+      .join("\n");
+    ragSection = `\nKHO TRI THỨC VECTOR RAG (pgvector - TRUY XUẤT NGỮ NGHĨA LIÊN QUAN NHẤT TỚI CÂU HỎI):\n${ragLines}\n`;
+  }
+
   return `VAI TRÒ & PHẠM VI HOẠT ĐỘNG BẮT BUỘC (ƯU TIÊN SỐ 1):
 Bạn là **Trợ lý AI chuyên biệt của Hệ Thống Nông Sản Sạch AgriTrace AI**.
 Bạn CHỈ được phép hỗ trợ và trả lời các câu hỏi liên quan trực tiếp đến **AgriTrace AI**:
@@ -573,7 +643,7 @@ VOUCHER ĐANG MỞ HIỆN TẠI:
 ${voucherText}
 ${customerSection}
 ${lookupSection}
-
+${ragSection}
 ${FAQ_KNOWLEDGE_PROMPT}
 
 QUY TẮC NÚT HÀNH ĐỘNG (INTERACTIVE ACTION BUTTONS):
@@ -733,6 +803,18 @@ function guardChatRequest(userMessage: string, hasImage: boolean): { kind: "secu
     "lien he",
     "faq",
     "chinh sach",
+    "msvt",
+    "ma so vung trong",
+    "chieu xa",
+    "thuy canh",
+    "brix",
+    "ky thuat trong",
+    "canh tac",
+    "meo",
+    "kien thuc",
+    "cam nang",
+    "blog",
+    "xuat khau",
     "xin chao",
     "chao",
     "hello",
@@ -1029,6 +1111,20 @@ function buildSmartFallbackReply(userMessage: string, ctx: LiveStoreContext, has
     );
   }
 
+  // 6.5. Tri thức truy xuất từ Vector RAG / Keyword (Blog, Kỹ thuật trồng trọt, Kiến thức xuất khẩu, Admin FAQ mới)
+  if (ctx.ragMatches && ctx.ragMatches.length > 0) {
+    const topHits = ctx.ragMatches.slice(0, 2);
+    const ragText = topHits
+      .map((m) => `- **${m.title}:** ${m.content}`)
+      .join("\n\n");
+    const firstUrl = topHits[0]?.url || "/faq";
+    return (
+      `Dạ chào ${ctx.userName || "bạn"}! 📚 Dưới đây là thông tin từ **Kho tri thức AgriTrace**:\n\n${ragText}\n\n` +
+      `[[ACTION: 📖 Xem Chi Tiết Tài Liệu | ${firstUrl}]]\n` +
+      "[[ACTION: 🛒 Xem Nông Sản Hôm Nay | /products]]"
+    );
+  }
+
   // 7. Off-topic check when Gemini is unavailable
   if (
     normUser &&
@@ -1131,19 +1227,21 @@ export async function POST(req: NextRequest) {
     }
 
     const pageContext = sanitizePageContext(rawPageContext);
+    const apiKey = resolveGeminiApiKey();
 
     const liveContext = await fetchLiveStoreContext({
       authToken,
       userName,
       lastUserMessage,
       pageContext,
+      geminiApiKey: apiKey,
     });
 
-    const apiKey = resolveGeminiApiKey();
     if (!apiKey) {
       return NextResponse.json({
         reply: buildSmartFallbackReply(lastUserMessage, liveContext, Boolean(latestImage)),
         model: "agritrace-live-advisor",
+        ragMatchesCount: liveContext.ragMatches.length,
       });
     }
 
@@ -1172,12 +1270,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         reply: buildSmartFallbackReply(lastUserMessage, liveContext, Boolean(latestImage)),
         model: "agritrace-live-advisor",
+        ragMatchesCount: liveContext.ragMatches.length,
       });
     }
 
     return NextResponse.json({
       reply: finalizeAssistantReply(lastUserMessage, geminiResult.text, liveContext),
       model: geminiResult.model,
+      ragMatchesCount: liveContext.ragMatches.length,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal server error";

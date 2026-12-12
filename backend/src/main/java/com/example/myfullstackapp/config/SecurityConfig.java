@@ -50,6 +50,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/payment/payos/webhook", "/api/v1/payment/payos/create-payment-link").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/payment/payos/check-status/*").permitAll()
                         .requestMatchers("/api/v1/loyalty/**", "/api/v1/campaigns/**", "/api/v1/blog-posts/**", "/api/v1/vouchers/**", "/api/v1/contact/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/rag/stats", "/api/v1/rag/pending-embeddings").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/rag/search", "/api/v1/rag/embeddings").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/categories/**", "/api/v1/products/**", "/api/v1/vouchers/**", "/api/v1/traceability/**", "/api/v1/orders/**", "/api/v1/reviews/**", "/api/v1/loyalty/**", "/api/v1/campaigns/**", "/api/v1/blog-posts/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/**", "/api/v1/farmer/**", "/api/v1/products/**", "/api/v1/reviews/**", "/api/v1/loyalty/**").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/**", "/api/v1/farmer/**").permitAll()
