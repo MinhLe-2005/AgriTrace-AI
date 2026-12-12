@@ -619,7 +619,7 @@ export function QuickBuyModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-3xl max-w-xl w-full my-auto shadow-2xl border border-emerald-100 overflow-hidden flex flex-col max-h-[92vh] cursor-default"
+        className="bg-white rounded-3xl max-w-2xl w-full my-auto shadow-2xl border border-emerald-100 overflow-hidden flex flex-col max-h-[92vh] cursor-default"
       >
         {/* Modal Header */}
         <div className="px-5 py-4 border-b border-gray-100 bg-gradient-to-r from-emerald-900 via-teal-900 to-emerald-950 text-white flex items-center justify-between shrink-0 shadow-sm">
@@ -1453,8 +1453,8 @@ export function QuickBuyModal({
                 <div className="flex justify-between items-start gap-2 text-gray-700">
                   <div className="flex-1">
                     <span className="font-bold text-gray-950">{product.name}</span>
-                    <span className="block text-[11px] text-gray-500 font-mono">
-                      Lô #{product.batchCode || "CHUAN-GAP"} • {qty} {product.unit || "KG"} x {(product.price || 0).toLocaleString("vi-VN")} đ
+                    <span className="block text-[11px] text-gray-500 mt-0.5">
+                      Lô #{product.batchCode || "CHUAN-GAP"} · {qty} {product.unit || "KG"} × {(product.price || 0).toLocaleString("vi-VN")} đ
                     </span>
                   </div>
                   <span className="font-bold text-gray-900 shrink-0">
@@ -1499,18 +1499,18 @@ export function QuickBuyModal({
                 </div>
 
                 {/* Recipient Snapshot */}
-                <div className="pt-2 border-t border-dashed border-gray-200 text-[11px] text-gray-600 space-y-1">
-                  <div className="flex justify-between items-center">
-                    <span className="text-gray-500">Người nhận hàng:</span>
-                    <span className="font-bold text-gray-900">{receiverName} • {receiverPhone}</span>
+                <div className="pt-2.5 border-t border-dashed border-gray-200 text-xs text-gray-600 space-y-1.5">
+                  <div className="flex justify-between items-baseline gap-4">
+                    <span className="text-gray-500 shrink-0">Người nhận:</span>
+                    <span className="font-bold text-gray-900 text-right">{receiverName} · {receiverPhone}</span>
                   </div>
-                  <div className="flex justify-between items-start gap-2">
+                  <div className="flex justify-between items-start gap-4">
                     <span className="text-gray-500 shrink-0">Địa chỉ giao:</span>
-                    <span className="font-medium text-gray-800 text-right truncate max-w-[280px]">{receiverAddress}</span>
+                    <span className="font-medium text-gray-800 text-right leading-snug break-words">{receiverAddress}</span>
                   </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-gray-500">Khung giờ:</span>
-                    <span className="font-semibold text-emerald-800">
+                  <div className="flex justify-between items-baseline gap-4">
+                    <span className="text-gray-500 shrink-0">Khung giờ:</span>
+                    <span className="font-semibold text-emerald-800 text-right">
                       {deliverySlot === "all_day" ? "⚡ Giao hỏa tốc 24H" : deliverySlot === "office_hours" ? "🏢 Giờ hành chính (08:00 - 17:00)" : "🌙 Ngoài giờ (Sau 17:30)"}
                     </span>
                   </div>
@@ -1535,7 +1535,7 @@ export function QuickBuyModal({
               {/* ── ĐỒNG Ý ĐIỀU KHOẢN MUA HÀNG VÀ CHÍNH SÁCH BẢO QUẢN ── */}
               <div
                 className={cn(
-                  "p-3.5 rounded-2xl border space-y-2 transition-colors",
+                  "px-3.5 py-3 rounded-2xl border transition-colors",
                   agreeTerms
                     ? "bg-emerald-50/70 border-emerald-300"
                     : "bg-amber-50/60 border-amber-300"
@@ -1549,63 +1549,40 @@ export function QuickBuyModal({
                     onChange={(e) => setAgreeTerms(e.target.checked)}
                     className="mt-0.5 w-4 h-4 rounded border-gray-300 text-emerald-700 focus:ring-emerald-500 cursor-pointer accent-emerald-700 shrink-0"
                   />
-                  <div className="text-xs text-gray-800 leading-snug">
-                    <span className="text-emerald-950 font-bold">
-                      <label htmlFor="agreeTermsCheckbox" className="cursor-pointer select-none">
-                        Tôi đã đọc và đồng ý với{" "}
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setIsViewingTerms(true)}
-                        className="underline underline-offset-2 decoration-emerald-700 font-extrabold text-emerald-800 hover:text-emerald-950 cursor-pointer transition-colors"
-                      >
-                        Điều khoản dịch vụ
-                      </button>{" "}
-                      &{" "}
-                      <button
-                        type="button"
-                        onClick={() => setIsViewingTerms(true)}
-                        className="underline underline-offset-2 decoration-emerald-700 font-extrabold text-emerald-800 hover:text-emerald-950 cursor-pointer transition-colors"
-                      >
-                        Chính sách bảo quản nông sản
-                      </button>{" "}
-                      <label htmlFor="agreeTermsCheckbox" className="cursor-pointer select-none">
-                        của AgriTrace AI.
-                      </label>
-                    </span>
-                    <span className="block text-[11px] text-gray-600 mt-1">
-                      Cam kết chuỗi cung ứng khép kín, đổi trả 1-đổi-1 miễn phí trong 24H nếu nông sản dập nát, hỏng hóc hoặc không đúng chuẩn kiểm định.{" "}
-                      <button
-                        type="button"
-                        onClick={() => setIsViewingTerms(true)}
-                        className="text-emerald-700 hover:text-emerald-900 font-bold underline cursor-pointer inline-flex items-center gap-0.5"
-                      >
-                        [Xem chi tiết điều khoản]
-                      </button>
-                    </span>
-                    {!agreeTerms && (
-                      <span className="block text-[11px] font-semibold text-amber-800 mt-1">
-                        * Vui lòng tích chọn đồng ý điều khoản bên trên để kích hoạt nút Xác nhận đặt hàng.
+                  <div className="flex-1 min-w-0 text-xs text-gray-800 leading-relaxed space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-emerald-950">
+                        <label htmlFor="agreeTermsCheckbox" className="cursor-pointer select-none">
+                          Tôi đồng ý với{" "}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setIsViewingTerms(true)}
+                          className="underline underline-offset-2 decoration-emerald-700 font-extrabold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+                        >
+                          Điều khoản &amp; Chính sách bảo quản
+                        </button>
+                        <label htmlFor="agreeTermsCheckbox" className="cursor-pointer select-none">
+                          {" "}của AgriTrace
+                        </label>
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsViewingTerms(true)}
+                        className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer shrink-0"
+                      >
+                        Xem chi tiết →
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-gray-600">
+                      Đổi trả 1-đổi-1 miễn phí trong 24H nếu nông sản không đạt chuẩn kiểm định.
+                    </p>
+                    {!agreeTerms && (
+                      <p className="text-[11px] font-semibold text-amber-800">
+                        * Vui lòng tick ô đồng ý để bật nút Xác nhận đặt hàng.
+                      </p>
                     )}
                   </div>
-                </div>
-                <div className="flex items-center justify-between text-[10px] text-emerald-800 font-semibold bg-emerald-100/70 px-2.5 py-1 rounded-lg">
-                  <div className="flex items-center gap-1.5">
-                    <ShieldCheck size={13} className="text-emerald-700 shrink-0" />
-                    <span>Bảo vệ quyền lợi người mua nông sản sạch 100% minh bạch VietGAP / GlobalGAP.</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setIsViewingTerms(true);
-                    }}
-                    className="text-emerald-900 font-bold hover:underline cursor-pointer shrink-0 ml-2"
-                  >
-                    Xem chính sách →
-                  </button>
                 </div>
               </div>
             </div>
