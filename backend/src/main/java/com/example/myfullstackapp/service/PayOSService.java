@@ -107,19 +107,7 @@ public class PayOSService {
         order.setPaymentLinkId(linkId);
         if (recovered) return existingLink(order, data, description, expireAtEpoch);
 
-        String bin = data.path("bin").asText();
-        String accountNumber = data.path("accountNumber").asText();
-        String accountName = data.path("accountName").asText();
-        String qrImage = bin.matches("[0-9]{6}") && accountNumber.matches("[0-9]{4,35}")
-                ? "https://img.vietqr.io/image/" + bin + "-" + accountNumber + "-compact2.png?amount=" + amount
-                    + "&addInfo=" + URLEncoder.encode(description, StandardCharsets.UTF_8)
-                    + "&accountName=" + URLEncoder.encode(accountName, StandardCharsets.UTF_8)
-                : null;
-        return PaymentLinkResponse.builder().orderCode(order.getOrderCode()).amount(amount)
-                .paymentLinkId(linkId).checkoutUrl(checkoutUrl(linkId)).qrCode(qrImage)
-                .status(data.path("status").asText("PENDING")).bin(bin).accountNumber(accountNumber)
-                .accountName(accountName).bankName("970422".equals(bin) ? "MB Bank" : "Napas 247")
-                .description(description).expiredAt(expireAtEpoch).build();
+        return buildResponseFromProviderData(order, data, linkId, data.path("status").asText("PENDING"), description, expireAtEpoch);
     }
 
     @Transactional
@@ -203,9 +191,47 @@ public class PayOSService {
         if (providerConfirmsFullPayment(order, data)) confirmPayment(order, "PAYOS-" + order.getPayosOrderCode());
         else if (!"PENDING".equals(status) && !"PROCESSING".equals(status) && !"UNDERPAID".equals(status))
             throw new ConflictException("Liên kết payOS không còn khả dụng. Vui lòng kiểm tra trạng thái đơn.");
-        return PaymentLinkResponse.builder().orderCode(order.getOrderCode()).amount(order.getTotal())
-                .paymentLinkId(order.getPaymentLinkId()).checkoutUrl(checkoutUrl(order.getPaymentLinkId()))
-                .status(status).description(description).expiredAt(expireAtEpoch).build();
+        return buildResponseFromProviderData(order, data, order.getPaymentLinkId(), status, description, expireAtEpoch);
+    }
+
+    private static PaymentLinkResponse buildResponseFromProviderData(
+            Order order,
+            JsonNode data,
+            String linkId,
+            String status,
+            String description,
+            long expireAtEpoch
+    ) {
+        long amount = order.getTotal() != null ? order.getTotal() : 0L;
+        String bin = data.path("bin").asText("");
+        String accountNumber = data.path("accountNumber").asText("");
+        String accountName = data.path("accountName").asText("");
+        String qrImage = buildVietQrImageUrl(bin, accountNumber, accountName, amount, description);
+        return PaymentLinkResponse.builder()
+                .orderCode(order.getOrderCode())
+                .amount(amount)
+                .paymentLinkId(linkId)
+                .checkoutUrl(checkoutUrl(linkId))
+                .qrCode(qrImage)
+                .status(status)
+                .bin(present(bin) ? bin : null)
+                .accountNumber(present(accountNumber) ? accountNumber : null)
+                .accountName(present(accountName) ? accountName : null)
+                .bankName("970422".equals(bin) ? "MB Bank" : present(bin) ? "Napas 247" : null)
+                .description(description)
+                .expiredAt(expireAtEpoch)
+                .build();
+    }
+
+    static String buildVietQrImageUrl(String bin, String accountNumber, String accountName, long amount, String description) {
+        if (!present(bin) || !bin.matches("[0-9]{6}") || !present(accountNumber) || !accountNumber.matches("[A-Za-z0-9]{4,35}")) {
+            return null;
+        }
+        String safeDesc = description != null ? description : "";
+        String safeName = accountName != null ? accountName : "";
+        return "https://img.vietqr.io/image/" + bin + "-" + accountNumber + "-compact2.png?amount=" + amount
+                + "&addInfo=" + URLEncoder.encode(safeDesc, StandardCharsets.UTF_8)
+                + "&accountName=" + URLEncoder.encode(safeName, StandardCharsets.UTF_8);
     }
 
     private Order lockOrder(String code) {

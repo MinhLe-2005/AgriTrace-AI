@@ -81,6 +81,14 @@ class PayOSServiceTest {
         verifyNoInteractions(loyalty);
     }
 
+    @Test
+    void buildsVietQrImageForAlphanumericVirtualAccounts() {
+        String url = PayOSService.buildVietQrImageUrl("970422", "VQRQAOJHS5014", "LE QUANG MINH", 50_000L, "AGRI TEST1");
+        assertNotNull(url);
+        assertTrue(url.startsWith("https://img.vietqr.io/image/970422-VQRQAOJHS5014-compact2.png?amount=50000"));
+        assertNull(PayOSService.buildVietQrImageUrl("970422", "BAD ACCOUNT!", "LE QUANG MINH", 50_000L, "AGRI TEST1"));
+    }
+
     private AppProperties configuration() {
         var properties = new AppProperties();
         properties.getPayos().setChecksumKey(CHECKSUM);
