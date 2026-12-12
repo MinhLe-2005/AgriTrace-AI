@@ -1,0 +1,6 @@
+# Optional local override for RAG development.
+# Usage: docker compose -f compose.yaml -f compose.rag.yaml up -d postgres redis
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+
