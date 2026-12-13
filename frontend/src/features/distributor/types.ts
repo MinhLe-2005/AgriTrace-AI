@@ -94,6 +94,70 @@ export type DistributorShipmentItem = {
   receivedAt?: string | null;
   temperatureRequirement?: string | null;
   traceabilityUrl?: string | null;
+  outboundDocumentId?: string | null;
+  outboundDocumentLineId?: string | null;
+  reservationId?: string | null;
+  handoverReference?: string | null;
+  handedOverAt?: string | null;
+};
+
+export type OrderFulfillment = {
+  orderCode: string;
+  orderStatus: string;
+  items: {
+    orderItemId: number;
+    productId?: string | null;
+    productName: string;
+    orderedQuantity: number;
+    allocatedQuantity: number;
+    inTransitQuantity: number;
+    deliveredQuantity: number;
+    damagedQuantity: number;
+    remainingQuantity: number;
+    fulfillmentStatus: string;
+    shipments: {
+      shipmentItemId: number;
+      shipmentCode: string;
+      shipmentStatus: string;
+      itemStatus: string;
+      lotCode?: string | null;
+      qrCode?: string | null;
+      plannedQuantity: number;
+      receivedQuantity: number;
+      damagedQuantity: number;
+      unit: string;
+      actualArrival?: string | null;
+    }[];
+  }[];
+};
+
+export type DistributorProduct = {
+  productId?: string | null;
+  productName: string;
+  lotCode?: string | null;
+  shipmentCode?: string | null;
+  orderCode?: string | null;
+  fulfillmentStatus: string;
+  itemStatus: string;
+  storageTemperature?: string | null;
+  expiryDate?: string | null;
+  sourceWarehouse?: string | null;
+  traceabilityUrl?: string | null;
+  origin?: string | null;
+  cert?: string | null;
+  plannedQuantity?: number;
+  unit?: string;
+};
+
+export type CreateShipmentItemInput = {
+  orderItemId: number;
+  sourceWarehouseId: string;
+  outboundDocumentLineId?: string;
+  reservationId?: string;
+  lotCode?: string;
+  qrCode?: string;
+  plannedQuantity: number;
+  unit?: string;
 };
 
 export type ReceiveShipmentItemsInput = {
@@ -156,7 +220,9 @@ export type CreateShipmentInput = Pick<
   | "temperatureC"
   | "dispatchTime"
   | "estimatedArrival"
->;
+> & {
+  items?: CreateShipmentItemInput[];
+};
 
 export type DistributorDashboardStats = {
   activeShipments: number;

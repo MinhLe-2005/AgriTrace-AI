@@ -3,8 +3,10 @@ import type { ApiResponse } from "@/types/api";
 import type {
   CreateShipmentInput,
   DistributorDashboardStats,
+  DistributorProduct,
   DistributorShipment,
   DistributorShipmentItem,
+  OrderFulfillment,
   OrderWarehousePreparation,
   ReceiveShipmentItemsInput,
   ShipmentReceipt,
@@ -104,6 +106,18 @@ export const distributorService = {
     const { data } = await api.get<ApiPayload<DistributorShipmentItem[]>>(
       `/distributor/shipments/${encodeURIComponent(shipmentCode)}/items`
     );
+    return payload(data);
+  },
+
+  async getOrderFulfillment(orderCode: string): Promise<OrderFulfillment> {
+    const { data } = await api.get<ApiPayload<OrderFulfillment>>(
+      `/distributor/orders/${encodeURIComponent(orderCode)}/fulfillment`
+    );
+    return payload(data);
+  },
+
+  async getProducts(): Promise<DistributorProduct[]> {
+    const { data } = await api.get<ApiPayload<DistributorProduct[]>>("/distributor/products");
     return payload(data);
   },
 

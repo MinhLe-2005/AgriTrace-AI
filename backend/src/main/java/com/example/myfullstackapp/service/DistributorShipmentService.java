@@ -234,6 +234,45 @@ public class DistributorShipmentService {
     }
 
     @Transactional(readOnly = true)
+    public List<DistributorProductResponse> products(String actorEmail, boolean isAdmin) {
+        if (shipmentItemRepository == null) return List.of();
+        return shipmentItemRepository.findVisibleForDistributorProducts(actorEmail, isAdmin).stream()
+                .map(si -> {
+                    OrderItem oi = si.getOrderItem();
+                    Order order = oi == null ? null : oi.getOrder();
+                    Shipment s = si.getShipment();
+                    Warehouse wh = si.getSourceWarehouse();
+                    String lotCode = si.getLotCode();
+                    String expiryDate = lotCode == null || lotCode.isBlank()
+                            ? null
+                            : harvestLotRepository.findByCodeIgnoreCase(lotCode.trim())
+                                    .map(HarvestLot::getExpiryDate)
+                                    .orElse(null);
+                    String fulfillmentStatus = oi != null && oi.getFulfillmentStatus() != null
+                            ? oi.getFulfillmentStatus().name()
+                            : OrderItemFulfillmentStatus.PENDING_WAREHOUSE.name();
+                    return new DistributorProductResponse(
+                            si.getProductId(),
+                            oi != null ? oi.getName() : "Sản phẩm",
+                            lotCode,
+                            s != null ? s.getShipmentCode() : null,
+                            order != null ? order.getOrderCode() : null,
+                            fulfillmentStatus,
+                            si.getItemStatus().name(),
+                            resolveTemperatureRequirement(si.getProductId()),
+                            expiryDate,
+                            wh != null ? wh.getName() : (s != null ? s.getOrigin() : null),
+                            resolveTraceabilityUrl(lotCode, si.getQrCode()),
+                            oi != null ? oi.getOrigin() : null,
+                            oi != null ? oi.getCert() : null,
+                            si.getPlannedQuantity(),
+                            si.getUnit()
+                    );
+                })
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public ShipmentResponse get(String shipmentCode, String actorEmail, boolean isAdmin) {
         return toResponse(findVisibleShipment(shipmentCode, actorEmail, isAdmin));
     }
