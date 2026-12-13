@@ -42,6 +42,29 @@ ALTER TABLE wh_document_lines
     ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT REFERENCES agri_shipment_items(id);
 CREATE INDEX IF NOT EXISTS idx_wh_document_lines_shipment_item ON wh_document_lines(shipment_item_id);
 
+-- Also covers databases where Hibernate created the table before Flyway was
+-- enabled, so the business quantity invariants are never silently omitted.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_shipment_item_planned_positive'
+                   AND conrelid = 'agri_shipment_items'::regclass) THEN
+        ALTER TABLE agri_shipment_items
+            ADD CONSTRAINT chk_shipment_item_planned_positive CHECK (planned_quantity > 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_shipment_item_quantities_nonnegative'
+                   AND conrelid = 'agri_shipment_items'::regclass) THEN
+        ALTER TABLE agri_shipment_items
+            ADD CONSTRAINT chk_shipment_item_quantities_nonnegative
+            CHECK (received_quantity >= 0 AND damaged_quantity >= 0 AND returned_quantity >= 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_shipment_item_quantities_within_plan'
+                   AND conrelid = 'agri_shipment_items'::regclass) THEN
+        ALTER TABLE agri_shipment_items
+            ADD CONSTRAINT chk_shipment_item_quantities_within_plan
+            CHECK (received_quantity + damaged_quantity + returned_quantity <= planned_quantity);
+    END IF;
+END $$;
+
 -- Only backfill records that can be mapped without guessing a line item.  All
 -- other historical CSV links remain legacy and must be reconciled explicitly.
 INSERT INTO agri_shipment_items (
@@ -49,7 +72,7 @@ INSERT INTO agri_shipment_items (
     item_status, legacy_backfill, created_at, updated_at
 )
 SELECT s.id, oi.id, oi.product_id, s.lot_code, s.planned_quantity_kg,
-       COALESCE(NULLIF(oi.ordered_unit, ''), 'kg'), 'ASSIGNED', TRUE, NOW(), NOW()
+       'kg', 'ASSIGNED', TRUE, NOW(), NOW()
 FROM agri_shipments s
 JOIN agri_orders o ON TRIM(s.order_codes) = o.order_code
 JOIN agri_order_items oi ON oi.order_id = o.id

@@ -103,10 +103,13 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     // Flyway is disabled in the normal dev profile. Keep the
                     // per-line shipment schema available for existing databases
                     // instead of relying on ddl-auto to infer indexes/checks.
-                    st.execute("ALTER TABLE IF EXISTS agri_order_items ADD COLUMN IF NOT EXISTS fulfillment_status VARCHAR(32) NOT NULL DEFAULT 'PENDING_WAREHOUSE'");
-                    st.execute("UPDATE agri_order_items SET fulfillment_status = 'PENDING_WAREHOUSE' "
-                            + "WHERE fulfillment_status IS NULL OR BTRIM(fulfillment_status) = ''");
-                    st.execute("CREATE TABLE IF NOT EXISTS agri_shipment_items ("
+                    // This is deliberately isolated: a historical backfill must
+                    // never prevent the unrelated compatibility steps below.
+                    try {
+                        st.execute("ALTER TABLE IF EXISTS agri_order_items ADD COLUMN IF NOT EXISTS fulfillment_status VARCHAR(32) NOT NULL DEFAULT 'PENDING_WAREHOUSE'");
+                        st.execute("UPDATE agri_order_items SET fulfillment_status = 'PENDING_WAREHOUSE' "
+                                + "WHERE fulfillment_status IS NULL OR BTRIM(fulfillment_status) = ''");
+                        st.execute("CREATE TABLE IF NOT EXISTS agri_shipment_items ("
                             + "id BIGSERIAL PRIMARY KEY, shipment_id BIGINT NOT NULL REFERENCES agri_shipments(id), "
                             + "order_item_id BIGINT NOT NULL REFERENCES agri_order_items(id), "
                             + "source_warehouse_id UUID REFERENCES warehouses(id), product_id VARCHAR(64), "
@@ -119,35 +122,46 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                             + "CONSTRAINT chk_shipment_item_planned_positive CHECK (planned_quantity > 0), "
                             + "CONSTRAINT chk_shipment_item_quantities_nonnegative CHECK (received_quantity >= 0 AND damaged_quantity >= 0 AND returned_quantity >= 0), "
                             + "CONSTRAINT chk_shipment_item_quantities_within_plan CHECK (received_quantity + damaged_quantity + returned_quantity <= planned_quantity))");
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_shipment ON agri_shipment_items(shipment_id)");
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_order_item ON agri_shipment_items(order_item_id)");
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_lot_code ON agri_shipment_items(lot_code)");
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_qr_code ON agri_shipment_items(qr_code)");
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_source_warehouse ON agri_shipment_items(source_warehouse_id)");
-                    st.execute("ALTER TABLE IF EXISTS wh_document_lines ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
-                    st.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_wh_document_lines_shipment_item') THEN "
-                            + "ALTER TABLE wh_document_lines ADD CONSTRAINT fk_wh_document_lines_shipment_item "
-                            + "FOREIGN KEY (shipment_item_id) REFERENCES agri_shipment_items(id); END IF; END $$");
-                    st.execute("ALTER TABLE IF EXISTS agri_shipment_items ADD COLUMN IF NOT EXISTS scanned_qr_code VARCHAR(255)");
-                    st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
-                    st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE");
-                    st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ");
-                    st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_at TIMESTAMPTZ");
-                    st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_by_shipment_item_id BIGINT");
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_qr_codes_shipment_item ON agri_distributor_qr_codes(shipment_item_id)");
-                    st.execute("CREATE TABLE IF NOT EXISTS agri_cod_reconciliations (id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES agri_orders(id), shipment_id BIGINT NOT NULL REFERENCES agri_shipments(id), expected_amount BIGINT NOT NULL DEFAULT 0, collected_amount BIGINT NOT NULL DEFAULT 0, handed_over_amount BIGINT NOT NULL DEFAULT 0, discrepancy_amount BIGINT NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL DEFAULT 'PENDING_COLLECTION', evidence TEXT, verified_by VARCHAR(254), verified_at TIMESTAMPTZ, note VARCHAR(1000), created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT uk_cod_reconciliation_order_shipment UNIQUE (order_id, shipment_id))");
-                    st.execute("CREATE TABLE IF NOT EXISTS agri_cold_chain_incidents (id BIGSERIAL PRIMARY KEY, incident_code VARCHAR(64) NOT NULL UNIQUE, shipment_item_id BIGINT NOT NULL REFERENCES agri_shipment_items(id), lot_code VARCHAR(64), order_item_id BIGINT NOT NULL REFERENCES agri_order_items(id), order_id BIGINT NOT NULL REFERENCES agri_orders(id), cod_reconciliation_id BIGINT REFERENCES agri_cod_reconciliations(id), return_shipment_id BIGINT REFERENCES agri_shipments(id), incident_type VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'OPEN', evidence TEXT, issue_note VARCHAR(1000), decision VARCHAR(32), reviewed_by VARCHAR(254), reviewed_at TIMESTAMPTZ, inventory_adjustment_note VARCHAR(500), refund_amount BIGINT DEFAULT 0, closed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
-                    st.execute("CREATE INDEX IF NOT EXISTS idx_wh_document_lines_shipment_item ON wh_document_lines(shipment_item_id)");
-                    // Do not invent a mapping for multi-order/multi-line legacy
-                    // rows. Backfill only a single-code, single-line shipment.
-                    st.execute("INSERT INTO agri_shipment_items (shipment_id, order_item_id, product_id, lot_code, planned_quantity, unit, item_status, legacy_backfill, created_at, updated_at) "
-                            + "SELECT s.id, oi.id, oi.product_id, s.lot_code, s.planned_quantity_kg, COALESCE(NULLIF(oi.ordered_unit, ''), 'kg'), 'ASSIGNED', TRUE, NOW(), NOW() "
-                            + "FROM agri_shipments s JOIN agri_orders o ON BTRIM(s.order_codes) = o.order_code "
-                            + "JOIN agri_order_items oi ON oi.order_id = o.id "
-                            + "WHERE s.order_codes IS NOT NULL AND s.order_codes NOT LIKE '%,%' "
-                            + "AND s.planned_quantity_kg IS NOT NULL AND s.planned_quantity_kg > 0 "
-                            + "AND (SELECT COUNT(*) FROM agri_order_items only_item WHERE only_item.order_id = o.id) = 1 "
-                            + "AND NOT EXISTS (SELECT 1 FROM agri_shipment_items si WHERE si.shipment_id = s.id)");
+                        // Hibernate may have already created this table without
+                        // the CREATE TABLE constraints, so add each one safely.
+                        st.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_shipment_item_planned_positive' AND conrelid = 'agri_shipment_items'::regclass) THEN "
+                                + "ALTER TABLE agri_shipment_items ADD CONSTRAINT chk_shipment_item_planned_positive CHECK (planned_quantity > 0); END IF; END $$");
+                        st.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_shipment_item_quantities_nonnegative' AND conrelid = 'agri_shipment_items'::regclass) THEN "
+                                + "ALTER TABLE agri_shipment_items ADD CONSTRAINT chk_shipment_item_quantities_nonnegative CHECK (received_quantity >= 0 AND damaged_quantity >= 0 AND returned_quantity >= 0); END IF; END $$");
+                        st.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_shipment_item_quantities_within_plan' AND conrelid = 'agri_shipment_items'::regclass) THEN "
+                                + "ALTER TABLE agri_shipment_items ADD CONSTRAINT chk_shipment_item_quantities_within_plan CHECK (received_quantity + damaged_quantity + returned_quantity <= planned_quantity); END IF; END $$");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_shipment ON agri_shipment_items(shipment_id)");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_order_item ON agri_shipment_items(order_item_id)");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_lot_code ON agri_shipment_items(lot_code)");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_qr_code ON agri_shipment_items(qr_code)");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_source_warehouse ON agri_shipment_items(source_warehouse_id)");
+                        st.execute("ALTER TABLE IF EXISTS wh_document_lines ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
+                        st.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_wh_document_lines_shipment_item') THEN "
+                                + "ALTER TABLE wh_document_lines ADD CONSTRAINT fk_wh_document_lines_shipment_item "
+                                + "FOREIGN KEY (shipment_item_id) REFERENCES agri_shipment_items(id); END IF; END $$");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_wh_document_lines_shipment_item ON wh_document_lines(shipment_item_id)");
+                        st.execute("ALTER TABLE IF EXISTS agri_shipment_items ADD COLUMN IF NOT EXISTS scanned_qr_code VARCHAR(255)");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_at TIMESTAMPTZ");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_by_shipment_item_id BIGINT");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_qr_codes_shipment_item ON agri_distributor_qr_codes(shipment_item_id)");
+                        st.execute("CREATE TABLE IF NOT EXISTS agri_cod_reconciliations (id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES agri_orders(id), shipment_id BIGINT NOT NULL REFERENCES agri_shipments(id), expected_amount BIGINT NOT NULL DEFAULT 0, collected_amount BIGINT NOT NULL DEFAULT 0, handed_over_amount BIGINT NOT NULL DEFAULT 0, discrepancy_amount BIGINT NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL DEFAULT 'PENDING_COLLECTION', evidence TEXT, verified_by VARCHAR(254), verified_at TIMESTAMPTZ, note VARCHAR(1000), created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT uk_cod_reconciliation_order_shipment UNIQUE (order_id, shipment_id))");
+                        st.execute("CREATE TABLE IF NOT EXISTS agri_cold_chain_incidents (id BIGSERIAL PRIMARY KEY, incident_code VARCHAR(64) NOT NULL UNIQUE, shipment_item_id BIGINT NOT NULL REFERENCES agri_shipment_items(id), lot_code VARCHAR(64), order_item_id BIGINT NOT NULL REFERENCES agri_order_items(id), order_id BIGINT NOT NULL REFERENCES agri_orders(id), cod_reconciliation_id BIGINT REFERENCES agri_cod_reconciliations(id), return_shipment_id BIGINT REFERENCES agri_shipments(id), incident_type VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'OPEN', evidence TEXT, issue_note VARCHAR(1000), decision VARCHAR(32), reviewed_by VARCHAR(254), reviewed_at TIMESTAMPTZ, inventory_adjustment_note VARCHAR(500), refund_amount BIGINT DEFAULT 0, closed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+                        // Do not invent a mapping for multi-order/multi-line legacy
+                        // rows. planned_quantity_kg is always expressed in kg.
+                        st.execute("INSERT INTO agri_shipment_items (shipment_id, order_item_id, product_id, lot_code, planned_quantity, unit, item_status, legacy_backfill, created_at, updated_at) "
+                                + "SELECT s.id, oi.id, oi.product_id, s.lot_code, s.planned_quantity_kg, 'kg', 'ASSIGNED', TRUE, NOW(), NOW() "
+                                + "FROM agri_shipments s JOIN agri_orders o ON BTRIM(s.order_codes) = o.order_code "
+                                + "JOIN agri_order_items oi ON oi.order_id = o.id "
+                                + "WHERE s.order_codes IS NOT NULL AND s.order_codes NOT LIKE '%,%' "
+                                + "AND s.planned_quantity_kg IS NOT NULL AND s.planned_quantity_kg > 0 "
+                                + "AND (SELECT COUNT(*) FROM agri_order_items only_item WHERE only_item.order_id = o.id) = 1 "
+                                + "AND NOT EXISTS (SELECT 1 FROM agri_shipment_items si WHERE si.shipment_id = s.id)");
+                    } catch (Exception shipmentItemSchemaFailure) {
+                        log.warn("ShipmentItem compatibility migration was skipped: {}", shipmentItemSchemaFailure.getMessage());
+                    }
                     st.execute("ALTER TABLE IF EXISTS agri_reviews ALTER COLUMN comment TYPE TEXT");
                     st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_bin VARCHAR(16)");
                     st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_account_number VARCHAR(64)");
