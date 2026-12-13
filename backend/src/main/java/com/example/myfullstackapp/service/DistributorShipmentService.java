@@ -95,6 +95,12 @@ public class DistributorShipmentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DistributorQrService distributorQrService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CodReconciliationService codReconciliationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ColdChainIncidentService coldChainIncidentService;
+
 
     @Transactional
     public void recordWarehouseHandover(Shipment shipment, String warehouseName, String reference,
@@ -800,6 +806,10 @@ public class DistributorShipmentService {
             item.setReceivedAt(receivedAt);
             shipmentItemRepository.save(item);
             refreshOrderItemFulfillment(item.getOrderItem());
+            if ((nextStatus == ShipmentItemStatus.PARTIAL || nextStatus == ShipmentItemStatus.DAMAGED)
+                    && coldChainIncidentService != null) {
+                coldChainIncidentService.createFromReceiveLine(item, lineProofPhoto, issueNote);
+            }
         }
 
         ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
@@ -981,15 +991,18 @@ public class DistributorShipmentService {
                     String target = itemDerivedStatus.get();
                     order.setStatus(target);
                     if ("DELIVERED".equals(target)) {
-                        completeDeliveredOrder(order, proofPhotoUrl);
+                        completeDeliveredOrder(order, shipment, proofPhotoUrl);
                     } else if (proofPhotoUrl != null && "PARTIAL".equals(target)) {
                         order.setDeliveryProofPhotoUrl(proofPhotoUrl);
+                        if (codReconciliationService != null) {
+                            codReconciliationService.ensureForCodDelivery(order, shipment);
+                        }
                     }
                 } else if (warehouseOrders.hasUndeliveredWarehousePortions(order.getId(), shipment.getId())) {
                     order.setStatus("SHIPPING");
                 } else {
                     order.setStatus(next);
-                    completeDeliveredOrder(order, proofPhotoUrl);
+                    completeDeliveredOrder(order, shipment, proofPhotoUrl);
                 }
             }
             if (optionalText(shipment.getDriverName()) != null) order.setDriverName(shipment.getDriverName());
@@ -1588,15 +1601,20 @@ public class DistributorShipmentService {
         return Optional.of("SHIPPING");
     }
 
-    private void completeDeliveredOrder(Order order, String proofPhotoUrl) {
+    private void completeDeliveredOrder(Order order, Shipment shipment, String proofPhotoUrl) {
         if (proofPhotoUrl != null) {
             order.setDeliveryProofPhotoUrl(proofPhotoUrl);
         }
-        if (order.getPaidAt() == null) {
-            order.setPaidAt(LocalDateTime.now());
-        }
-        if (order.getPaymentRef() == null && "COD".equalsIgnoreCase(order.getPaymentMethod())) {
-            order.setPaymentRef("COD-PAID-" + order.getOrderCode());
+        if ("COD".equalsIgnoreCase(order.getPaymentMethod()) && codReconciliationService != null) {
+            // Do not auto-mark COD as paid on shipment delivery; create reconciliation record instead.
+            codReconciliationService.ensureForCodDelivery(order, shipment);
+        } else {
+            if (order.getPaidAt() == null) {
+                order.setPaidAt(LocalDateTime.now());
+            }
+            if (order.getPaymentRef() == null && "COD".equalsIgnoreCase(order.getPaymentMethod())) {
+                order.setPaymentRef("COD-PAID-" + order.getOrderCode());
+            }
         }
         if (loyaltyService != null) {
             int basePts = com.example.myfullstackapp.service.LoyaltyService.resolveOrderBasePoints(order);
