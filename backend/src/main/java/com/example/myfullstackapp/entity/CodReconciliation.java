@@ -70,3 +70,4 @@ public class CodReconciliation {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 }
+

@@ -76,3 +76,4 @@ public class ColdChainIncidentController {
         return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 }
+

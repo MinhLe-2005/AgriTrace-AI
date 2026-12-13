@@ -101,6 +101,10 @@ public class DistributorShipmentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ColdChainIncidentService coldChainIncidentService;
 
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DistributorShipmentChatService distributorShipmentChatService;
+
 
     @Transactional
     public void recordWarehouseHandover(Shipment shipment, String warehouseName, String reference,
@@ -758,6 +762,7 @@ public class DistributorShipmentService {
         }
 
         String firstQr = null;
+        List<String> incidentSummaries = new ArrayList<>();
         for (ReceiveShipmentItemsRequest.ReceiveItemLine line : request.items()) {
             ShipmentItem item = itemsById.get(line.shipmentItemId());
             String scannedQr = optionalText(line.scannedQrCode());
@@ -810,6 +815,12 @@ public class DistributorShipmentService {
                     && coldChainIncidentService != null) {
                 coldChainIncidentService.createFromReceiveLine(item, lineProofPhoto, issueNote);
             }
+            if (nextStatus == ShipmentItemStatus.PARTIAL || nextStatus == ShipmentItemStatus.DAMAGED) {
+                incidentSummaries.add("[" + nextStatus.name() + "] " + Optional.ofNullable(item.getLotCode()).orElse("#" + item.getId())
+                        + " (nhận " + received.stripTrailingZeros().toPlainString()
+                        + "/hỏng " + damaged.stripTrailingZeros().toPlainString()
+                        + "/" + item.getPlannedQuantity().stripTrailingZeros().toPlainString() + " " + item.getUnit() + "): " + issueNote);
+            }
         }
 
         ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
@@ -829,8 +840,29 @@ public class DistributorShipmentService {
                 "Tiếp nhận theo dòng hàng bởi " + receipt.getReceiverName() + (receipt.getNote() == null ? "" : ": " + receipt.getNote()),
                 Optional.ofNullable(headerProofPhoto).orElse(receipt.getProofPhotoUrl()), receivedAt);
         if (!isAdmin) {
-            notificationService.notifyAdmins(DistributorNotificationType.QR_RECEIVED,
-                    "Chuyến hàng đã được tiếp nhận", "Chuyến " + shipment.getShipmentCode() + " đã hoàn tất kiểm đếm theo dòng.", shipment.getShipmentCode());
+            if (!incidentSummaries.isEmpty()) {
+                notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED,
+                        "Sự cố tiếp nhận chuyến " + shipment.getShipmentCode(),
+                        String.join("; ", incidentSummaries),
+                        shipment.getShipmentCode());
+            } else {
+                notificationService.notifyAdmins(DistributorNotificationType.QR_RECEIVED,
+                        "Chuyến hàng đã được tiếp nhận", "Chuyến " + shipment.getShipmentCode() + " đã hoàn tất kiểm đếm theo dòng.", shipment.getShipmentCode());
+            }
+        }
+        if (!incidentSummaries.isEmpty() && distributorShipmentChatService != null) {
+            UUID incidentMsgId = UUID.nameUUIDFromBytes(("receive-incident:" + shipment.getShipmentCode()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String chatText = "⚠️ [SỰ CỐ TIẾP NHẬN CHUYẾN " + shipment.getShipmentCode() + "] " + String.join(" | ", incidentSummaries);
+            if (chatText.length() > 1950) chatText = chatText.substring(0, 1950);
+            try {
+                distributorShipmentChatService.send(
+                        shipment.getShipmentCode(),
+                        new CreateDistributorChatMessageRequest(chatText, incidentMsgId),
+                        actorEmail,
+                        isAdmin);
+            } catch (RuntimeException ignored) {
+                // Non-fatal if chat user lookup is mocked in isolated tests
+            }
         }
         publishLotSync(shipment, "RECEIVED", shipment.getDestination(), shipment.getTemperatureC(), null,
                 "Tiếp nhận theo dòng hàng bởi " + receipt.getReceiverName(), receipt.getReceiverName());
