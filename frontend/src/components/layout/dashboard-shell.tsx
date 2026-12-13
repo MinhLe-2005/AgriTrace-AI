@@ -93,6 +93,7 @@ const distributorNavigation: NavItem[] = [
   { href: "/dashboard/distributor/messages", label: "Hộp Thư Điều Phối", icon: MessageSquare, badge: "distributor-chat" },
   { href: "/dashboard/distributor/history", label: "Lịch Sử Vận Chuyển", icon: History },
   { href: "/dashboard/distributor/receive", label: "Tiếp Nhận Hàng & QR", icon: PackageCheck },
+  { href: "/dashboard/distributor/reconciliation", label: "Đối Soát COD & Sự Cố", icon: Shield },
   { href: "/dashboard/distributor/products", label: "Sản Phẩm & Truy Xuất", icon: PackageSearch },
   { href: "/dashboard/distributor/settings", label: "Cài Đặt Tài Khoản", icon: Settings },
   { href: "/traceability", label: "Truy Xuất Mã QR Chung", icon: QrCode },
