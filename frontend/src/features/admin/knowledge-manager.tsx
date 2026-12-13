@@ -84,6 +84,7 @@ export function KnowledgeManager() {
   const [error, setError] = useState(false);
   const [busyId, setBusyId] = useState<string>();
   const [syncingRepo, setSyncingRepo] = useState(false);
+  const [syncingSystem, setSyncingSystem] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"ALL" | KnowledgeDocumentStatus>("ALL");
   const [createOpen, setCreateOpen] = useState(false);
@@ -168,6 +169,19 @@ export function KnowledgeManager() {
     }
   }
 
+  async function handleSyncSystem() {
+    setSyncingSystem(true);
+    try {
+      const summary = await knowledgeService.syncSystem();
+      toast.success(`Đồng bộ Blog & Sản phẩm: kiểm tra ${summary.checkedFiles} nguồn, xếp hàng ${summary.queuedJobs}, bỏ qua ${summary.skippedUnchanged}.`);
+      await load();
+    } catch (cause) {
+      toast.error(getApiErrorMessage(cause));
+    } finally {
+      setSyncingSystem(false);
+    }
+  }
+
   if (loading) return <LoadingSkeleton rows={6} />;
   if (error) return <ErrorState message="Không thể tải kho tri thức." onRetry={() => void load()} />;
 
@@ -184,7 +198,7 @@ export function KnowledgeManager() {
         <div className="flex items-center gap-2.5"><Database className="text-amber-300" size={22} /><h1 className="font-serif text-xl font-bold">Kho tri thức AI</h1></div>
         <p className="mt-1 text-sm text-emerald-100/80">Quản lý tài liệu, phiên bản, phân quyền và quy trình kiểm duyệt trước khi lập chỉ mục.</p>
       </div>
-      <div className="flex flex-wrap gap-2"><Button variant="secondary" loading={syncingRepo} onClick={() => void handleSyncRepo()}><FolderSync size={16} />Đồng bộ repo</Button><Button variant="secondary" onClick={() => void load()}><RefreshCw size={16} />Làm mới</Button><Button onClick={() => setCreateOpen(true)}><Upload size={16} />Tải tài liệu</Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant="secondary" loading={syncingSystem} onClick={() => void handleSyncSystem()}><Database size={16} />Đồng bộ Blog &amp; SP</Button><Button variant="secondary" loading={syncingRepo} onClick={() => void handleSyncRepo()}><FolderSync size={16} />Đồng bộ repo</Button><Button variant="secondary" onClick={() => void load()}><RefreshCw size={16} />Làm mới</Button><Button onClick={() => setCreateOpen(true)}><Upload size={16} />Tải tài liệu</Button></div>
     </section>
 
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

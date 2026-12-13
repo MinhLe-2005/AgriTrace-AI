@@ -149,6 +149,11 @@ public class KnowledgeAdminController {
         return ApiResponse.ok("Repository knowledge sync queued", syncService.syncRepositorySources(true));
     }
 
+    @PostMapping("/sync/system")
+    public ApiResponse<KnowledgeSyncSummaryResponse> syncSystem() {
+        return ApiResponse.ok("System Blog & Product knowledge sync queued", syncService.syncSystemSources(true));
+    }
+
     @GetMapping("/{documentId}/versions/{versionId}/preview")
     public ApiResponse<KnowledgePreviewResponse> preview(
             @PathVariable UUID documentId, @PathVariable UUID versionId) {

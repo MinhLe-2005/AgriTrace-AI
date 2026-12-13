@@ -33,6 +33,7 @@ import java.util.concurrent.Executor;
 public class KnowledgeIndexingService {
     public static final String JOB_TYPE_INDEX_VERSION = "INDEX_VERSION";
     public static final String JOB_TYPE_SYNC_REPOSITORY = "SYNC_REPOSITORY";
+    public static final String JOB_TYPE_SYNC_SYSTEM = "SYNC_SYSTEM";
     private static final List<KnowledgeSyncJobStatus> ACTIVE_JOB_STATUSES =
             List.of(KnowledgeSyncJobStatus.PENDING, KnowledgeSyncJobStatus.RUNNING);
 
