@@ -33,6 +33,12 @@ public class CodReconciliation {
     @Column(name = "expected_amount", nullable = false)
     private Long expectedAmount = 0L;
 
+    /** Snapshot of expectedAmount before any incident-driven refund adjustments.
+     *  Null for records created before this feature; treated as current expectedAmount on first adjustment.
+     */
+    @Column(name = "original_expected_amount")
+    private Long originalExpectedAmount;
+
     @Builder.Default
     @Column(name = "collected_amount", nullable = false)
     private Long collectedAmount = 0L;

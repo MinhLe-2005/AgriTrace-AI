@@ -84,6 +84,12 @@ public class ColdChainIncidentService {
     public ColdChainIncident createReturnShipment(Long id, String driverName, String vehicleNumber, String adminEmail, boolean isAdmin) {
         if (!isAdmin) throw new AccessDeniedException("Chỉ Admin có quyền tạo chuyến hoàn hàng.");
         ColdChainIncident incident = requireIncident(id);
+        if (incident.getStatus() == ColdChainIncidentStatus.CLOSED) {
+            throw new ConflictException("Sự cố đã đóng.");
+        }
+        if (incident.getReturnShipmentId() != null) {
+            throw new ConflictException("Chuyến hoàn hàng đã được tạo cho sự cố này (ID chuyến: " + incident.getReturnShipmentId() + ").");
+        }
         if (incident.getDecision() == null) {
             throw new ConflictException("Cần có quyết định xử lý trước khi tạo chuyến hoàn hàng.");
         }
@@ -111,9 +117,16 @@ public class ColdChainIncidentService {
     public ColdChainIncident adjustInventory(Long id, BigDecimal returnedQuantity, String adjustmentNote, boolean isAdmin) {
         if (!isAdmin) throw new AccessDeniedException("Chỉ Admin/Kho có quyền điều chỉnh tồn kho sự cố.");
         ColdChainIncident incident = requireIncident(id);
+        if (incident.getStatus() == ColdChainIncidentStatus.CLOSED) {
+            throw new ConflictException("Sự cố đã đóng, không thể điều chỉnh.");
+        }
         ShipmentItem item = shipmentItems.findById(incident.getShipmentItemId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy ShipmentItem liên kết."));
         if (returnedQuantity != null && returnedQuantity.signum() >= 0) {
+            if (returnedQuantity.compareTo(item.getPlannedQuantity()) > 0) {
+                throw new ConflictException("Số lượng hoàn (" + returnedQuantity.toPlainString()
+                        + ") không được vượt số lượng kế hoạch (" + item.getPlannedQuantity().toPlainString() + ").");
+            }
             item.setReturnedQuantity(returnedQuantity);
             shipmentItems.save(item);
         }
@@ -126,11 +139,29 @@ public class ColdChainIncidentService {
     public ColdChainIncident adjustCodAndRefund(Long id, long refundAmount, boolean isAdmin) {
         if (!isAdmin) throw new AccessDeniedException("Chỉ Admin có quyền điều chỉnh COD / hoàn tiền.");
         ColdChainIncident incident = requireIncident(id);
+        if (incident.getStatus() == ColdChainIncidentStatus.CLOSED) {
+            throw new ConflictException("Sự cố đã đóng, không thể điều chỉnh.");
+        }
         long safeRefund = Math.max(0L, refundAmount);
+        // Cap refund at the order total to prevent over-refund on repeated calls.
+        orders.findById(incident.getOrderId()).ifPresent(order -> {
+            long orderTotal = order.getTotal() == null ? 0L : order.getTotal();
+            if (safeRefund > orderTotal) {
+                throw new ConflictException("Số tiền hoàn (" + safeRefund + ") vượt quá tổng đơn hàng (" + orderTotal + ").");
+            }
+        });
         incident.setRefundAmount(safeRefund);
         if (incident.getCodReconciliationId() != null) {
             codReconciliations.findById(incident.getCodReconciliationId()).ifPresent(rec -> {
-                long adjustedExpected = Math.max(0L, rec.getExpectedAmount() - safeRefund);
+                // Recompute from original expected amount minus this refund, not the already-adjusted value.
+                // Store the original expected once to allow idempotent re-calls.
+                long originalExpected = rec.getOriginalExpectedAmount() != null
+                        ? rec.getOriginalExpectedAmount()
+                        : rec.getExpectedAmount();
+                if (rec.getOriginalExpectedAmount() == null) {
+                    rec.setOriginalExpectedAmount(originalExpected);
+                }
+                long adjustedExpected = Math.max(0L, originalExpected - safeRefund);
                 rec.setExpectedAmount(adjustedExpected);
                 rec.setDiscrepancyAmount(adjustedExpected - rec.getHandedOverAmount());
                 codReconciliations.save(rec);
@@ -150,6 +181,12 @@ public class ColdChainIncidentService {
     public ColdChainIncident close(Long id, boolean isAdmin) {
         if (!isAdmin) throw new AccessDeniedException("Chỉ Admin có quyền đóng sự cố.");
         ColdChainIncident incident = requireIncident(id);
+        if (incident.getStatus() == ColdChainIncidentStatus.CLOSED) {
+            return incident; // idempotent
+        }
+        if (incident.getStatus() == ColdChainIncidentStatus.OPEN) {
+            throw new ConflictException("Sự cố đang OPEN chưa có quyết định xử lý. Vui lòng review trước khi đóng.");
+        }
         incident.setClosedAt(Instant.now());
         incident.setStatus(ColdChainIncidentStatus.CLOSED);
         return incidents.save(incident);

@@ -1511,6 +1511,14 @@ public class DistributorShipmentService {
                 item.setItemStatus(ShipmentItemStatus.IN_TRANSIT);
             } else if ("CANCELLED".equals(shipmentStatus)) {
                 item.setItemStatus(ShipmentItemStatus.CANCELLED);
+                // Unlink the outbound document line so the item can be re-allocated to a new shipment.
+                if (warehouseDocumentLineRepository != null) {
+                    List<Long> singletonId = List.of(item.getId());
+                    for (WarehouseDocumentLine line : warehouseDocumentLineRepository.findWithDocumentByShipmentItemIds(singletonId)) {
+                        line.setShipmentItem(null);
+                        warehouseDocumentLineRepository.save(line);
+                    }
+                }
             } else if ("DELIVERED".equals(shipmentStatus) || "RECEIVED".equals(shipmentStatus)) {
                 ReceiveShipmentRequest.ReceiveShipmentItemInput input = inputsByItemId.get(item.getId());
                 if (input != null) {
