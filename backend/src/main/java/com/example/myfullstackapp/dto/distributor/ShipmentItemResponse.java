@@ -1,0 +1,30 @@
+package com.example.myfullstackapp.dto.distributor;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+
+public record ShipmentItemResponse(
+        Long id,
+        Long orderId,
+        String orderCode,
+        Long orderItemId,
+        String productId,
+        String productName,
+        UUID sourceWarehouseId,
+        String sourceWarehouseName,
+        String lotCode,
+        String qrCode,
+        BigDecimal plannedQuantity,
+        BigDecimal receivedQuantity,
+        BigDecimal damagedQuantity,
+        BigDecimal returnedQuantity,
+        String unit,
+        String itemStatus,
+        UUID outboundDocumentId,
+        UUID outboundDocumentLineId,
+        UUID reservationId,
+        String handoverReference,
+        Instant handedOverAt
+) { }
+

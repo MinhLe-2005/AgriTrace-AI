@@ -61,6 +61,10 @@ BEGIN
     END IF;
 END $$;
 
+ALTER TABLE wh_document_lines
+    ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT REFERENCES agri_shipment_items(id);
+CREATE INDEX IF NOT EXISTS idx_wh_document_lines_shipment_item ON wh_document_lines(shipment_item_id);
+
 -- Only backfill records that can be mapped without guessing a line item.  All
 -- other historical CSV links remain legacy and must be reconciled explicitly.
 INSERT INTO agri_shipment_items (

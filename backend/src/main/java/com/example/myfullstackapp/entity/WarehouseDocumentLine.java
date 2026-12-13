@@ -20,6 +20,15 @@ public class WarehouseDocumentLine {
     @JoinColumn(name = "document_id", nullable = false)
     private WarehouseDocument document;
 
+    /**
+     * Immutable operational trace from an outbound warehouse line to the
+     * precise order-line allocation carried by a shipment.  Legacy documents
+     * created before ShipmentItem intentionally keep this nullable.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "shipment_item_id")
+    private ShipmentItem shipmentItem;
+
     @Column(nullable = false)
     private String lotId;
 
