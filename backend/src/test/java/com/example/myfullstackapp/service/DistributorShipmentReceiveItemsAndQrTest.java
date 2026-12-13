@@ -42,7 +42,7 @@ class DistributorShipmentReceiveItemsAndQrTest {
         qrCodes = mock(DistributorQrCodeRepository.class);
 
         shipmentService = new DistributorShipmentService(
-                shipments, trackingEvents, receipts, orders, mock(HarvestLotRepository.class),
+                shipments, trackingEvents, mock(DistributorShipmentChatService.class), receipts, orders, mock(HarvestLotRepository.class),
                 mock(ApplicationEventPublisher.class), mock(DistributorNotificationService.class),
                 mock(WarehouseOrderQuery.class), mock(WarehouseDocumentRepository.class),
                 mock(WarehouseRepository.class), mock(WarehouseLotQuery.class), mock(StockMovementRepository.class));
