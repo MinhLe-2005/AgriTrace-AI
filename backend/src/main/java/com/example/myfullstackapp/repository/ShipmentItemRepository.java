@@ -38,4 +38,34 @@ public interface ShipmentItemRepository extends JpaRepository<ShipmentItem, Long
     BigDecimal sumActivePlannedQuantityByOrderItemIdAndLotCode(
             @Param("orderItemId") Long orderItemId,
             @Param("lotCode") String lotCode);
+
+    @Query("""
+            select si from ShipmentItem si
+            join fetch si.shipment s
+            join fetch si.orderItem oi
+            where oi.order.id = :orderId
+            order by si.id asc
+            """)
+    List<ShipmentItem> findWithShipmentAndOrderItemByOrderId(@Param("orderId") Long orderId);
+
+    @Query("""
+            select count(si) > 0 from ShipmentItem si
+            join si.shipment s
+            join si.orderItem oi
+            where oi.order.id = :orderId
+              and lower(s.distributorEmail) = lower(:actorEmail)
+            """)
+    boolean existsByOrderIdAndDistributorEmail(
+            @Param("orderId") Long orderId,
+            @Param("actorEmail") String actorEmail);
+
+    @Query("""
+            select count(si) > 0 from ShipmentItem si
+            join si.shipment s
+            where si.id = :shipmentItemId
+              and lower(s.distributorEmail) = lower(:actorEmail)
+            """)
+    boolean existsByIdAndDistributorEmail(
+            @Param("shipmentItemId") Long shipmentItemId,
+            @Param("actorEmail") String actorEmail);
 }

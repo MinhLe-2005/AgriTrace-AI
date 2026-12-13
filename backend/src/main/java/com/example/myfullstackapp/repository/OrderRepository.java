@@ -44,7 +44,16 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("""
             select o from Order o
             where o.status in :statuses
-              and (:isAdmin = true or o.distributorEmail is null or lower(o.distributorEmail) = lower(:actorEmail))
+              and (:isAdmin = true
+                   or o.distributorEmail is null
+                   or lower(o.distributorEmail) = lower(:actorEmail)
+                   or exists (
+                       select 1 from ShipmentItem si
+                       join si.shipment s
+                       join si.orderItem oi
+                       where oi.order = o
+                         and lower(s.distributorEmail) = lower(:actorEmail)
+                   ))
             order by o.createdAt desc nulls last, o.id desc
             """)
     Page<Order> findVisibleForDistributor(

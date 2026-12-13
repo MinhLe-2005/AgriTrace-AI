@@ -11,6 +11,7 @@ import com.example.myfullstackapp.entity.Order;
 import com.example.myfullstackapp.entity.OrderItem;
 import com.example.myfullstackapp.entity.OrderItemFulfillmentStatus;
 import com.example.myfullstackapp.entity.OrderStatusRules;
+import com.example.myfullstackapp.entity.Product;
 import com.example.myfullstackapp.entity.ShipmentItem;
 import com.example.myfullstackapp.entity.ShipmentItemStatus;
 import com.example.myfullstackapp.entity.StockBalance;
@@ -21,6 +22,7 @@ import com.example.myfullstackapp.entity.Warehouse;
 import com.example.myfullstackapp.exception.ConflictException;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.OrderItemRepository;
+import com.example.myfullstackapp.repository.ProductRepository;
 import com.example.myfullstackapp.repository.ShipmentItemRepository;
 import com.example.myfullstackapp.repository.ShipmentReceiptRepository;
 import com.example.myfullstackapp.repository.ShipmentRepository;
@@ -85,6 +87,9 @@ public class DistributorShipmentService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private StockBalanceRepository stockBalanceRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProductRepository productRepository;
 
 
     @Transactional
@@ -250,6 +255,8 @@ public class DistributorShipmentService {
             OrderItem oi = item.getOrderItem();
             Order order = oi == null ? null : oi.getOrder();
             Warehouse wh = item.getSourceWarehouse();
+            String temperatureRequirement = resolveTemperatureRequirement(item.getProductId());
+            String traceabilityUrl = resolveTraceabilityUrl(item.getLotCode(), item.getQrCode());
             return new ShipmentItemResponse(
                     item.getId(),
                     order == null ? null : order.getId(),
@@ -267,6 +274,8 @@ public class DistributorShipmentService {
                     item.getReturnedQuantity(),
                     item.getUnit(),
                     item.getItemStatus().name(),
+                    temperatureRequirement,
+                    traceabilityUrl,
                     doc == null ? null : doc.getId(),
                     line == null ? null : line.getId(),
                     doc == null ? null : doc.getReservationId(),
@@ -274,6 +283,85 @@ public class DistributorShipmentService {
                     doc == null ? null : doc.getHandedOverAt()
             );
         }).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public OrderFulfillmentResponse orderFulfillment(String orderCode, String actorEmail, boolean isAdmin) {
+        String cleanCode = orderCode == null ? "" : orderCode.trim();
+        Order order = orderRepository.findByOrderCode(cleanCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
+        boolean hasVisibleItem = shipmentItemRepository != null
+                && order.getId() != null
+                && shipmentItemRepository.existsByOrderIdAndDistributorEmail(order.getId(), actorEmail);
+        boolean orderAssignedToActor = order.getDistributorEmail() == null
+                || actorEmail.equalsIgnoreCase(order.getDistributorEmail());
+        if (!isAdmin && !orderAssignedToActor && !hasVisibleItem) {
+            throw new AccessDeniedException("Đơn hàng này chưa được gán cho bạn");
+        }
+        List<ShipmentItem> allAllocations = shipmentItemRepository == null || order.getId() == null
+                ? List.of()
+                : shipmentItemRepository.findWithShipmentAndOrderItemByOrderId(order.getId());
+        Map<Long, List<ShipmentItem>> visibleByOrderItem = new HashMap<>();
+        for (ShipmentItem si : allAllocations) {
+            if (!isAdmin) {
+                String owner = si.getShipment() == null ? null : si.getShipment().getDistributorEmail();
+                if (owner == null || !actorEmail.equalsIgnoreCase(owner)) continue;
+            }
+            if (si.getOrderItem() != null) {
+                visibleByOrderItem.computeIfAbsent(si.getOrderItem().getId(), ignored -> new ArrayList<>()).add(si);
+            }
+        }
+        List<OrderFulfillmentResponse.OrderItemFulfillment> itemSummaries = order.getItems().stream().map(oi -> {
+            List<ShipmentItem> sis = visibleByOrderItem.getOrDefault(oi.getId(), List.of());
+            BigDecimal orderedQty = Optional.ofNullable(parseOrderedQuantity(oi.getQty())).orElse(BigDecimal.ZERO);
+            BigDecimal allocated = BigDecimal.ZERO;
+            BigDecimal inTransit = BigDecimal.ZERO;
+            BigDecimal delivered = BigDecimal.ZERO;
+            BigDecimal damaged = BigDecimal.ZERO;
+            List<OrderFulfillmentResponse.ShipmentAllocationSummary> shipments = new ArrayList<>();
+            for (ShipmentItem si : sis) {
+                if (si.getItemStatus() != ShipmentItemStatus.CANCELLED) {
+                    allocated = allocated.add(si.getPlannedQuantity());
+                }
+                if (si.getItemStatus() == ShipmentItemStatus.IN_TRANSIT) {
+                    inTransit = inTransit.add(si.getPlannedQuantity());
+                }
+                delivered = delivered.add(si.getReceivedQuantity());
+                damaged = damaged.add(si.getDamagedQuantity());
+                Shipment s = si.getShipment();
+                shipments.add(new OrderFulfillmentResponse.ShipmentAllocationSummary(
+                        si.getId(),
+                        s == null ? null : s.getShipmentCode(),
+                        s == null ? null : s.getStatus(),
+                        si.getItemStatus().name(),
+                        si.getLotCode(),
+                        si.getQrCode(),
+                        si.getPlannedQuantity(),
+                        si.getReceivedQuantity(),
+                        si.getDamagedQuantity(),
+                        si.getUnit(),
+                        s == null ? null : s.getActualArrival()
+                ));
+            }
+            BigDecimal remaining = orderedQty.subtract(allocated).max(BigDecimal.ZERO);
+            String fulfillmentStatus = oi.getFulfillmentStatus() != null
+                    ? oi.getFulfillmentStatus().name()
+                    : OrderItemFulfillmentStatus.PENDING_WAREHOUSE.name();
+            return new OrderFulfillmentResponse.OrderItemFulfillment(
+                    oi.getId(),
+                    oi.getProductId(),
+                    oi.getName(),
+                    orderedQty,
+                    allocated,
+                    inTransit,
+                    delivered,
+                    damaged,
+                    remaining,
+                    fulfillmentStatus,
+                    shipments
+            );
+        }).toList();
+        return new OrderFulfillmentResponse(order.getOrderCode(), order.getStatus(), itemSummaries);
     }
 
     @Transactional(readOnly = true)
@@ -329,7 +417,7 @@ public class DistributorShipmentService {
                 throw new ConflictException("Chuyến nhập theo khối lượng phải chọn kho đích và lô thu hoạch.");
             lotCode = validateInboundPlan(lotCode, request.plannedQuantityKg());
         }
-        List<com.example.myfullstackapp.entity.Order> claimedOrders = claimOrders(orderCodes, assigneeEmail, shipmentCode);
+        List<com.example.myfullstackapp.entity.Order> claimedOrders = claimOrders(orderCodes, assigneeEmail, shipmentCode, !preparedItems.isEmpty());
 
         Shipment shipment = Shipment.builder()
                 .shipmentCode(shipmentCode)
@@ -431,7 +519,7 @@ public class DistributorShipmentService {
         synchronizeOrderStatuses(shipment, status, proofPhotoUrl);
         Instant now = Instant.now();
         shipment.setStatus(status);
-        synchronizeShipmentItemStatuses(shipment, status);
+        synchronizeShipmentItemStatuses(shipment, status, null, now);
         if ("IN_TRANSIT".equals(status) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
         if (request.temperatureC() != null) shipment.setTemperatureC(request.temperatureC());
         Instant actualArrival = parseInstant(request.actualArrival());
@@ -463,7 +551,7 @@ public class DistributorShipmentService {
                 if ("IN_TRANSIT".equals(eventStatus)) validateShipmentItemsReadyToStart(shipment);
                 synchronizeOrderStatuses(shipment, eventStatus, proofPhotoUrl);
                 shipment.setStatus(eventStatus);
-                synchronizeShipmentItemStatuses(shipment, eventStatus);
+                synchronizeShipmentItemStatuses(shipment, eventStatus, null, now);
                 lifecycleChanged = true;
                 if ("IN_TRANSIT".equals(eventStatus) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
             } else if ("DELIVERED".equals(eventStatus) && proofPhotoUrl != null) {
@@ -538,9 +626,10 @@ public class DistributorShipmentService {
             throw new ConflictException("Chuyến chở hàng về kho phải được kho đích xác nhận bằng phiếu nhập.");
         assertStatusTransition(shipment.getStatus(), "RECEIVED");
         String proofPhotoUrl = sanitizeProofPhotoUrl(request.proofPhotoUrl());
-        synchronizeOrderStatuses(shipment, "RECEIVED", proofPhotoUrl);
         Instant receivedAt = parseInstant(request.receivedAt());
         if (receivedAt == null) receivedAt = Instant.now();
+        synchronizeShipmentItemStatuses(shipment, "RECEIVED", request, receivedAt);
+        synchronizeOrderStatuses(shipment, "RECEIVED", proofPhotoUrl);
         ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
                 .orElseGet(() -> ShipmentReceipt.builder().shipment(shipment).build());
         receipt.setReceiverName(request.receiverName().trim());
@@ -694,36 +783,23 @@ public class DistributorShipmentService {
                 canStart = true;
                 order.setStatus(next);
             } else {
-                if (!OrderStatusRules.canTransition(current, next)) {
+                if (!OrderStatusRules.canTransition(current, next) && !"SHIPPING".equals(current) && !"PARTIAL".equals(current)) {
                     continue;
                 }
-                // Keep multi-warehouse order in SHIPPING until every warehouse portion is delivered
-                if (warehouseOrders.hasUndeliveredWarehousePortions(order.getId(), shipment.getId())) {
+                Optional<String> itemDerivedStatus = deriveOrderStatusFromItems(order);
+                if (itemDerivedStatus.isPresent()) {
+                    String target = itemDerivedStatus.get();
+                    order.setStatus(target);
+                    if ("DELIVERED".equals(target)) {
+                        completeDeliveredOrder(order, proofPhotoUrl);
+                    } else if (proofPhotoUrl != null && "PARTIAL".equals(target)) {
+                        order.setDeliveryProofPhotoUrl(proofPhotoUrl);
+                    }
+                } else if (warehouseOrders.hasUndeliveredWarehousePortions(order.getId(), shipment.getId())) {
                     order.setStatus("SHIPPING");
                 } else {
                     order.setStatus(next);
-                    if (proofPhotoUrl != null) {
-                        order.setDeliveryProofPhotoUrl(proofPhotoUrl);
-                    }
-                    if (order.getPaidAt() == null) {
-                        order.setPaidAt(LocalDateTime.now());
-                    }
-                    if (order.getPaymentRef() == null && "COD".equalsIgnoreCase(order.getPaymentMethod())) {
-                        order.setPaymentRef("COD-PAID-" + order.getOrderCode());
-                    }
-                    if (loyaltyService != null) {
-                        int basePts = order.getPointsAwarded() != null && order.getPointsAwarded() > 0
-                                ? order.getPointsAwarded()
-                                : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());
-                        if (basePts > 0) {
-                            loyaltyService.awardOrderPoints(
-                                    order.getUserEmail(),
-                                    order.getTotal() != null ? order.getTotal() : 0L,
-                                    order.getOrderCode(),
-                                    basePts
-                            );
-                        }
-                    }
+                    completeDeliveredOrder(order, proofPhotoUrl);
                 }
             }
             if (optionalText(shipment.getDriverName()) != null) order.setDriverName(shipment.getDriverName());
@@ -762,25 +838,33 @@ public class DistributorShipmentService {
      * concurrent distributors from creating shipments for the same order.
      */
     private List<com.example.myfullstackapp.entity.Order> claimOrders(List<String> orderCodes, String actorEmail, String shipmentCode) {
+        return claimOrders(orderCodes, actorEmail, shipmentCode, false);
+    }
+
+    private List<com.example.myfullstackapp.entity.Order> claimOrders(List<String> orderCodes, String actorEmail, String shipmentCode, boolean itemScoped) {
         if (orderCodes.isEmpty()) return List.of();
         List<com.example.myfullstackapp.entity.Order> orders = orderRepository.findAllByOrderCodeInForUpdate(orderCodes);
         if (orders.size() != orderCodes.size()) throw new ResourceNotFoundException("Có đơn hàng không tồn tại");
         for (com.example.myfullstackapp.entity.Order order : orders) {
             String status = order.getStatus() == null ? "" : order.getStatus().trim().toUpperCase(Locale.ROOT);
-            if (!Set.of("CONFIRMED", "PENDING", "PAID", "PROCESSING", "SHIPPING").contains(status)) {
+            if (!Set.of("CONFIRMED", "PENDING", "PAID", "PROCESSING", "SHIPPING", "PARTIAL").contains(status)) {
                 throw new IllegalArgumentException("Đơn hàng không còn đủ điều kiện tạo vận chuyển: " + order.getOrderCode());
             }
-            if (order.getDistributorEmail() != null && !actorEmail.equalsIgnoreCase(order.getDistributorEmail())) {
-                throw new ConflictException("Đơn hàng đã được Distributor khác nhận: " + order.getOrderCode());
-            }
-            if (shipmentRepository.existsLegacyShipmentForOrderCode(order.getOrderCode())) {
-                int reservedWarehouses = order.getId() == null ? 0 : warehouseOrders.countReservedWarehouses(order.getId());
-                int activeShipments = shipmentRepository.countActiveShipmentsForOrderCode(order.getOrderCode());
-                if (reservedWarehouses <= 1 || activeShipments >= reservedWarehouses) {
-                    throw new ConflictException("Đơn hàng đã thuộc một shipment: " + order.getOrderCode());
+            if (!itemScoped) {
+                if (order.getDistributorEmail() != null && !actorEmail.equalsIgnoreCase(order.getDistributorEmail())) {
+                    throw new ConflictException("Đơn hàng đã được Distributor khác nhận: " + order.getOrderCode());
+                }
+                if (shipmentRepository.existsLegacyShipmentForOrderCode(order.getOrderCode())) {
+                    int reservedWarehouses = order.getId() == null ? 0 : warehouseOrders.countReservedWarehouses(order.getId());
+                    int activeShipments = shipmentRepository.countActiveShipmentsForOrderCode(order.getOrderCode());
+                    if (reservedWarehouses <= 1 || activeShipments >= reservedWarehouses) {
+                        throw new ConflictException("Đơn hàng đã thuộc một shipment: " + order.getOrderCode());
+                    }
                 }
             }
-            order.setDistributorEmail(actorEmail);
+            if (order.getDistributorEmail() == null || order.getDistributorEmail().isBlank()) {
+                order.setDistributorEmail(actorEmail);
+            }
             if (order.getShipmentCode() == null || order.getShipmentCode().isBlank()) {
                 order.setShipmentCode(shipmentCode);
             }
@@ -1202,29 +1286,165 @@ public class DistributorShipmentService {
         }
     }
 
-    private void synchronizeShipmentItemStatuses(Shipment shipment, String shipmentStatus) {
+    private void synchronizeShipmentItemStatuses(
+            Shipment shipment,
+            String shipmentStatus,
+            ReceiveShipmentRequest receiveRequest,
+            Instant receivedAt
+    ) {
         if (shipmentItemRepository == null || shipment.getId() == null) return;
         List<ShipmentItem> items = shipmentItemRepository.findByShipmentIdOrderByIdAsc(shipment.getId());
         if (items.isEmpty()) return;
-        ShipmentItemStatus nextItemStatus = switch (shipmentStatus) {
-            case "IN_TRANSIT" -> ShipmentItemStatus.IN_TRANSIT;
-            case "DELIVERED", "RECEIVED" -> ShipmentItemStatus.DELIVERED;
-            case "CANCELLED" -> ShipmentItemStatus.CANCELLED;
-            default -> null;
-        };
-        if (nextItemStatus == null) return;
-        for (ShipmentItem item : items) {
-            item.setItemStatus(nextItemStatus);
-            shipmentItemRepository.save(item);
-            if (item.getOrderItem() != null && orderItemRepository != null) {
-                if ("IN_TRANSIT".equals(shipmentStatus)) {
-                    item.getOrderItem().setFulfillmentStatus(OrderItemFulfillmentStatus.SHIPPING);
-                } else if ("DELIVERED".equals(shipmentStatus) || "RECEIVED".equals(shipmentStatus)) {
-                    item.getOrderItem().setFulfillmentStatus(OrderItemFulfillmentStatus.DELIVERED);
-                }
-                orderItemRepository.save(item.getOrderItem());
+
+        Map<Long, ReceiveShipmentRequest.ReceiveShipmentItemInput> inputsByItemId = new HashMap<>();
+        if (receiveRequest != null && receiveRequest.items() != null) {
+            for (ReceiveShipmentRequest.ReceiveShipmentItemInput input : receiveRequest.items()) {
+                inputsByItemId.put(input.shipmentItemId(), input);
             }
         }
+
+        for (ShipmentItem item : items) {
+            if ("IN_TRANSIT".equals(shipmentStatus)) {
+                item.setItemStatus(ShipmentItemStatus.IN_TRANSIT);
+            } else if ("CANCELLED".equals(shipmentStatus)) {
+                item.setItemStatus(ShipmentItemStatus.CANCELLED);
+            } else if ("DELIVERED".equals(shipmentStatus) || "RECEIVED".equals(shipmentStatus)) {
+                ReceiveShipmentRequest.ReceiveShipmentItemInput input = inputsByItemId.get(item.getId());
+                if (input != null) {
+                    BigDecimal damaged = input.damagedQuantity() == null ? BigDecimal.ZERO : input.damagedQuantity();
+                    BigDecimal received = input.receivedQuantity();
+                    item.setReceivedQuantity(received);
+                    item.setDamagedQuantity(damaged);
+                    if (optionalText(input.issueNote()) != null) {
+                        item.setIssueNote(input.issueNote().trim());
+                    }
+                    item.setReceivedAt(receivedAt);
+                    String explicit = optionalText(input.itemStatus());
+                    if ("DAMAGED".equalsIgnoreCase(explicit) || damaged.signum() > 0) {
+                        item.setItemStatus(ShipmentItemStatus.DAMAGED);
+                    } else if ("PARTIAL".equalsIgnoreCase(explicit) || received.compareTo(item.getPlannedQuantity()) < 0) {
+                        item.setItemStatus(ShipmentItemStatus.PARTIAL);
+                    } else {
+                        item.setItemStatus(ShipmentItemStatus.DELIVERED);
+                    }
+                } else {
+                    if (item.getReceivedQuantity() == null || item.getReceivedQuantity().signum() == 0) {
+                        item.setReceivedQuantity(item.getPlannedQuantity());
+                    }
+                    if (item.getReceivedAt() == null) item.setReceivedAt(receivedAt);
+                    if (item.getDamagedQuantity() != null && item.getDamagedQuantity().signum() > 0) {
+                        item.setItemStatus(ShipmentItemStatus.DAMAGED);
+                    } else if (item.getReceivedQuantity().compareTo(item.getPlannedQuantity()) < 0) {
+                        item.setItemStatus(ShipmentItemStatus.PARTIAL);
+                    } else {
+                        item.setItemStatus(ShipmentItemStatus.DELIVERED);
+                    }
+                }
+            }
+            shipmentItemRepository.save(item);
+            refreshOrderItemFulfillment(item.getOrderItem());
+        }
+    }
+
+    private void refreshOrderItemFulfillment(OrderItem orderItem) {
+        if (orderItem == null || orderItemRepository == null || shipmentItemRepository == null) return;
+        List<ShipmentItem> allocations = shipmentItemRepository.findByOrderItemIdOrderByCreatedAtAsc(orderItem.getId());
+        if (allocations.isEmpty()) return;
+        boolean anyInTransit = allocations.stream().anyMatch(si -> si.getItemStatus() == ShipmentItemStatus.IN_TRANSIT);
+        boolean anyDamagedOrPartial = allocations.stream().anyMatch(si ->
+                si.getItemStatus() == ShipmentItemStatus.DAMAGED || si.getItemStatus() == ShipmentItemStatus.PARTIAL);
+        boolean allDelivered = allocations.stream().allMatch(si ->
+                si.getItemStatus() == ShipmentItemStatus.DELIVERED || si.getItemStatus() == ShipmentItemStatus.CANCELLED);
+        BigDecimal totalDelivered = allocations.stream()
+                .filter(si -> si.getItemStatus() != ShipmentItemStatus.CANCELLED)
+                .map(ShipmentItem::getReceivedQuantity)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal orderedQty = parseOrderedQuantity(orderItem.getQty());
+
+        if (anyInTransit) {
+            orderItem.setFulfillmentStatus(OrderItemFulfillmentStatus.SHIPPING);
+        } else if (anyDamagedOrPartial) {
+            orderItem.setFulfillmentStatus(OrderItemFulfillmentStatus.PARTIAL);
+        } else if (allDelivered && (orderedQty == null || totalDelivered.compareTo(orderedQty) >= 0)) {
+            orderItem.setFulfillmentStatus(OrderItemFulfillmentStatus.DELIVERED);
+        } else if (allDelivered && totalDelivered.signum() > 0) {
+            orderItem.setFulfillmentStatus(OrderItemFulfillmentStatus.PARTIAL);
+        }
+        orderItemRepository.save(orderItem);
+    }
+
+    private Optional<String> deriveOrderStatusFromItems(Order order) {
+        if (shipmentItemRepository == null || order.getId() == null) return Optional.empty();
+        List<ShipmentItem> allocations = shipmentItemRepository.findWithShipmentAndOrderItemByOrderId(order.getId());
+        if (allocations.isEmpty()) return Optional.empty();
+        List<OrderItem> items = order.getItems();
+        if (items == null || items.isEmpty()) return Optional.empty();
+
+        boolean anyShipping = allocations.stream().anyMatch(si ->
+                si.getItemStatus() == ShipmentItemStatus.IN_TRANSIT
+                        || si.getItemStatus() == ShipmentItemStatus.ASSIGNED
+                        || si.getItemStatus() == ShipmentItemStatus.READY_FOR_PICKUP);
+        boolean anyDamagedOrPartial = allocations.stream().anyMatch(si ->
+                si.getItemStatus() == ShipmentItemStatus.DAMAGED || si.getItemStatus() == ShipmentItemStatus.PARTIAL)
+                || items.stream().anyMatch(oi -> oi.getFulfillmentStatus() == OrderItemFulfillmentStatus.PARTIAL);
+        boolean allDelivered = items.stream().allMatch(oi -> oi.getFulfillmentStatus() == OrderItemFulfillmentStatus.DELIVERED);
+        boolean allCancelled = allocations.stream().allMatch(si -> si.getItemStatus() == ShipmentItemStatus.CANCELLED);
+
+        if (anyShipping) return Optional.of("SHIPPING");
+        if (anyDamagedOrPartial) return Optional.of("PARTIAL");
+        if (allDelivered) return Optional.of("DELIVERED");
+        if (allCancelled) return Optional.of("CANCELLED");
+        return Optional.of("SHIPPING");
+    }
+
+    private void completeDeliveredOrder(Order order, String proofPhotoUrl) {
+        if (proofPhotoUrl != null) {
+            order.setDeliveryProofPhotoUrl(proofPhotoUrl);
+        }
+        if (order.getPaidAt() == null) {
+            order.setPaidAt(LocalDateTime.now());
+        }
+        if (order.getPaymentRef() == null && "COD".equalsIgnoreCase(order.getPaymentMethod())) {
+            order.setPaymentRef("COD-PAID-" + order.getOrderCode());
+        }
+        if (loyaltyService != null) {
+            int basePts = order.getPointsAwarded() != null && order.getPointsAwarded() > 0
+                    ? order.getPointsAwarded()
+                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());
+            if (basePts > 0) {
+                loyaltyService.awardOrderPoints(
+                        order.getUserEmail(),
+                        order.getTotal() != null ? order.getTotal() : 0L,
+                        order.getOrderCode(),
+                        basePts
+                );
+            }
+        }
+    }
+
+    private String resolveTemperatureRequirement(String productId) {
+        if (productRepository == null || productId == null || productId.isBlank()) return "2°C - 5°C";
+        String cleanId = productId.trim();
+        if (cleanId.regionMatches(true, 0, "SKU:", 0, 4)) cleanId = cleanId.substring(4);
+        try {
+            return productRepository.findById(cleanId)
+                    .map(Product::getTemperature)
+                    .filter(t -> t != null && !t.isBlank())
+                    .orElse("2°C - 5°C");
+        } catch (RuntimeException ignored) {
+            return "2°C - 5°C";
+        }
+    }
+
+    private String resolveTraceabilityUrl(String lotCode, String qrCode) {
+        if (lotCode != null && !lotCode.isBlank()) {
+            return "/traceability?batch=" + lotCode.trim();
+        }
+        if (qrCode != null && !qrCode.isBlank()) {
+            return "/qr/" + qrCode.trim();
+        }
+        return null;
     }
 
     private List<ShipmentReceiptResponse.OutboundDocumentTrace> outboundTracesForShipment(Long shipmentId) {
