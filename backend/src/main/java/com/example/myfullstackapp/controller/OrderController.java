@@ -48,6 +48,9 @@ public class OrderController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.OrderCancellationService orderCancellationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.VoucherRepository voucherRepository;
+
     private com.example.myfullstackapp.service.OrderCancellationService cancellationService() {
         if (orderCancellationService == null) {
             orderCancellationService = new com.example.myfullstackapp.service.OrderCancellationService(
@@ -171,18 +174,67 @@ public class OrderController {
             }
         }
 
-        // Enforce 1-use per account for all vouchers
+        // Enforce 1-use per account + Shopee voucher rules for all vouchers
         if (req.getVoucherUsed() != null && !req.getVoucherUsed().isBlank() && email != null) {
             String rawVoucher = req.getVoucherUsed().trim().toUpperCase();
             String[] parts = rawVoucher.split("[+,;]");
+            long priorOrderCount = orderRepository.countByUserEmailIgnoreCaseAndStatusNot(email, "CANCELLED");
+            java.util.List<String> itemCerts = req.getItems() != null
+                    ? req.getItems().stream()
+                            .map(com.example.myfullstackapp.dto.order.CreateOrderRequest.OrderItemDto::getCert)
+                            .filter(c -> c != null && !c.isBlank())
+                            .toList()
+                    : java.util.List.of();
+            java.util.Set<String> usedCodes = new java.util.HashSet<>(
+                    com.example.myfullstackapp.service.VoucherRuleHelper.extractDistinctUsedCodes(
+                            orderRepository.findUsedVoucherStringsByUser(email.trim())));
             for (String part : parts) {
                 String token = part.trim();
                 int parenIdx = token.indexOf('(');
                 if (parenIdx > 0) {
                     token = token.substring(0, parenIdx).trim();
                 }
-                if (token.length() >= 3 && orderRepository.hasUserUsedVoucher(email, token)) {
+                if (token.length() < 3) continue;
+                if (usedCodes.contains(token)) {
                     throw new IllegalArgumentException("Mỗi tài khoản chỉ được sử dụng mã giảm giá [" + token + "] 1 lần duy nhất. Bạn đã áp dụng mã này ở đơn hàng trước đó.");
+                }
+                if (voucherRepository != null) {
+                    var voucherOpt = voucherRepository.findByCodeIgnoreCase(token);
+                    if (voucherOpt.isPresent()) {
+                        var v = voucherOpt.get();
+                        if (!Boolean.TRUE.equals(v.getActive())) {
+                            throw new IllegalArgumentException("Mã ưu đãi [" + token + "] hiện đang tạm dừng.");
+                        }
+                        if (com.example.myfullstackapp.service.VoucherRuleHelper.isExpired(v.getExp(), java.time.LocalDate.now())) {
+                            throw new IllegalArgumentException("Mã ưu đãi [" + token + "] đã hết hạn sử dụng.");
+                        }
+                        if (v.getOwnerEmail() != null && !v.getOwnerEmail().isBlank()
+                                && !v.getOwnerEmail().equalsIgnoreCase(email.trim())) {
+                            throw new IllegalArgumentException("Mã ưu đãi [" + token + "] chỉ dành riêng cho tài khoản đã đổi điểm.");
+                        }
+                        String reqTier = com.example.myfullstackapp.service.LoyaltyService.normalizeTier(v.getMinTier());
+                        if (com.example.myfullstackapp.service.LoyaltyService.tierRank(reqTier) > 1 && loyaltyService != null) {
+                            var membership = loyaltyService.getOrCreateMembership(email);
+                            String userTier = membership != null
+                                    ? com.example.myfullstackapp.service.LoyaltyService.normalizeTier(membership.getTier())
+                                    : "BRONZE";
+                            if (!com.example.myfullstackapp.service.LoyaltyService.meetsTier(userTier, reqTier)) {
+                                throw new IllegalArgumentException("Mã [" + token + "] yêu cầu từ "
+                                        + com.example.myfullstackapp.service.LoyaltyService.tierLabel(reqTier) + " trở lên.");
+                            }
+                        }
+                        if (Boolean.TRUE.equals(v.getFirstOrderOnly()) && priorOrderCount > 0) {
+                            throw new IllegalArgumentException("Mã [" + token + "] chỉ áp dụng cho đơn hàng đầu tiên.");
+                        }
+                        if (v.getApplicableCert() != null && !v.getApplicableCert().isBlank() && !itemCerts.isEmpty()
+                                && !com.example.myfullstackapp.service.VoucherRuleHelper.matchesCert(v.getApplicableCert(), itemCerts)) {
+                            throw new IllegalArgumentException("Mã [" + token + "] chỉ áp dụng cho nông sản đạt chứng nhận " + v.getApplicableCert() + ".");
+                        }
+                        long minOrder = com.example.myfullstackapp.service.VoucherRuleHelper.parseAmountVnd(v.getMinOrder());
+                        if (subtotal > 0 && subtotal < minOrder) {
+                            throw new IllegalArgumentException(String.format("Đơn hàng tối thiểu từ %,d đ để áp dụng mã [%s].", minOrder, token));
+                        }
+                    }
                 }
             }
         }
@@ -192,7 +244,9 @@ public class OrderController {
         long total = (req.getTotal() != null && req.getTotal() > 0L)
                 ? req.getTotal()
                 : Math.max(0L, subtotal + shippingFee - discount);
-        int points = com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(total, shippingFee);
+        int points = subtotal > 0L
+                ? com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(subtotal, 0L)
+                : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(total, shippingFee);
 
         Order order = Order.builder()
                 .orderCode(orderCode)
@@ -260,9 +314,7 @@ public class OrderController {
         // For PENDING_PAYMENT (VietQR) points are awarded upon payment confirmation;
         // For COD points are awarded upon successful delivery & payment confirmation.
         if ("PAID".equalsIgnoreCase(saved.getStatus())) {
-            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
-                    ? saved.getPointsAwarded()
-                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            int basePts = com.example.myfullstackapp.service.LoyaltyService.resolveOrderBasePoints(saved);
             if (basePts > 0) {
                 loyaltyService.awardOrderPoints(
                         email,
@@ -390,9 +442,7 @@ public class OrderController {
         }
         if ("PAID".equals(newStatus) || "DELIVERED".equals(newStatus)
                 || ("PENDING_PAYMENT".equals(currentStatus) && "CONFIRMED".equals(newStatus))) {
-            int basePts = saved.getPointsAwarded() != null && saved.getPointsAwarded() > 0
-                    ? saved.getPointsAwarded()
-                    : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(saved.getTotal(), saved.getShippingFee());
+            int basePts = com.example.myfullstackapp.service.LoyaltyService.resolveOrderBasePoints(saved);
             if (basePts > 0) {
                 loyaltyService.awardOrderPoints(
                         saved.getUserEmail(),

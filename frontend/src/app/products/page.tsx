@@ -311,7 +311,7 @@ function ProductsContent() {
         ]);
         setProducts(prods);
         setCategories(cats);
-        if (loyalty) setLoyaltyProfile(loyalty);
+        setLoyaltyProfile(loyalty || null);
       } catch (err) {
         console.error("Error loading products from Supabase:", err);
       } finally {
@@ -1600,7 +1600,11 @@ function ProductsContent() {
                   <div className="flex items-center gap-2 p-2.5 rounded-xl bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50 border border-amber-200/90 text-xs font-bold text-amber-950 shadow-2xs">
                     <Sparkles size={15} className="text-amber-600 shrink-0" />
                     <span className="leading-tight">
-                      Tích lũy <strong>+{Math.round((selectedProduct.price * modalQty / 10000) * (loyaltyProfile?.pointsMultiplier || 1.5))} điểm</strong> AgriClub (Hạng {loyaltyProfile?.tier || "VÀNG"} x{loyaltyProfile?.pointsMultiplier || 1.5})
+                      Tích lũy{" "}
+                      <strong>
+                        +{calculateAgriClubPoints(selectedProduct.price * modalQty, loyaltyProfile?.pointsMultiplier ?? 1.0)} điểm
+                      </strong>{" "}
+                      AgriClub (Hạng {loyaltyProfile?.tier || "BRONZE"} ×{loyaltyProfile?.pointsMultiplier ?? 1.0})
                     </span>
                   </div>
 

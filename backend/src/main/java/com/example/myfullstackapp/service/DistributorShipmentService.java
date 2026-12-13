@@ -626,9 +626,7 @@ public class DistributorShipmentService {
                         order.setPaymentRef("COD-PAID-" + order.getOrderCode());
                     }
                     if (loyaltyService != null) {
-                        int basePts = order.getPointsAwarded() != null && order.getPointsAwarded() > 0
-                                ? order.getPointsAwarded()
-                                : com.example.myfullstackapp.service.LoyaltyService.computeBasePointsFromOrder(order.getTotal(), order.getShippingFee());
+                        int basePts = com.example.myfullstackapp.service.LoyaltyService.resolveOrderBasePoints(order);
                         if (basePts > 0) {
                             loyaltyService.awardOrderPoints(
                                     order.getUserEmail(),

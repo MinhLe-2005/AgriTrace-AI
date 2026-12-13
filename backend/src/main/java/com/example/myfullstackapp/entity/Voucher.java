@@ -48,6 +48,19 @@ public class Voucher {
     @Builder.Default
     private String minTier = "BRONZE";
 
+    /** Mức giảm tối đa (VNĐ) khi dùng voucher phần trăm (%). Null = không giới hạn trần. */
+    @Column(name = "max_discount")
+    private Long maxDiscount;
+
+    /** Chỉ áp dụng cho đơn hàng đầu tiên (tài khoản chưa có đơn hợp lệ). */
+    @Column(name = "first_order_only")
+    @Builder.Default
+    private Boolean firstOrderOnly = false;
+
+    /** Chứng nhận nông sản áp dụng (VD: VIETGAP, GLOBALGAP, ORGANIC). Null = mọi sản phẩm. */
+    @Column(name = "applicable_cert", length = 32)
+    private String applicableCert;
+
     @Builder.Default
     private Boolean active = true;
 }
