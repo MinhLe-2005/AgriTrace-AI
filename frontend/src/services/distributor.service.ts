@@ -4,7 +4,9 @@ import type {
   CreateShipmentInput,
   DistributorDashboardStats,
   DistributorShipment,
+  DistributorShipmentItem,
   OrderWarehousePreparation,
+  ReceiveShipmentItemsInput,
   ShipmentReceipt,
   ShipmentStatus,
   TrackingEvent,
@@ -94,6 +96,24 @@ export const distributorService = {
     const { data } = await api.post<ApiPayload<DistributorShipment>>(
       `/distributor/shipments/${encodeURIComponent(shipmentCode)}/receive`,
       receipt
+    );
+    return payload(data);
+  },
+
+  async getShipmentItems(shipmentCode: string): Promise<DistributorShipmentItem[]> {
+    const { data } = await api.get<ApiPayload<DistributorShipmentItem[]>>(
+      `/distributor/shipments/${encodeURIComponent(shipmentCode)}/items`
+    );
+    return payload(data);
+  },
+
+  async receiveShipmentItems(
+    shipmentCode: string,
+    input: ReceiveShipmentItemsInput
+  ): Promise<DistributorShipment> {
+    const { data } = await api.post<ApiPayload<DistributorShipment>>(
+      `/distributor/shipments/${encodeURIComponent(shipmentCode)}/receive-items`,
+      input
     );
     return payload(data);
   },

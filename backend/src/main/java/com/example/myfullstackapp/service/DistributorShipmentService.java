@@ -91,6 +91,10 @@ public class DistributorShipmentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ProductRepository productRepository;
 
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DistributorQrService distributorQrService;
+
 
     @Transactional
     public void recordWarehouseHandover(Shipment shipment, String warehouseName, String reference,
@@ -268,12 +272,16 @@ public class DistributorShipmentService {
                     wh == null ? null : wh.getName(),
                     item.getLotCode(),
                     item.getQrCode(),
+                    item.getScannedQrCode(),
                     item.getPlannedQuantity(),
                     item.getReceivedQuantity(),
                     item.getDamagedQuantity(),
                     item.getReturnedQuantity(),
                     item.getUnit(),
                     item.getItemStatus().name(),
+                    item.getIssueNote(),
+                    item.getProofPhotoUrl(),
+                    item.getReceivedAt(),
                     temperatureRequirement,
                     traceabilityUrl,
                     doc == null ? null : doc.getId(),
@@ -654,6 +662,149 @@ public class DistributorShipmentService {
                 receipt.getReceiverName());
         publishChange(shipment);
         return toResponse(shipment);
+    }
+
+    @Transactional
+    public ShipmentResponse receiveItems(String shipmentCode, ReceiveShipmentItemsRequest request, String actorEmail, boolean isAdmin) {
+        Shipment shipment = lockVisibleShipment(shipmentCode, actorEmail, isAdmin);
+        if (shipment.getDestinationWarehouseId() != null || isLinkedWarehouseReceipt(shipment)) {
+            throw new ConflictException("Chuyến chở hàng về kho phải được kho đích xác nhận bằng phiếu nhập.");
+        }
+        if (shipmentItemRepository == null) {
+            throw new ConflictException("Dịch vụ tiếp nhận theo dòng hàng chưa sẵn sàng.");
+        }
+        List<ShipmentItem> shipmentItems = shipmentItemRepository.findByShipmentIdOrderByIdAsc(shipment.getId());
+        if (shipmentItems.isEmpty()) {
+            throw new ConflictException("Chuyến hàng này chưa có danh sách ShipmentItem để kiểm đếm theo dòng.");
+        }
+        boolean alreadyReceived = "RECEIVED".equals(shipment.getStatus());
+        if (!alreadyReceived && !"IN_TRANSIT".equals(shipment.getStatus()) && !"DELIVERED".equals(shipment.getStatus())) {
+            throw new ConflictException("Chuyến hàng ở trạng thái " + shipment.getStatus() + " chưa thể tiếp nhận.");
+        }
+
+        Map<Long, ShipmentItem> itemsById = new LinkedHashMap<>();
+        for (ShipmentItem si : shipmentItems) {
+            itemsById.put(si.getId(), si);
+        }
+        Map<Long, ReceiveShipmentItemsRequest.ReceiveItemLine> payloadByItemId = new LinkedHashMap<>();
+        for (ReceiveShipmentItemsRequest.ReceiveItemLine line : request.items()) {
+            if (!itemsById.containsKey(line.shipmentItemId())) {
+                throw new IllegalArgumentException("ShipmentItem #" + line.shipmentItemId() + " không thuộc chuyến " + shipment.getShipmentCode());
+            }
+            if (payloadByItemId.putIfAbsent(line.shipmentItemId(), line) != null) {
+                throw new IllegalArgumentException("Trùng ShipmentItem #" + line.shipmentItemId() + " trong cùng yêu cầu.");
+            }
+        }
+        for (ShipmentItem si : shipmentItems) {
+            if (si.getItemStatus() != ShipmentItemStatus.CANCELLED && !payloadByItemId.containsKey(si.getId())) {
+                throw new ConflictException("Phải kiểm đếm đầy đủ tất cả dòng hàng (thiếu ShipmentItem #" + si.getId() + ").");
+            }
+        }
+
+        String headerProofPhoto = sanitizeProofPhotoUrl(request.proofPhotoUrl());
+        Instant receivedAt = parseInstant(request.receivedAt());
+        if (receivedAt == null) receivedAt = Instant.now();
+
+        if (alreadyReceived && isIdempotentReceiveItemsRetry(shipmentItems, payloadByItemId)) {
+            return toResponse(shipment);
+        }
+        if (alreadyReceived) {
+            throw new ConflictException("Chuyến hàng đã được tiếp nhận trước đó với kết quả khác.");
+        }
+
+        String firstQr = null;
+        for (ReceiveShipmentItemsRequest.ReceiveItemLine line : request.items()) {
+            ShipmentItem item = itemsById.get(line.shipmentItemId());
+            String scannedQr = optionalText(line.scannedQrCode());
+            if (scannedQr != null) {
+                if (distributorQrService != null) {
+                    distributorQrService.validateAndConsumeForShipmentItem(scannedQr, item, actorEmail, isAdmin);
+                } else if (optionalText(item.getQrCode()) != null && !scannedQr.equalsIgnoreCase(item.getQrCode().trim())) {
+                    throw new ConflictException("Mã QR quét không khớp ShipmentItem #" + item.getId());
+                }
+                if (firstQr == null) firstQr = scannedQr;
+            } else if (optionalText(item.getQrCode()) != null) {
+                throw new IllegalArgumentException("Vui lòng quét mã QR cho dòng hàng #" + item.getId());
+            }
+
+            BigDecimal received = line.receivedQuantity();
+            BigDecimal damaged = line.damagedQuantity() == null ? BigDecimal.ZERO : line.damagedQuantity();
+            if (received.add(damaged).compareTo(item.getPlannedQuantity()) > 0) {
+                throw new IllegalArgumentException("Tổng số thực nhận + hư hỏng vượt quá số lượng kế hoạch của ShipmentItem #" + item.getId());
+            }
+
+            String explicitStatus = optionalText(line.itemStatus());
+            ShipmentItemStatus nextStatus;
+            if ("DAMAGED".equalsIgnoreCase(explicitStatus) || damaged.signum() > 0) {
+                nextStatus = ShipmentItemStatus.DAMAGED;
+            } else if ("PARTIAL".equalsIgnoreCase(explicitStatus) || received.compareTo(item.getPlannedQuantity()) < 0) {
+                nextStatus = ShipmentItemStatus.PARTIAL;
+            } else {
+                nextStatus = ShipmentItemStatus.DELIVERED;
+            }
+
+            String issueNote = optionalText(line.issueNote());
+            if ((nextStatus == ShipmentItemStatus.PARTIAL || nextStatus == ShipmentItemStatus.DAMAGED) && issueNote == null) {
+                throw new IllegalArgumentException("Vui lòng nhập lý do cho dòng hàng giao thiếu/hư hỏng (#" + item.getId() + ").");
+            }
+            String lineProofPhoto = Optional.ofNullable(sanitizeProofPhotoUrl(line.proofPhotoUrl())).orElse(headerProofPhoto);
+            if (nextStatus == ShipmentItemStatus.DAMAGED && lineProofPhoto == null) {
+                throw new IllegalArgumentException("Dòng hàng hư hỏng (#" + item.getId() + ") bắt buộc phải có ảnh bằng chứng.");
+            }
+
+            item.setScannedQrCode(scannedQr);
+            item.setReceivedQuantity(received);
+            item.setDamagedQuantity(damaged);
+            item.setItemStatus(nextStatus);
+            item.setIssueNote(issueNote);
+            if (lineProofPhoto != null) item.setProofPhotoUrl(lineProofPhoto);
+            item.setReceivedAt(receivedAt);
+            shipmentItemRepository.save(item);
+            refreshOrderItemFulfillment(item.getOrderItem());
+        }
+
+        ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
+                .orElseGet(() -> ShipmentReceipt.builder().shipment(shipment).build());
+        receipt.setReceiverName(request.receiverName().trim());
+        receipt.setReceiverPhone(optionalText(request.receiverPhone()));
+        receipt.setNote(optionalText(request.note()));
+        receipt.setQrValue(firstQr);
+        if (headerProofPhoto != null) receipt.setProofPhotoUrl(headerProofPhoto);
+        receipt.setReceivedAt(receivedAt);
+        shipmentReceiptRepository.save(receipt);
+
+        synchronizeOrderStatuses(shipment, "RECEIVED", headerProofPhoto);
+        shipment.setStatus("RECEIVED");
+        if (shipment.getActualArrival() == null) shipment.setActualArrival(receivedAt);
+        recordEvent(shipment, shipment.getDestination(), shipment.getTemperatureC(), null, null, null, null, "RECEIVED",
+                "Tiếp nhận theo dòng hàng bởi " + receipt.getReceiverName() + (receipt.getNote() == null ? "" : ": " + receipt.getNote()),
+                Optional.ofNullable(headerProofPhoto).orElse(receipt.getProofPhotoUrl()), receivedAt);
+        if (!isAdmin) {
+            notificationService.notifyAdmins(DistributorNotificationType.QR_RECEIVED,
+                    "Chuyến hàng đã được tiếp nhận", "Chuyến " + shipment.getShipmentCode() + " đã hoàn tất kiểm đếm theo dòng.", shipment.getShipmentCode());
+        }
+        publishLotSync(shipment, "RECEIVED", shipment.getDestination(), shipment.getTemperatureC(), null,
+                "Tiếp nhận theo dòng hàng bởi " + receipt.getReceiverName(), receipt.getReceiverName());
+        publishChange(shipment);
+        return toResponse(shipment);
+    }
+
+    private boolean isIdempotentReceiveItemsRetry(
+            List<ShipmentItem> currentItems,
+            Map<Long, ReceiveShipmentItemsRequest.ReceiveItemLine> payloadByItemId
+    ) {
+        for (ShipmentItem item : currentItems) {
+            if (item.getItemStatus() == ShipmentItemStatus.CANCELLED) continue;
+            ReceiveShipmentItemsRequest.ReceiveItemLine line = payloadByItemId.get(item.getId());
+            if (line == null || item.getReceivedAt() == null) return false;
+            BigDecimal reqDamaged = line.damagedQuantity() == null ? BigDecimal.ZERO : line.damagedQuantity();
+            if (item.getReceivedQuantity().compareTo(line.receivedQuantity()) != 0
+                    || item.getDamagedQuantity().compareTo(reqDamaged) != 0
+                    || !Objects.equals(optionalText(item.getScannedQrCode()), optionalText(line.scannedQrCode()))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Transactional(readOnly = true)

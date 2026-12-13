@@ -28,11 +28,27 @@ public class DistributorQrCode {
     @Column(length = 64)
     private String shipmentCode;
 
+    @Column(name = "shipment_item_id")
+    private Long shipmentItemId;
+
     @Column(length = 64)
     private String productId;
 
     @Column(nullable = false, length = 254)
     private String generatedBy;
+
+    @Builder.Default
+    @Column(nullable = false)
+    private boolean active = true;
+
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
+    @Column(name = "used_at")
+    private Instant usedAt;
+
+    @Column(name = "used_by_shipment_item_id")
+    private Long usedByShipmentItemId;
 
     @Builder.Default
     @Column(nullable = false)
