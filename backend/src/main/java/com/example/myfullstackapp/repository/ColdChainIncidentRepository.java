@@ -13,3 +13,4 @@ public interface ColdChainIncidentRepository extends JpaRepository<ColdChainInci
 
     List<ColdChainIncident> findByOrderIdOrderByCreatedAtDesc(Long orderId);
 }
+

@@ -83,3 +83,4 @@ public class ColdChainIncident {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 }
+
