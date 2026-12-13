@@ -124,6 +124,11 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_lot_code ON agri_shipment_items(lot_code)");
                     st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_qr_code ON agri_shipment_items(qr_code)");
                     st.execute("CREATE INDEX IF NOT EXISTS idx_shipment_items_source_warehouse ON agri_shipment_items(source_warehouse_id)");
+                    st.execute("ALTER TABLE IF EXISTS wh_document_lines ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
+                    st.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_wh_document_lines_shipment_item') THEN "
+                            + "ALTER TABLE wh_document_lines ADD CONSTRAINT fk_wh_document_lines_shipment_item "
+                            + "FOREIGN KEY (shipment_item_id) REFERENCES agri_shipment_items(id); END IF; END $$");
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_wh_document_lines_shipment_item ON wh_document_lines(shipment_item_id)");
                     // Do not invent a mapping for multi-order/multi-line legacy
                     // rows. Backfill only a single-code, single-line shipment.
                     st.execute("INSERT INTO agri_shipment_items (shipment_id, order_item_id, product_id, lot_code, planned_quantity, unit, item_status, legacy_backfill, created_at, updated_at) "

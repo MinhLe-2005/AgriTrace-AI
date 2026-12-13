@@ -41,6 +41,7 @@ class WarehouseDocumentHandoverTest {
                     balances,
                     inspections,
                     shipments,
+                    mock(ShipmentItemRepository.class),
                     orders,
                     mock(FarmerWarehouseInventoryService.class),
                     distributorShipments);
