@@ -73,6 +73,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("select o.voucherUsed from Order o where lower(o.userEmail) = lower(:userEmail) and o.voucherUsed is not null and o.status <> 'CANCELLED'")
     List<String> findUsedVoucherStringsByUser(@Param("userEmail") String userEmail);
 
+    long countByUserEmailIgnoreCaseAndStatusNot(String userEmail, String status);
+
     long countByStatusIgnoreCaseAndDistributorEmailIsNull(String status);
 
     long countByStatusIgnoreCaseAndDistributorEmailIgnoreCase(String status, String distributorEmail);

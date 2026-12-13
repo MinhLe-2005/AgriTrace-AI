@@ -15,7 +15,7 @@ import java.util.List;
 
 /**
  * Sự kiện mùa vụ và bài viết blog.
- * GET công khai (blog chỉ trả bài đang bật, trừ khi admin gọi /all); mọi thao tác ghi yêu cầu ADMIN.
+ * Danh sách công khai chứa nội dung đang bật. Danh sách đầy đủ và thao tác ghi yêu cầu ADMIN.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -25,10 +25,16 @@ public class ContentController {
 
     // ───────────── Campaigns ─────────────
 
-    /** Trả cả sự kiện đã tắt/hết hạn: trang /events hiển thị chúng ở mục "Đã kết thúc". */
+    /** Vẫn trả sự kiện đã hết hạn nếu chưa bị tắt để trang /events hiển thị lịch sử. */
     @GetMapping("/campaigns")
     public List<Campaign> listCampaigns() {
-        return contentService.listCampaigns();
+        return contentService.listCampaigns(false);
+    }
+
+    @GetMapping("/campaigns/all")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<Campaign> listAllCampaigns() {
+        return contentService.listCampaigns(true);
     }
 
     @PostMapping("/campaigns")

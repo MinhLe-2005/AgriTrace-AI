@@ -274,6 +274,8 @@ function CustomerDashboardContent() {
 
   const tabParam = searchParams.get("tab");
   const orderParam = searchParams.get("order");
+  const payParam = searchParams.get("pay");
+  const autoOpenedPayOrderRef = useRef<string | null>(null);
 
   type TabType =
     | "orders"
@@ -600,11 +602,21 @@ function CustomerDashboardContent() {
       const match = orders.find((o) => o.id?.replace(/^#/, "").trim().toLowerCase() === cleanParam);
       if (match) {
         setSelectedOrder(match);
+        if (
+          payParam === "1" &&
+          match.status === "PENDING_PAYMENT" &&
+          !match.isHoldExpired &&
+          autoOpenedPayOrderRef.current !== match.id
+        ) {
+          autoOpenedPayOrderRef.current = match.id;
+          handleOpenPayOS(match.id);
+        }
       }
     } else if (tabParam === "messages") {
       setSelectedOrder(null);
     }
-  }, [tabParam, orderParam, orders]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabParam, orderParam, payParam, orders]);
 
   // Auto mark notifications as read when viewing the notifications tab
   useEffect(() => {
@@ -787,11 +799,14 @@ function CustomerDashboardContent() {
   // PayOS QR modal state for re-payment
   const [showPayosModal, setShowPayosModal] = useState(false);
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
-  const [isProcessingPayos, setIsProcessingPayos] = useState(false);
   const [repayHoldSeconds, setRepayHoldSeconds] = useState(PAYMENT_HOLD_SECONDS);
+  const expiredRepayHandledRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!showPayosModal) return;
+    if (!showPayosModal) {
+      expiredRepayHandledRef.current = null;
+      return;
+    }
     if (payosData?.expiredAt) {
       setRepayHoldSeconds(computePaymentRemainingSeconds(null, payosData.expiredAt));
     }
@@ -854,6 +869,45 @@ function CustomerDashboardContent() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosModal, payosData?.orderCode, addNotification]);
 
+  // Auto-cancel overdue QR order & unlock unexpired voucher when 30-min countdown hits 00:00
+  useEffect(() => {
+    if (!showPayosModal || !payosData?.orderCode || repayHoldSeconds > 0) return;
+    const code = payosData.orderCode;
+    if (expiredRepayHandledRef.current === code) return;
+    expiredRepayHandledRef.current = code;
+
+    (async () => {
+      try {
+        const res = await paymentService.checkPaymentStatus(code);
+        if (res?.status === "PAID") return;
+        await catalogService.cancelOrder(code, "Tự động hủy đơn do quá hạn thanh toán QR 30 phút");
+        const targetOrd = orders.find((o) => o.id === code);
+        const email = user?.email || "customer@gmail.com";
+        if (targetOrd?.voucherUsed) {
+          catalogService.unmarkVoucherUsedLocal(email, targetOrd.voucherUsed);
+        }
+        catalogService.getUsedVouchers(email).then((codes) => setUsedVoucherCodes(codes || [])).catch(() => {});
+        setOrders((prev) =>
+          prev.map((o) => {
+            if (o.id !== code) return o;
+            const d = getOrderStatusDetails("CANCELLED", o.paymentMethod, o.createdAtRaw, o.paidAt, o.paymentRef);
+            return {
+              ...o,
+              status: "CANCELLED",
+              statusText: d.text,
+              statusColor: d.color,
+              paymentStatusText: d.paymentStatusText,
+              paymentStatusColor: d.paymentStatusColor,
+              cancelReason: "Tự động hủy đơn do quá hạn thanh toán QR 30 phút",
+            };
+          })
+        );
+      } catch {
+        // Backend scheduler also cancels overdue orders
+      }
+    })();
+  }, [showPayosModal, payosData?.orderCode, repayHoldSeconds, orders, user?.email]);
+
   async function handleOpenPayOS(orderCode: string) {
     const targetOrder = orders.find((o) => o.id === orderCode);
     if (targetOrder?.isHoldExpired) {
@@ -873,63 +927,6 @@ function CustomerDashboardContent() {
       setShowPayosModal(true);
     } catch (err) {
       toast.error(getApiErrorMessage(err) || "Chưa lấy được liên kết payOS. Đơn vẫn chờ thanh toán.");
-    }
-  }
-
-  async function handleConfirmPayOS() {
-    if (!payosData) return;
-    setIsProcessingPayos(true);
-    try {
-      const { status } = await paymentService.checkPaymentStatus(payosData.orderCode);
-      if (status !== "PAID") {
-        toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
-        return;
-      }
-      const targetOrd = orders.find((o) => o.id === payosData.orderCode);
-      const pts = targetOrd?.pointsAwarded || 20;
-      addNotification({
-        id: `notif-paid-${payosData.orderCode}`,
-        title: `✅ Đã thanh toán VietQR đơn #${payosData.orderCode}`,
-        message: `Hệ thống đã nhận ${payosData.amount.toLocaleString("vi-VN")}đ cho đơn #${payosData.orderCode}. Đơn hàng đã chuyển sang Chờ đóng gói kho lạnh!`,
-        type: "order",
-        link: `/dashboard/customer?tab=orders&order=${payosData.orderCode}`,
-      });
-      addNotification({
-        id: `notif-points-${payosData.orderCode}`,
-        title: `🎁 Tích điểm thành công: +${pts} điểm AgriClub!`,
-        message: `Chúc mừng! Bạn vừa được cộng +${pts} điểm thưởng từ đơn #${payosData.orderCode} vào Ví Hội Viên AgriClub!`,
-        type: "voucher",
-        link: `/dashboard/customer?tab=points`,
-      });
-      toast.success(`Thanh toán VietQR thành công & cộng +${pts} điểm AgriClub!`);
-      setShowPayosModal(false);
-      loyaltyService.getLoyaltyMe(user?.email || "customer@gmail.com").then((lp) => {
-        if (lp) setLoyaltyProfile(lp);
-      }).catch(() => {});
-      setOrders((prev) =>
-        prev.map((o) => {
-          if (o.id !== payosData.orderCode) return o;
-          const nowIso = new Date().toISOString();
-          const d = getOrderStatusDetails("PAID", o.paymentMethod, o.createdAtRaw, nowIso, o.paymentRef);
-          const updated: Order = {
-            ...o,
-            status: "PAID",
-            paidAt: nowIso,
-            statusText: d.text,
-            statusColor: d.color,
-            paymentStatusText: d.paymentStatusText,
-            paymentStatusColor: d.paymentStatusColor,
-            holdMinutesLeft: 0,
-            timeline: o.timeline.map((step, i) => (i <= 1 ? { ...step, completed: true } : step)),
-          };
-          setSelectedOrder(updated);
-          return updated;
-        })
-      );
-    } catch {
-      toast.error("Không thể xác nhận thanh toán.");
-    } finally {
-      setIsProcessingPayos(false);
     }
   }
 
@@ -4373,8 +4370,8 @@ function CustomerDashboardContent() {
                   </span>
                   <span className={cn("text-[11px]", repayHoldSeconds <= 0 ? "text-rose-700" : "text-amber-800")}>
                     {repayHoldSeconds <= 0
-                      ? "Mã QR đã hết hiệu lực, vui lòng đặt lại đơn mới"
-                      : "Hoàn tất thanh toán để xuất kho lạnh ngay"}
+                      ? "Đơn đã tự động hủy; tồn kho & voucher còn hạn đã được mở khóa"
+                      : "Quá 30 phút chưa chuyển khoản, đơn sẽ tự hủy"}
                   </span>
                 </div>
               </div>
@@ -4397,7 +4394,21 @@ function CustomerDashboardContent() {
                     className={cn("w-48 h-48 object-contain rounded-xl", repayHoldSeconds <= 0 && "opacity-25 blur-[2px]")}
                   />
                 ) : (
-                  <div className="w-48 h-48 flex items-center justify-center text-xs text-gray-400">Đang tải QR...</div>
+                  <div className="w-52 py-6 px-3 flex flex-col items-center justify-center text-center gap-2.5 text-xs text-gray-600">
+                    <QrCode size={32} className="text-emerald-700" />
+                    <span>Bấm nút bên dưới để mở trang thanh toán QR PayOS chính thức cho đơn này.</span>
+                    {payosData.checkoutUrl && (
+                      <a
+                        href={payosData.checkoutUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                      >
+                        <ExternalLink size={13} />
+                        <span>Mở Mã QR PayOS ↗</span>
+                      </a>
+                    )}
+                  </div>
                 )}
                 {repayHoldSeconds <= 0 && (
                   <div className="absolute inset-0 flex items-center justify-center bg-white/75 p-3">
@@ -4414,14 +4425,18 @@ function CustomerDashboardContent() {
             </div>
 
             <div className="space-y-1.5 text-xs bg-gray-50 rounded-2xl p-3 border border-gray-100 text-gray-600">
-              <div className="flex justify-between">
-                <span className="text-gray-400">Ngân hàng:</span>
-                <span className="font-semibold text-gray-900">{payosData.bankName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-400">Số tài khoản:</span>
-                <span className="font-mono font-bold text-gray-900">{payosData.accountNumber}</span>
-              </div>
+              {payosData.bankName && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Ngân hàng:</span>
+                  <span className="font-semibold text-gray-900">{payosData.bankName}</span>
+                </div>
+              )}
+              {payosData.accountNumber && (
+                <div className="flex justify-between">
+                  <span className="text-gray-400">Số tài khoản:</span>
+                  <span className="font-mono font-bold text-gray-900">{payosData.accountNumber}</span>
+                </div>
+              )}
               {payosData.accountName && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Chủ tài khoản:</span>
@@ -4448,14 +4463,22 @@ function CustomerDashboardContent() {
                   <span>Mua lại đơn này (Tạo mã QR mới)</span>
                 </button>
               ) : (
-                <button
-                  onClick={handleConfirmPayOS}
-                  disabled={isProcessingPayos}
-                  className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Sparkles size={15} />
-                  {isProcessingPayos ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
-                </button>
+                <div className="space-y-2">
+                  <p className="text-[11px] text-center text-emerald-800 font-medium">
+                    Hệ thống tự động xác nhận ngay sau khi bạn chuyển khoản xong.
+                  </p>
+                  {payosData.checkoutUrl && (
+                    <a
+                      href={payosData.checkoutUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-2.5 rounded-xl border border-emerald-600 text-emerald-800 hover:bg-emerald-50 text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <ExternalLink size={14} />
+                      <span>Mở Trang Thanh Toán QR</span>
+                    </a>
+                  )}
+                </div>
               )}
               <button
                 onClick={() => setShowPayosModal(false)}

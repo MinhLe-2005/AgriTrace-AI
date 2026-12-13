@@ -12,6 +12,7 @@ import {
   meetsLoyaltyTier,
   normalizeLoyaltyTier,
 } from "@/lib/loyalty-points";
+import { parseVoucherMoneyVnd } from "@/lib/voucher-rules";
 import { useAuthStore } from "@/stores/auth-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
@@ -544,9 +545,30 @@ export default function LoyaltyPage() {
                           </div>
                           <h3 className="font-bold text-sm text-gray-900 mt-1.5">{v.title}</h3>
                           <p className="text-[11px] text-gray-500 leading-snug mt-0.5">{v.description}</p>
-                          <div className="text-[11px] text-stone-500 mt-1">
-                            <span>Đơn tối thiểu: </span>
-                            <strong className="text-gray-800 font-semibold">{formatVoucherMoneyOrPct(v.minOrder)}</strong>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500 mt-1.5">
+                            <span>
+                              Đơn tối thiểu:{" "}
+                              <strong className="text-gray-800 font-semibold">
+                                {parseVoucherMoneyVnd(v.minOrder) > 0
+                                  ? `${parseVoucherMoneyVnd(v.minOrder).toLocaleString("vi-VN")} đ`
+                                  : "Từ 0 đ"}
+                              </strong>
+                            </span>
+                            {v.maxDiscount && v.maxDiscount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
+                                Giảm tối đa {v.maxDiscount.toLocaleString("vi-VN")} đ
+                              </span>
+                            )}
+                            {v.firstOrderOnly && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-semibold">
+                                Đơn đầu tiên
+                              </span>
+                            )}
+                            {v.applicableCert && (
+                              <span className="px-1.5 py-0.5 rounded bg-lime-50 text-lime-800 border border-lime-200 text-[10px] font-semibold">
+                                Chỉ hàng {v.applicableCert}
+                              </span>
+                            )}
                           </div>
                         </div>
 

@@ -140,8 +140,14 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                             + "AND (SELECT COUNT(*) FROM agri_order_items only_item WHERE only_item.order_id = o.id) = 1 "
                             + "AND NOT EXISTS (SELECT 1 FROM agri_shipment_items si WHERE si.shipment_id = s.id)");
                     st.execute("ALTER TABLE IF EXISTS agri_reviews ALTER COLUMN comment TYPE TEXT");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_bin VARCHAR(16)");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_account_number VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS agri_orders ADD COLUMN IF NOT EXISTS payos_account_name VARCHAR(128)");
                     st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS owner_email VARCHAR(254)");
                     st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS min_tier VARCHAR(20) NOT NULL DEFAULT 'BRONZE'");
+                    st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS max_discount BIGINT");
+                    st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS first_order_only BOOLEAN NOT NULL DEFAULT FALSE");
+                    st.execute("ALTER TABLE IF EXISTS agri_vouchers ADD COLUMN IF NOT EXISTS applicable_cert VARCHAR(32)");
                     st.execute("CREATE TABLE IF NOT EXISTS user_vouchers (id BIGSERIAL PRIMARY KEY, user_email VARCHAR(254) NOT NULL, voucher_code VARCHAR(64) NOT NULL, saved_at TIMESTAMP NOT NULL DEFAULT NOW(), CONSTRAINT uk_user_voucher_email_code UNIQUE (user_email, voucher_code))");
                     st.execute("CREATE TABLE IF NOT EXISTS loyalty_rewards ("
                             + "id BIGSERIAL PRIMARY KEY, "
@@ -196,7 +202,25 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                                 + "ON CONFLICT (code_prefix) DO NOTHING");
                         st.execute("INSERT INTO app_bootstrap_flags (flag_key) VALUES ('SEED_LOYALTY_REWARDS_V1') ON CONFLICT (flag_key) DO NOTHING");
                     }
-                    st.execute("UPDATE agri_vouchers v SET owner_email = u.email FROM users u WHERE v.owner_email IS NULL AND v.description ILIKE ('%dành cho ' || u.full_name) AND (SELECT COUNT(*) FROM users u2 WHERE LOWER(u2.full_name) = LOWER(u.full_name)) = 1");
+                    boolean shopeeVoucherRulesNeeded;
+                    try (var rs = st.executeQuery("SELECT 1 FROM app_bootstrap_flags WHERE flag_key = 'VOUCHER_SHOPEE_RULES_V3'")) {
+                        shopeeVoucherRulesNeeded = !rs.next();
+                    }
+                    if (shopeeVoucherRulesNeeded) {
+                        st.execute("UPDATE agri_vouchers SET discount = '30%', min_order = '100000', max_discount = 50000, title = 'Mã Trợ Giá Nông Sản Vụ Mùa -30%', description = 'Giảm 30% tối đa 50.000đ cho đơn nông sản từ 100.000đ' WHERE UPPER(code) = 'AGRI30'");
+                        st.execute("UPDATE agri_vouchers SET discount = '25000', min_order = '150000', description = 'Miễn phí vận chuyển xe lạnh tối đa 25.000đ cho đơn từ 150.000đ' WHERE UPPER(code) = 'FREESHIP'");
+                        st.execute("UPDATE agri_vouchers SET discount = '50000', min_order = '300000', min_tier = 'GOLD', description = 'Đặc quyền hội viên Vàng trở lên: Giảm thẳng 50.000đ cho đơn từ 300.000đ' WHERE UPPER(code) = 'VIPGOLD'");
+                        st.execute("UPDATE agri_vouchers SET max_discount = 30000, min_order = '150000' WHERE UPPER(code) = 'MUAVU10' AND max_discount IS NULL");
+                        st.execute("UPDATE agri_vouchers SET first_order_only = TRUE, min_order = '120000', description = 'Giảm trực tiếp 20.000đ cho đơn hàng đầu tiên trên AgriTrace (đơn từ 120.000đ)' WHERE UPPER(code) = 'CHAOBANMOI'");
+                        st.execute("UPDATE agri_vouchers SET applicable_cert = 'VIETGAP', max_discount = 50000, min_order = '250000', description = 'Giảm 15% tối đa 50.000đ cho sản phẩm đạt chuẩn VietGAP (đơn từ 250.000đ)' WHERE UPPER(code) = 'RAUSACH50'");
+                        st.execute("UPDATE agri_vouchers SET applicable_cert = 'VIETGAP', max_discount = 40000, min_order = '120000', description = 'Giảm 10% tối đa 40.000đ cho nông sản đạt chuẩn VietGAP (đơn từ 120.000đ)' WHERE UPPER(code) = 'VIETGAP10'");
+                        st.execute("UPDATE agri_vouchers SET max_discount = 100000, min_tier = 'GOLD', description = 'Chiết khấu 5% tối đa 100.000đ cho hội viên từ Hạng Vàng (đơn từ 300.000đ)' WHERE UPPER(code) = 'VANGVIP5'");
+                        st.execute("UPDATE agri_vouchers SET min_tier = 'SILVER', description = 'Miễn phí giao xe lạnh 2°C - 5°C (25K) dành riêng cho hội viên từ Hạng Bạc' WHERE UPPER(code) = 'VIP-FREESHIP'");
+                        st.execute("UPDATE agri_vouchers SET active = FALSE, max_discount = 100000 WHERE UPPER(code) = 'VIP-GOLD5'");
+                        st.execute("INSERT INTO app_bootstrap_flags (flag_key) VALUES ('VOUCHER_SHOPEE_RULES_V3') ON CONFLICT (flag_key) DO NOTHING");
+                    }
+
+                    st.execute("UPDATE agri_vouchers v SET owner_email = u.email FROM users u WHERE v.owner_email IS NULL AND v.description ILIKE ('%dành cho ' || u.full_name || '%') AND (SELECT COUNT(*) FROM users u2 WHERE LOWER(u2.full_name) = LOWER(u.full_name)) = 1");
                     st.execute("INSERT INTO user_vouchers (user_email, voucher_code, saved_at) SELECT LOWER(owner_email), UPPER(code), NOW() FROM agri_vouchers WHERE owner_email IS NOT NULL AND active = TRUE ON CONFLICT (user_email, voucher_code) DO NOTHING");
                     st.execute("DELETE FROM loyalty_transactions t1 USING loyalty_transactions t2 WHERE t1.user_id = t2.user_id AND t1.transaction_type = 'BONUS' AND t2.transaction_type = 'BONUS' AND t1.description = t2.description AND t1.description ILIKE '%Đánh giá đơn #%' AND (t1.created_at > t2.created_at OR (t1.created_at = t2.created_at AND t1.id > t2.id))");
                     st.execute("UPDATE loyalty_memberships m SET current_points = COALESCE((SELECT SUM(points) FROM loyalty_transactions t WHERE t.user_id = m.user_id), 0), lifetime_points = COALESCE((SELECT SUM(CASE WHEN points > 0 THEN points ELSE 0 END) FROM loyalty_transactions t WHERE t.user_id = m.user_id), 0)");

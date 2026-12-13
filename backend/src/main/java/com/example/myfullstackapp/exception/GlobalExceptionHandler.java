@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -58,6 +59,11 @@ public class GlobalExceptionHandler {
                 .map(error -> error.getDefaultMessage() != null ? error.getDefaultMessage() : error.getField() + ": không hợp lệ").toList();
         String mainMsg = !details.isEmpty() ? details.get(0) : "Dữ liệu không hợp lệ";
         return error(HttpStatus.BAD_REQUEST, mainMsg, "VALIDATION_ERROR", details);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<ApiError> malformedBody(HttpMessageNotReadableException ex) {
+        return error(HttpStatus.BAD_REQUEST, "Dữ liệu yêu cầu bị thiếu hoặc sai định dạng", "BAD_REQUEST", List.of());
     }
 
     @ExceptionHandler({ConstraintViolationException.class, MethodArgumentTypeMismatchException.class, IllegalArgumentException.class})

@@ -453,6 +453,9 @@ function AdminPortalContent() {
     discount: "30000",
     minOrder: "150000",
     minTier: "BRONZE",
+    maxDiscount: "",
+    firstOrderOnly: false,
+    applicableCert: "",
     exp: "31/12/2026",
     badge: "GIẢM 30K",
     description: "Mã ưu đãi áp dụng toàn hệ thống AgriTrace AI",
@@ -486,7 +489,7 @@ function AdminPortalContent() {
 
   // ── Member 4: Events & Seasonal Campaigns Store ──
   const {
-    campaigns,
+    adminCampaigns: campaigns,
     blogPosts,
     addCampaign,
     updateCampaign,
@@ -497,15 +500,15 @@ function AdminPortalContent() {
     updateBlogPost,
     toggleBlogPost,
     deleteBlogPost,
-    loadCampaigns,
+    loadAdminCampaigns,
     loadBlogPosts,
   } = useCampaignStore();
 
   useEffect(() => {
     // Admin luôn tải bản mới nhất, kể cả bài viết đang ẩn
-    loadCampaigns(true);
+    loadAdminCampaigns();
     loadBlogPosts(true);
-  }, [loadCampaigns, loadBlogPosts]);
+  }, [loadAdminCampaigns, loadBlogPosts]);
 
   const [eventSearch, setEventSearch] = useState("");
   const [eventFilter, setEventFilter] = useState<"all" | "active" | "upcoming" | "expired">("all");
@@ -729,6 +732,9 @@ function AdminPortalContent() {
       discount: "30000",
       minOrder: "150000",
       minTier: "BRONZE",
+      maxDiscount: "",
+      firstOrderOnly: false,
+      applicableCert: "",
       exp: "31/12/2026",
       badge: "GIẢM 30K",
       description: "Mã ưu đãi áp dụng toàn hệ thống AgriTrace AI",
@@ -744,6 +750,9 @@ function AdminPortalContent() {
       discount: v.discount || "30000",
       minOrder: v.minOrder || "0",
       minTier: normalizeLoyaltyTier(v.minTier),
+      maxDiscount: v.maxDiscount ? String(v.maxDiscount) : "",
+      firstOrderOnly: Boolean(v.firstOrderOnly),
+      applicableCert: v.applicableCert || "",
       exp: v.exp || "31/12/2026",
       badge: v.badge || "ƯU ĐÃI",
       description: v.description || "",
@@ -758,12 +767,16 @@ function AdminPortalContent() {
       return;
     }
 
+    const parsedMaxDiscount = Number(String(newVoucher.maxDiscount || "").replace(/[^0-9]/g, ""));
     const payload = {
       code: newVoucher.code.trim().toUpperCase(),
       title: newVoucher.title.trim(),
       discount: newVoucher.discount.trim(),
       minOrder: newVoucher.minOrder.trim(),
       minTier: normalizeLoyaltyTier(newVoucher.minTier),
+      maxDiscount: parsedMaxDiscount > 0 ? parsedMaxDiscount : null,
+      firstOrderOnly: Boolean(newVoucher.firstOrderOnly),
+      applicableCert: newVoucher.applicableCert.trim() ? newVoucher.applicableCert.trim().toUpperCase() : null,
       exp: newVoucher.exp.trim(),
       badge: newVoucher.badge.trim() || "-ƯU ĐÃI",
       badgeColor: "bg-emerald-600 text-white",
@@ -3609,9 +3622,26 @@ function AdminPortalContent() {
                         </td>
                         <td className="p-3.5 text-gray-600 space-y-1">
                           <div>{formatVoucherMoneyOrPct(v.minOrder)}</div>
-                          <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                            Từ {formatLoyaltyTierLabel(tier)}
-                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                              Từ {formatLoyaltyTierLabel(tier)}
+                            </span>
+                            {v.maxDiscount && v.maxDiscount > 0 && (
+                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                Tối đa {v.maxDiscount.toLocaleString("vi-VN")}đ
+                              </span>
+                            )}
+                            {v.firstOrderOnly && (
+                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                                Đơn đầu
+                              </span>
+                            )}
+                            {v.applicableCert && (
+                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-lime-50 text-lime-800 border border-lime-200">
+                                {v.applicableCert}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-3.5 text-gray-500">{v.exp}</td>
                         <td className="p-3.5">
@@ -4448,6 +4478,43 @@ function AdminPortalContent() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Giảm tối đa (VNĐ, nếu là %):</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="VD: 50000 (trống = không trần)"
+                    value={newVoucher.maxDiscount}
+                    onChange={(e) => setNewVoucher({ ...newVoucher, maxDiscount: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 outline-none focus:border-red-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Chứng nhận áp dụng:</label>
+                  <select
+                    value={newVoucher.applicableCert}
+                    onChange={(e) => setNewVoucher({ ...newVoucher, applicableCert: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 font-semibold outline-none focus:border-red-600 bg-white"
+                  >
+                    <option value="">Tất cả nông sản</option>
+                    <option value="VIETGAP">Chỉ chuẩn VietGAP</option>
+                    <option value="GLOBALGAP">Chỉ chuẩn GlobalGAP</option>
+                    <option value="ORGANIC">Chỉ chuẩn Organic</option>
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={newVoucher.firstOrderOnly}
+                  onChange={(e) => setNewVoucher({ ...newVoucher, firstOrderOnly: e.target.checked })}
+                  className="rounded border-gray-300 text-red-600 focus:ring-red-500"
+                />
+                <span>Chỉ áp dụng cho đơn hàng đầu tiên (Khách hàng mới)</span>
+              </label>
+
               <div>
                 <label className="font-semibold text-gray-700 block mb-1">Mô tả chi tiết:</label>
                 <textarea
@@ -4621,6 +4688,43 @@ function AdminPortalContent() {
                   />
                 </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Giảm tối đa (VNĐ, nếu là %):</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="VD: 50000 (trống = không trần)"
+                    value={newVoucher.maxDiscount}
+                    onChange={(e) => setNewVoucher({ ...newVoucher, maxDiscount: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 outline-none focus:border-red-600"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 block mb-1">Chứng nhận áp dụng:</label>
+                  <select
+                    value={newVoucher.applicableCert}
+                    onChange={(e) => setNewVoucher({ ...newVoucher, applicableCert: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-gray-200 font-semibold outline-none focus:border-red-600 bg-white"
+                  >
+                    <option value="">Tất cả nông sản</option>
+                    <option value="VIETGAP">Chỉ chuẩn VietGAP</option>
+                    <option value="GLOBALGAP">Chỉ chuẩn GlobalGAP</option>
+                    <option value="ORGANIC">Chỉ chuẩn Organic</option>
+                  </select>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={newVoucher.firstOrderOnly}
+                  onChange={(e) => setNewVoucher({ ...newVoucher, firstOrderOnly: e.target.checked })}
+                  className="rounded border-gray-300 text-red-600 focus:ring-red-500"
+                />
+                <span>Chỉ áp dụng cho đơn hàng đầu tiên (Khách hàng mới)</span>
+              </label>
 
               <div>
                 <label className="font-semibold text-gray-700 block mb-1">Mô tả chi tiết:</label>

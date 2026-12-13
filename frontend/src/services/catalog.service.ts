@@ -48,9 +48,19 @@ export type ApiVoucher = {
   discount: string;
   minOrder: string;
   minTier?: string;
+  maxDiscount?: number | null;
+  firstOrderOnly?: boolean | null;
+  applicableCert?: string | null;
   exp: string;
   ownerEmail?: string | null;
   active: boolean;
+};
+
+export type VoucherEligibilitySummary = {
+  userTier: string;
+  nonCancelledOrderCount: number;
+  firstOrderEligible: boolean;
+  usedCodes: string[];
 };
 
 export type ApiTraceability = {
@@ -181,30 +191,37 @@ export const catalogService = {
 
   async getUsedVouchers(email?: string): Promise<string[]> {
     const cleanEmail = (email || "").trim().toLowerCase();
-    const localSet = new Set<string>();
-    if (typeof window !== "undefined" && cleanEmail) {
-      try {
-        const raw = localStorage.getItem(`agritrace_used_vouchers_${cleanEmail}`);
-        if (raw) {
-          const parsed = JSON.parse(raw) as string[];
-          if (Array.isArray(parsed)) {
-            parsed.forEach((c) => localSet.add(c.trim().toUpperCase()));
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }
-    if (!cleanEmail) return Array.from(localSet);
+    if (!cleanEmail) return [];
+    const storageKey = `agritrace_used_vouchers_${cleanEmail}`;
     try {
       const res = await api.get<string[]>("/vouchers/used", { params: { email: cleanEmail } });
-      if (Array.isArray(res.data)) {
-        res.data.forEach((c) => localSet.add(c.trim().toUpperCase()));
+      const liveCodes = Array.isArray(res.data)
+        ? Array.from(new Set(res.data.map((c) => c.trim().toUpperCase()).filter(Boolean)))
+        : [];
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(liveCodes));
+        } catch {
+          // ignore
+        }
       }
+      return liveCodes;
     } catch {
-      // fallback to localSet if endpoint not reachable
+      if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem(storageKey);
+          if (raw) {
+            const parsed = JSON.parse(raw) as string[];
+            if (Array.isArray(parsed)) {
+              return Array.from(new Set(parsed.map((c) => c.trim().toUpperCase()).filter(Boolean)));
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return [];
     }
-    return Array.from(localSet);
   },
 
   markVoucherUsedLocal(email?: string, voucherString?: string) {
@@ -251,11 +268,53 @@ export const catalogService = {
     }
   },
 
-  async validateVoucher(params: { code: string; subtotal?: number; email?: string }): Promise<{
+  async getVoucherEligibility(email?: string): Promise<VoucherEligibilitySummary> {
+    if (!email) {
+      return {
+        userTier: "BRONZE",
+        nonCancelledOrderCount: 0,
+        firstOrderEligible: true,
+        usedCodes: [],
+      };
+    }
+    try {
+      const res = await api.get<VoucherEligibilitySummary>("/vouchers/eligibility", {
+        params: { email },
+      });
+      const liveCodes = Array.isArray(res.data?.usedCodes)
+        ? Array.from(new Set(res.data.usedCodes.map((c) => c.trim().toUpperCase()).filter(Boolean)))
+        : [];
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(`agritrace_used_vouchers_${email.trim().toLowerCase()}`, JSON.stringify(liveCodes));
+        } catch {
+          // ignore
+        }
+      }
+      return { ...res.data, usedCodes: liveCodes };
+    } catch {
+      return {
+        userTier: "BRONZE",
+        nonCancelledOrderCount: 0,
+        firstOrderEligible: true,
+        usedCodes: await this.getUsedVouchers(email),
+      };
+    }
+  },
+
+  async validateVoucher(params: {
+    code: string;
+    subtotal?: number;
+    email?: string;
+    certs?: string;
+    eligibleSubtotal?: number;
+  }): Promise<{
     valid: boolean;
     code: string;
     type?: "freeship" | "discount";
     discount?: number;
+    maxDiscount?: number;
+    minOrder?: number;
     message: string;
   }> {
     const res = await api.get("/vouchers/validate", { params });

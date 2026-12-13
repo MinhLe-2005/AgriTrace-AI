@@ -16,6 +16,7 @@ import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 import { compressAvatarImage } from "@/utils/image-compress";
 import { collectLiveWebPageContext } from "./page-context";
+import type { RagAdminDiagnostics } from "@/lib/rag-chat";
 
 interface ActionLink {
   label: string;
@@ -27,6 +28,7 @@ interface Message {
   content: string;
   time?: string;
   imageUrl?: string;
+  ragDiagnostics?: RagAdminDiagnostics;
 }
 
 const CHAT_STORAGE_KEY = "agritrace_ai_chat_history_v7";
@@ -228,6 +230,7 @@ export function GeminiChatWidget({
           role: "assistant",
           content: data.reply,
           time: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
+          ragDiagnostics: data.ragDiagnostics || undefined,
         },
       ]);
     } catch (err: unknown) {
@@ -377,6 +380,37 @@ export function GeminiChatWidget({
                   </div>
                 )}
                 <div className="space-y-1.5">{formatMarkdown(cleanText, !isAssistant)}</div>
+
+                {isAssistant && user?.roles?.includes("ADMIN") && m.ragDiagnostics && (
+                  <details className="mt-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-2 text-[11px] text-stone-700">
+                    <summary className="cursor-pointer font-semibold text-emerald-900">
+                      RAG Diagnostics (Admin) · {m.ragDiagnostics.retrievalMode} · {m.ragDiagnostics.latencyMs}ms · rev {m.ragDiagnostics.knowledgeRevision}
+                      {m.ragDiagnostics.cacheHit ? " · CACHE" : ""}
+                    </summary>
+                    <div className="mt-2 space-y-1.5">
+                      <p className="text-[10px] text-stone-500">
+                        Mode: {m.ragDiagnostics.chatMode} · Roles: {m.ragDiagnostics.effectiveRoles.join(", ") || "GUEST"} · Sources: {m.ragDiagnostics.sources.length}
+                      </p>
+                      {m.ragDiagnostics.sources.length === 0 ? (
+                        <p className="italic text-stone-500">Không có đoạn tài liệu phù hợp.</p>
+                      ) : (
+                        m.ragDiagnostics.sources.map((src) => (
+                          <div key={src.chunkId} className="rounded-lg border border-stone-200 bg-white p-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1 font-semibold text-emerald-950">
+                              <span>{src.title}{src.headingPath ? ` — ${src.headingPath}` : ""}</span>
+                              <span className="font-mono text-[10px] text-emerald-700">
+                                RRF {src.rrfScore.toFixed(4)}
+                                {src.vectorSimilarity != null ? ` · Vec ${src.vectorSimilarity.toFixed(3)}` : ""}
+                                {src.textScore != null ? ` · FTS ${src.textScore.toFixed(3)}` : ""}
+                              </span>
+                            </div>
+                            <p className="mt-1 line-clamp-2 text-[10.5px] text-stone-600">{src.excerpt}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </details>
+                )}
 
                 {/* ── Interactive Action Buttons (Sleek Modern 2-Column Grid) ── */}
                 {isAssistant && actions.length > 0 && (

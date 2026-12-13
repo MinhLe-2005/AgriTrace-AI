@@ -311,7 +311,7 @@ function ProductsContent() {
         ]);
         setProducts(prods);
         setCategories(cats);
-        if (loyalty) setLoyaltyProfile(loyalty);
+        setLoyaltyProfile(loyalty || null);
       } catch (err) {
         console.error("Error loading products from Supabase:", err);
       } finally {
@@ -1394,6 +1394,9 @@ function ProductsContent() {
           onClick={() => setSelectedProduct(null)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedProduct.name}
             className="bg-white rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl border border-emerald-100 animate-scale-up flex flex-col max-h-[90vh]"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1597,7 +1600,11 @@ function ProductsContent() {
                   <div className="flex items-center gap-2 p-2.5 rounded-xl bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50 border border-amber-200/90 text-xs font-bold text-amber-950 shadow-2xs">
                     <Sparkles size={15} className="text-amber-600 shrink-0" />
                     <span className="leading-tight">
-                      Tích lũy <strong>+{Math.round((selectedProduct.price * modalQty / 10000) * (loyaltyProfile?.pointsMultiplier || 1.5))} điểm</strong> AgriClub (Hạng {loyaltyProfile?.tier || "VÀNG"} x{loyaltyProfile?.pointsMultiplier || 1.5})
+                      Tích lũy{" "}
+                      <strong>
+                        +{calculateAgriClubPoints(selectedProduct.price * modalQty, loyaltyProfile?.pointsMultiplier ?? 1.0)} điểm
+                      </strong>{" "}
+                      AgriClub (Hạng {loyaltyProfile?.tier || "BRONZE"} ×{loyaltyProfile?.pointsMultiplier ?? 1.0})
                     </span>
                   </div>
 
@@ -1761,7 +1768,8 @@ function ProductsContent() {
                   ) : null}
                   {displayedReviews.map((rev, idx) => {
                     const photoMatch = rev.comment?.match(/\[Ảnh thực tế: ([^\]]+)\]/);
-                    const photoUrl = photoMatch ? photoMatch[1] : null;
+                    const photoSrc = photoMatch?.[1].trim() ?? "";
+                    const photoUrl = /^(\/(?!\/)|https?:\/\/|data:image\/)/i.test(photoSrc) ? photoSrc : null;
                     const cleanComment = rev.comment ? rev.comment.replace(/\[Ảnh thực tế: [^\]]+\]/g, "").trim() : "";
                     const criteriaMatch = cleanComment.match(/^\[Đồng kiểm: ([^\]]+)\]/);
                     const criteriaStr = criteriaMatch ? criteriaMatch[1] : null;
@@ -1844,6 +1852,7 @@ function ProductsContent() {
                               <Image
                                 src={photoUrl}
                                 alt="Ảnh đánh giá"
+                                unoptimized
                                 fill
                                 className="object-cover group-hover:scale-105 transition-transform"
                               />
@@ -2292,6 +2301,7 @@ function ProductsContent() {
               <Image
                 src={lightboxImage.url}
                 alt={lightboxImage.title || "Ảnh đồng kiểm"}
+                unoptimized
                 fill
                 className="object-contain"
               />

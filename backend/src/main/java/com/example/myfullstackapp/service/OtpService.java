@@ -30,12 +30,17 @@ public class OtpService {
     /**
      * Generate 6-digit OTP for Registration and send to email.
      */
-    public String generateAndSendOtp(String email) {
+    public String generateAndSendOtp(String email, String username) {
         String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        String normalizedUsername = username.trim().toLowerCase(Locale.ROOT);
 
-        // Validate that email is not already registered
+        // Check both identifiers before generating/sending an OTP so users do
+        // not have to complete OTP verification before learning about a conflict.
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ConflictException("Địa chỉ email này đã được đăng ký tài khoản. Vui lòng đăng nhập hoặc sử dụng email khác.");
+        }
+        if (userRepository.existsByUsernameIgnoreCase(normalizedUsername)) {
+            throw new ConflictException("Tên người dùng @" + normalizedUsername + " đã được sử dụng. Vui lòng chọn tên khác.");
         }
 
         // Generate a 6-digit random number
