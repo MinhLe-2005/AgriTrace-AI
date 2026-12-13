@@ -8,6 +8,7 @@ import com.example.myfullstackapp.dto.distributor.MarkDistributorChatMessagesRea
 import com.example.myfullstackapp.entity.DistributorMessageSenderRole;
 import com.example.myfullstackapp.entity.DistributorNotificationType;
 import com.example.myfullstackapp.entity.DistributorShipmentMessage;
+import com.example.myfullstackapp.entity.DistributorShipmentMessageType;
 import com.example.myfullstackapp.entity.DistributorShipmentMessageRead;
 import com.example.myfullstackapp.entity.RoleName;
 import com.example.myfullstackapp.entity.Shipment;
@@ -18,6 +19,7 @@ import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.DistributorShipmentMessageRepository;
 import com.example.myfullstackapp.repository.DistributorShipmentMessageReadRepository;
 import com.example.myfullstackapp.repository.ShipmentRepository;
+import com.example.myfullstackapp.repository.ShipmentItemRepository;
 import com.example.myfullstackapp.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +46,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class DistributorShipmentChatService {
     private final ShipmentRepository shipmentRepository;
+    private final ShipmentItemRepository shipmentItemRepository;
     private final DistributorShipmentMessageRepository messageRepository;
     private final DistributorShipmentMessageReadRepository messageReadRepository;
     private final UserRepository userRepository;
@@ -134,6 +137,7 @@ public class DistributorShipmentChatService {
         User sender = userRepository.findByEmailIgnoreCase(actor)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản gửi tin nhắn"));
         String content = request.content().trim();
+        MessageContext context = resolveContext(shipment, request.orderItemId(), request.shipmentItemId(), request.lotCode());
         if (request.clientMessageId() != null) {
             DistributorShipmentMessage existing = messageRepository
                     .findBySenderEmailAndClientMessageId(actor, request.clientMessageId())
@@ -154,6 +158,11 @@ public class DistributorShipmentChatService {
         String senderDisplayName = resolveSenderDisplayName(shipment, sender, isAdmin);
         DistributorShipmentMessage saved = messageRepository.save(DistributorShipmentMessage.builder()
                 .shipmentCode(shipment.getShipmentCode())
+                .orderCode(context.orderCode())
+                .orderItemId(context.orderItemId())
+                .shipmentItemId(context.shipmentItemId())
+                .lotCode(context.lotCode())
+                .messageType(DistributorShipmentMessageType.USER)
                 .senderId(sender.getId())
                 .senderEmail(normalize(sender.getEmail()))
                 .senderName(senderDisplayName)
@@ -180,6 +189,51 @@ public class DistributorShipmentChatService {
         events.publishEvent(new DistributorShipmentMessageCreated(response, recipients));
         log.info("distributor_chat_message_persisted actor={} shipment={} messageId={}", actor, shipment.getShipmentCode(), saved.getId());
         return response;
+    }
+
+    /** Persisted system incident. Event/WS/SSE delivery is deferred until commit. */
+    @Transactional
+    public void createReceiptIncident(Shipment shipment, com.example.myfullstackapp.entity.ShipmentItem item) {
+        if (item.getItemStatus() != com.example.myfullstackapp.entity.ShipmentItemStatus.PARTIAL
+                && item.getItemStatus() != com.example.myfullstackapp.entity.ShipmentItemStatus.DAMAGED) return;
+        String orderCode = item.getOrderItem().getOrder().getOrderCode();
+        String type = item.getItemStatus() == com.example.myfullstackapp.entity.ShipmentItemStatus.DAMAGED ? "DAMAGE" : "SHORTAGE";
+        String body = "[SỰ CỐ GIAO NHẬN]\nĐơn: " + orderCode + "\nSản phẩm: " + item.getOrderItem().getName()
+                + "\nLô: " + item.getLotCode() + "\nKế hoạch: " + item.getPlannedQuantity() + " " + item.getUnit()
+                + "\nNhận: " + item.getReceivedQuantity() + " " + item.getUnit()
+                + "\nHư hỏng: " + item.getDamagedQuantity() + " " + item.getUnit();
+        DistributorShipmentMessage saved = messageRepository.save(DistributorShipmentMessage.builder()
+                .shipmentCode(shipment.getShipmentCode()).orderCode(orderCode).orderItemId(item.getOrderItem().getId())
+                .shipmentItemId(item.getId()).lotCode(item.getLotCode())
+                .messageType(DistributorShipmentMessageType.valueOf(type)).senderId(new UUID(0L, 0L))
+                .senderEmail("system@agritrace.local").senderName("Hệ thống AgriTrace")
+                .senderRole(DistributorMessageSenderRole.ADMIN).content(body).build());
+        List<String> recipients = new ArrayList<>(recipientEmails(shipment, false, true));
+        recipients.add(normalize(shipment.getDistributorEmail()));
+        recipients = recipients.stream().filter(v -> !v.isBlank()).distinct().toList();
+        messageReadRepository.saveAll(recipients.stream().map(recipient -> DistributorShipmentMessageRead.unread(saved, recipient)).toList());
+        notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED, "Sự cố giao nhận", body, shipment.getShipmentCode());
+        events.publishEvent(new DistributorShipmentMessageCreated(toResponse(saved, "", Set.of()), recipients));
+    }
+
+    @Transactional
+    public void createTemperatureAlert(Shipment shipment, com.example.myfullstackapp.entity.ShipmentItem item,
+                                       double actualTemperature, String requirement, String note) {
+        String body = "[CẢNH BÁO CHUỖI LẠNH]\nLô: " + item.getLotCode() + "\nNhiệt độ ghi nhận: "
+                + actualTemperature + "°C\nNgưỡng: " + requirement
+                + (note == null || note.isBlank() ? "\nCần Admin/QA đánh giá; chưa kết luận hư hỏng." : "\nGhi chú: " + note.trim());
+        DistributorShipmentMessage saved = messageRepository.save(DistributorShipmentMessage.builder()
+                .shipmentCode(shipment.getShipmentCode()).orderCode(item.getOrderItem().getOrder().getOrderCode())
+                .orderItemId(item.getOrderItem().getId()).shipmentItemId(item.getId()).lotCode(item.getLotCode())
+                .messageType(DistributorShipmentMessageType.TEMPERATURE_ALERT).senderId(new UUID(0L, 0L))
+                .senderEmail("system@agritrace.local").senderName("Hệ thống AgriTrace")
+                .senderRole(DistributorMessageSenderRole.ADMIN).content(body).build());
+        List<String> recipients = new ArrayList<>(recipientEmails(shipment, false, true));
+        recipients.add(normalize(shipment.getDistributorEmail()));
+        recipients = recipients.stream().filter(v -> !v.isBlank()).distinct().toList();
+        messageReadRepository.saveAll(recipients.stream().map(v -> DistributorShipmentMessageRead.unread(saved, v)).toList());
+        notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED, "Cảnh báo chuỗi lạnh", body, shipment.getShipmentCode());
+        events.publishEvent(new DistributorShipmentMessageCreated(toResponse(saved, "", Set.of()), recipients));
     }
 
     /**
@@ -306,7 +360,24 @@ public class DistributorShipmentChatService {
                 || readMessageIds.contains(message.getId());
         return new DistributorChatMessageResponse(message.getId(), message.getShipmentCode(), message.getSenderEmail(),
                 message.getSenderName(), message.getSenderRole().name(), message.getContent(), readByActor, message.getSentAt(),
-                message.getClientMessageId());
+                message.getClientMessageId(), message.getOrderCode(), message.getOrderItemId(), message.getShipmentItemId(),
+                message.getLotCode(), message.getMessageType().name());
+    }
+
+    private MessageContext resolveContext(Shipment shipment, Long orderItemId, Long shipmentItemId, String requestedLotCode) {
+        if (shipmentItemId == null && orderItemId == null && (requestedLotCode == null || requestedLotCode.isBlank())) return MessageContext.empty();
+        if (shipmentItemId == null) throw new IllegalArgumentException("Ngữ cảnh chat phải dùng shipmentItemId thuộc chuyến.");
+        var item = shipmentItemRepository.findByIdAndShipmentId(shipmentItemId, shipment.getId())
+                .orElseThrow(() -> new AccessDeniedException("ShipmentItem không thuộc chuyến chat."));
+        if (orderItemId != null && !orderItemId.equals(item.getOrderItem().getId()))
+            throw new IllegalArgumentException("orderItemId không khớp ShipmentItem.");
+        if (requestedLotCode != null && !requestedLotCode.isBlank() && !requestedLotCode.trim().equalsIgnoreCase(item.getLotCode()))
+            throw new IllegalArgumentException("lotCode không khớp ShipmentItem.");
+        return new MessageContext(item.getOrderItem().getOrder().getOrderCode(), item.getOrderItem().getId(), item.getId(), item.getLotCode());
+    }
+
+    private record MessageContext(String orderCode, Long orderItemId, Long shipmentItemId, String lotCode) {
+        static MessageContext empty() { return new MessageContext(null, null, null, null); }
     }
 
     private String preview(String value) {

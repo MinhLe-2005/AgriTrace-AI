@@ -59,6 +59,7 @@ public class DistributorShipmentService {
 
     private final ShipmentRepository shipmentRepository;
     private final ShipmentTrackingEventRepository trackingEventRepository;
+    private final DistributorShipmentChatService shipmentChatService;
     private final ShipmentReceiptRepository shipmentReceiptRepository;
     private final OrderRepository orderRepository;
     private final HarvestLotRepository harvestLotRepository;
@@ -586,6 +587,7 @@ public class DistributorShipmentService {
         if (("DELIVERED".equals(eventStatus) || "RECEIVED".equals(eventStatus)) && shipment.getActualArrival() == null) shipment.setActualArrival(now);
         recordEvent(shipment, request.location().trim(), request.temperatureC(), request.humidityPercent(),
                 request.latitude(), request.longitude(), request.accuracyMeters(), eventStatus, optionalText(request.note()), proofPhotoUrl, now);
+        createTemperatureAlerts(shipment, request.temperatureC(), optionalText(request.note()));
         if ("INCIDENT".equals(eventStatus) && !isAdmin) {
             notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED,
                     "Distributor báo sự cố", "Chuyến " + shipment.getShipmentCode() + ": " + Optional.ofNullable(optionalText(request.note())).orElse("Cần kiểm tra ngay."), shipment.getShipmentCode());
@@ -793,6 +795,7 @@ public class DistributorShipmentService {
             item.setReceivedAt(receivedAt);
             shipmentItemRepository.save(item);
             refreshOrderItemFulfillment(item.getOrderItem());
+            shipmentChatService.createReceiptIncident(shipment, item);
         }
 
         ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
@@ -1635,6 +1638,22 @@ public class DistributorShipmentService {
                     .orElse(null);
         } catch (RuntimeException ignored) {
             return null;
+        }
+    }
+
+    private void createTemperatureAlerts(Shipment shipment, Double measuredTemperature, String note) {
+        if (measuredTemperature == null || shipmentItemRepository == null) return;
+        for (ShipmentItem item : shipmentItemRepository.findByShipmentIdOrderByIdAsc(shipment.getId())) {
+            String requirement = resolveTemperatureRequirement(item.getProductId());
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("-?\\d+(?:[.,]\\d+)?").matcher(requirement);
+            List<Double> bounds = new ArrayList<>();
+            while (matcher.find()) bounds.add(Double.parseDouble(matcher.group().replace(',', '.')));
+            if (bounds.isEmpty()) continue;
+            double min = bounds.getFirst();
+            double max = bounds.size() > 1 ? bounds.get(1) : min;
+            if (measuredTemperature < Math.min(min, max) || measuredTemperature > Math.max(min, max)) {
+                shipmentChatService.createTemperatureAlert(shipment, item, measuredTemperature, requirement, note);
+            }
         }
     }
 
