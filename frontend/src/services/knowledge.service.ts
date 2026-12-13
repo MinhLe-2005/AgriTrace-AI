@@ -116,6 +116,11 @@ export const knowledgeService = {
     return unpack(response.data);
   },
 
+  async syncSystem() {
+    const response = await api.post<ApiResponse<KnowledgeSyncSummary>>(`${ROOT}/sync/system`);
+    return unpack(response.data);
+  },
+
   async fetchFileBlob(documentId: string, versionId: string) {
     const response = await api.get<Blob>(`${ROOT}/${documentId}/versions/${versionId}/download`, {
       responseType: "blob",
