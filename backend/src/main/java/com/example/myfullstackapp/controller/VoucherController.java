@@ -32,17 +32,22 @@ public class VoucherController {
             Authentication authentication
     ) {
         String resolvedEmail = resolveOptionalEmail(email, authentication);
+        Set<String> usedCodes = (resolvedEmail != null && !resolvedEmail.isBlank())
+                ? new HashSet<>(extractUsedVoucherCodes(resolvedEmail))
+                : Set.of();
         LocalDate today = LocalDate.now();
         Map<String, Voucher> result = new LinkedHashMap<>();
         for (Voucher v : voucherRepository.findByActiveTrueAndOwnerEmailIsNull()) {
-            if (!VoucherRuleHelper.isExpired(v.getExp(), today)) {
-                result.put(v.getCode().toUpperCase(), v);
+            String upperCode = v.getCode() != null ? v.getCode().toUpperCase(Locale.ROOT) : "";
+            if (!usedCodes.contains(upperCode) && !VoucherRuleHelper.isExpired(v.getExp(), today)) {
+                result.put(upperCode, v);
             }
         }
         if (resolvedEmail != null && !resolvedEmail.isBlank()) {
             for (Voucher v : voucherRepository.findByActiveTrueAndOwnerEmailIgnoreCase(resolvedEmail)) {
-                if (!VoucherRuleHelper.isExpired(v.getExp(), today)) {
-                    result.put(v.getCode().toUpperCase(), v);
+                String upperCode = v.getCode() != null ? v.getCode().toUpperCase(Locale.ROOT) : "";
+                if (!usedCodes.contains(upperCode) && !VoucherRuleHelper.isExpired(v.getExp(), today)) {
+                    result.put(upperCode, v);
                 }
             }
         }
@@ -83,7 +88,14 @@ public class VoucherController {
         if (resolvedEmail == null || resolvedEmail.isBlank()) {
             return ResponseEntity.ok(List.of());
         }
-        return ResponseEntity.ok(loyaltyService.getWalletVouchers(resolvedEmail));
+        Set<String> usedCodes = new HashSet<>(extractUsedVoucherCodes(resolvedEmail));
+        List<Voucher> wallet = loyaltyService.getWalletVouchers(resolvedEmail);
+        if (usedCodes.isEmpty() || wallet == null) {
+            return ResponseEntity.ok(wallet != null ? wallet : List.of());
+        }
+        return ResponseEntity.ok(wallet.stream()
+                .filter(v -> v.getCode() == null || !usedCodes.contains(v.getCode().toUpperCase(Locale.ROOT)))
+                .toList());
     }
 
     @PostMapping("/save")
@@ -129,8 +141,12 @@ public class VoucherController {
     }
 
     @GetMapping("/used")
-    public ResponseEntity<List<String>> getUsedVouchers(@RequestParam(required = false) String email) {
-        return ResponseEntity.ok(extractUsedVoucherCodes(email));
+    public ResponseEntity<List<String>> getUsedVouchers(
+            @RequestParam(required = false) String email,
+            Authentication authentication
+    ) {
+        String resolvedEmail = resolveOptionalEmail(email, authentication);
+        return ResponseEntity.ok(extractUsedVoucherCodes(resolvedEmail));
     }
 
     @GetMapping("/{code}")

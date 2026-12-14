@@ -179,4 +179,29 @@ class VoucherRuleAndControllerTest {
         assertNotNull(blockedByExactMatch);
         assertEquals(false, blockedByExactMatch.get("valid"));
     }
+
+    @Test
+    void activeAndWalletVouchersHideCodesAlreadyUsedByUserAccount() {
+        Voucher agri30 = Voucher.builder().code("AGRI30").discount("30%").minOrder("100000").exp("31/12/2028").active(true).build();
+        Voucher freeship = Voucher.builder().code("FREESHIP").discount("25000").minOrder("150000").exp("31/12/2028").active(true).build();
+        Voucher personal = Voucher.builder().code("VIP-CLUB").discount("20000").minOrder("0").exp("31/12/2028").ownerEmail("u@test.com").active(true).build();
+
+        when(voucherRepository.findByActiveTrueAndOwnerEmailIsNull()).thenReturn(List.of(agri30, freeship));
+        when(voucherRepository.findByActiveTrueAndOwnerEmailIgnoreCase("u@test.com")).thenReturn(List.of(personal));
+        when(orderRepository.findUsedVoucherStringsByUser("u@test.com")).thenReturn(List.of("AGRI30 + FREESHIP (Freeship)"));
+
+        List<Voucher> visibleToUsedUser = controller.getActiveVouchers("u@test.com", null).getBody();
+        assertNotNull(visibleToUsedUser);
+        assertEquals(List.of("VIP-CLUB"), visibleToUsedUser.stream().map(Voucher::getCode).toList());
+
+        when(loyaltyService.getWalletVouchers("u@test.com")).thenReturn(List.of(agri30, personal));
+        List<Voucher> walletVisible = controller.getWalletVouchers("u@test.com", null).getBody();
+        assertNotNull(walletVisible);
+        assertEquals(List.of("VIP-CLUB"), walletVisible.stream().map(Voucher::getCode).toList());
+
+        when(orderRepository.findUsedVoucherStringsByUser("fresh@test.com")).thenReturn(List.of());
+        List<Voucher> visibleToFreshUser = controller.getActiveVouchers("fresh@test.com", null).getBody();
+        assertNotNull(visibleToFreshUser);
+        assertEquals(List.of("AGRI30", "FREESHIP"), visibleToFreshUser.stream().map(Voucher::getCode).toList());
+    }
 }

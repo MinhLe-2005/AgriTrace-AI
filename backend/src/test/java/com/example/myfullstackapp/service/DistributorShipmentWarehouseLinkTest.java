@@ -38,6 +38,7 @@ class DistributorShipmentWarehouseLinkTest {
     private StockReservationRepository stockReservations;
     private WarehouseDocumentLineRepository documentLines;
     private StockBalanceRepository stockBalances;
+    private HarvestLotRepository harvestLots;
     private DistributorShipmentService service;
 
     @BeforeEach
@@ -54,6 +55,7 @@ class DistributorShipmentWarehouseLinkTest {
         stockReservations = mock(StockReservationRepository.class);
         documentLines = mock(WarehouseDocumentLineRepository.class);
         stockBalances = mock(StockBalanceRepository.class);
+        harvestLots = mock(HarvestLotRepository.class);
 
         service = new DistributorShipmentService(
                 shipments,
@@ -61,7 +63,7 @@ class DistributorShipmentWarehouseLinkTest {
                 mock(DistributorShipmentChatService.class),
                 receipts,
                 orders,
-                mock(HarvestLotRepository.class),
+                harvestLots,
                 mock(ApplicationEventPublisher.class),
                 mock(DistributorNotificationService.class),
                 warehouseOrders,
@@ -260,6 +262,39 @@ class DistributorShipmentWarehouseLinkTest {
         assertEquals(docId, response.receipt().outboundDocuments().getFirst().documentId());
         assertEquals(resId, response.receipt().outboundDocuments().getFirst().reservationId());
         assertEquals("BB-OUT-1", response.receipt().outboundDocuments().getFirst().handoverReference());
+    }
+
+    @Test
+    void rejectsDispatchTimeBeforeHarvestDateOrWarehouseReceipt() {
+        UUID whId = UUID.randomUUID();
+        Warehouse originWh = Warehouse.builder().id(whId).name("Kho A1").active(true).build();
+        HarvestLot lot = HarvestLot.builder().id(77L).code("CB-2026-1211").harvestDate("11/12/2026").build();
+        StockBalance balance = new StockBalance();
+        balance.setWarehouseId(whId);
+        balance.setLotCode("CB-2026-1211");
+        balance.setReceivedAt(Instant.parse("2026-12-11T15:42:44Z"));
+
+        when(warehouses.findById(whId)).thenReturn(Optional.of(originWh));
+        when(harvestLots.findByCodeIgnoreCase("CB-2026-1211")).thenReturn(Optional.of(lot));
+        when(stockBalances.findByLotCodeIgnoreCaseOrderByReceivedAtAsc("CB-2026-1211")).thenReturn(List.of(balance));
+
+        var beforeHarvest = new CreateShipmentRequest(
+                "SHIP-BAD-1", List.of(), "Tai xe A", null, "49C-111",
+                "Kho A1", "Khach C", "10 kg Ca chua", "CB-2026-1211", 4.5,
+                "2026-12-10T11:00:00Z", null, null, null, null, whId, null
+        );
+        ConflictException ex1 = assertThrows(ConflictException.class,
+                () -> service.create(beforeHarvest, "dist@example.com", false));
+        assertTrue(ex1.getMessage().contains("thu hoạch"));
+
+        var beforeReceipt = new CreateShipmentRequest(
+                "SHIP-BAD-2", List.of(), "Tai xe A", null, "49C-111",
+                "Kho A1", "Khach C", "10 kg Ca chua", "CB-2026-1211", 4.5,
+                "2026-12-11T10:00:00Z", null, null, null, null, whId, null
+        );
+        ConflictException ex2 = assertThrows(ConflictException.class,
+                () -> service.create(beforeReceipt, "dist@example.com", false));
+        assertTrue(ex2.getMessage().contains("nhập kho"));
     }
 }
 

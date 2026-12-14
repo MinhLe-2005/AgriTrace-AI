@@ -48,6 +48,26 @@ const initialShipmentForm: CreateShipmentInput = {
   estimatedArrival: "",
 };
 
+function currentLocalDateTimeInput(offsetMinutes = 0): string {
+  const d = new Date(Date.now() + offsetMinutes * 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function parseHarvestDateStartMs(raw?: string | null): number | null {
+  const value = (raw || "").trim();
+  if (!value) return null;
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+  if (dmy) {
+    return new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]), 0, 0, 0, 0).getTime();
+  }
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (ymd) {
+    return new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 0, 0, 0, 0).getTime();
+  }
+  return null;
+}
+
 function makeShipmentCode() {
   return `SHIP-${String(Date.now()).slice(-6)}`;
 }
@@ -68,6 +88,7 @@ function shipmentFormFromOrder(order: ApiOrder): CreateShipmentInput {
       .map((item) => `${item.qty} ${item.name}`)
       .join("; "),
     lotCode: order.lotCode || "",
+    dispatchTime: currentLocalDateTimeInput(),
   };
 }
 
@@ -194,6 +215,20 @@ export default function DistributorShipmentsPage() {
       toast.error("Chọn kho đích và lô thu hoạch để nhập khối lượng chuyến.");
       return;
     }
+    if (form.dispatchTime && selectedHarvestLot?.harvestDate) {
+      const dispatchMs = new Date(form.dispatchTime).getTime();
+      const harvestStartMs = parseHarvestDateStartMs(selectedHarvestLot.harvestDate);
+      if (
+        Number.isFinite(dispatchMs) &&
+        harvestStartMs !== null &&
+        dispatchMs < harvestStartMs
+      ) {
+        toast.error(
+          `Giờ xuất phát không thể trước ngày thu hoạch lô ${selectedHarvestLot.code} (${selectedHarvestLot.harvestDate}).`
+        );
+        return;
+      }
+    }
 
     const requestedShipmentCode = (form.shipmentCode || "").trim().toUpperCase();
     const existingShipment = requestedShipmentCode
@@ -251,7 +286,10 @@ export default function DistributorShipmentsPage() {
           <button
             onClick={() => {
               setPrefilledOrder(null);
-              setForm(initialShipmentForm);
+              setForm({
+                ...initialShipmentForm,
+                dispatchTime: currentLocalDateTimeInput(),
+              });
               void refreshWarehouseDirectory();
               setIsCreating(true);
             }}

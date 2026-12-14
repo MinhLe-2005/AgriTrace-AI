@@ -197,14 +197,14 @@ export default function HomePage() {
     return () => clearInterval(iv);
   }, []);
 
-  // Fetch real data from Supabase backend on mount
+  // Fetch real data from Supabase backend on mount (and refresh vouchers per signed-in account)
   useEffect(() => {
     async function loadSupabaseData() {
       try {
         const [cats, prods, vous] = await Promise.all([
           catalogService.getCategories(),
           catalogService.getProducts(),
-          catalogService.getVouchers(),
+          catalogService.getVouchers(user?.email),
         ]);
         setCategories(cats);
         setProducts(prods);
@@ -216,7 +216,7 @@ export default function HomePage() {
       }
     }
     loadSupabaseData();
-  }, []);
+  }, [user?.email]);
 
   useEffect(() => {
     if (!user?.email) {

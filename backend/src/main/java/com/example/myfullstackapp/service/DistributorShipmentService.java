@@ -471,6 +471,8 @@ public class DistributorShipmentService {
             lotCode = validateInboundPlan(lotCode, request.plannedQuantityKg());
         }
         List<com.example.myfullstackapp.entity.Order> claimedOrders = claimOrders(orderCodes, assigneeEmail, shipmentCode, !preparedItems.isEmpty());
+        Instant dispatchTime = parseInstant(request.dispatchTime());
+        validateDispatchTime(dispatchTime, lotCode, originWarehouse);
 
         Shipment shipment = Shipment.builder()
                 .shipmentCode(shipmentCode)
@@ -489,7 +491,7 @@ public class DistributorShipmentService {
                 .lotCode(lotCode)
                 .temperatureC(request.temperatureC())
                 .status("PREPARING")
-                .dispatchTime(parseInstant(request.dispatchTime()))
+                .dispatchTime(dispatchTime)
                 .estimatedArrival(parseInstant(request.estimatedArrival()))
                 .build();
         Shipment saved = shipmentRepository.save(shipment);
@@ -545,7 +547,14 @@ public class DistributorShipmentService {
         if (optionalText(request.productSummary()) != null) shipment.setProductSummary(request.productSummary().trim());
         if (request.lotCode() != null) shipment.setLotCode(optionalText(request.lotCode()));
         if (request.temperatureC() != null) shipment.setTemperatureC(request.temperatureC());
-        if (request.dispatchTime() != null) shipment.setDispatchTime(parseInstant(request.dispatchTime()));
+        if (request.dispatchTime() != null) {
+            Instant dispatchTime = parseInstant(request.dispatchTime());
+            Warehouse originWh = shipment.getOriginWarehouseId() != null
+                    ? warehouses.findById(shipment.getOriginWarehouseId()).orElse(null)
+                    : null;
+            validateDispatchTime(dispatchTime, shipment.getLotCode(), originWh);
+            shipment.setDispatchTime(dispatchTime);
+        }
         if (request.estimatedArrival() != null) shipment.setEstimatedArrival(parseInstant(request.estimatedArrival()));
         lockedOrders(shipment).forEach(order -> {
             if (shipment.getDriverName() != null && !shipment.getDriverName().isBlank()) {
@@ -1353,6 +1362,57 @@ public class DistributorShipmentService {
                 }
             }
         }
+    }
+
+    private void validateDispatchTime(Instant dispatchTime, String lotCode, Warehouse originWarehouse) {
+        if (dispatchTime == null || lotCode == null || lotCode.isBlank()) {
+            return;
+        }
+        String normalizedLotCode = lotCode.trim();
+        harvestLotRepository.findByCodeIgnoreCase(normalizedLotCode).ifPresent(lot -> {
+            LocalDate harvestDate = parseHarvestDate(lot.getHarvestDate());
+            if (harvestDate != null) {
+                Instant earliestHarvest = harvestDate.atStartOfDay(BUSINESS_ZONE).toInstant();
+                if (dispatchTime.isBefore(earliestHarvest)) {
+                    throw new ConflictException(
+                            "Giờ xuất phát không thể trước ngày thu hoạch lô "
+                                    + lot.getCode() + " (" + lot.getHarvestDate() + ")."
+                    );
+                }
+            }
+        });
+        if (originWarehouse != null && stockBalanceRepository != null) {
+            List<StockBalance> balances = stockBalanceRepository.findByLotCodeIgnoreCaseOrderByReceivedAtAsc(normalizedLotCode);
+            if (balances != null) {
+                balances.stream()
+                        .filter(b -> originWarehouse.getId().equals(b.getWarehouseId()) && b.getReceivedAt() != null)
+                        .map(StockBalance::getReceivedAt)
+                        .min(Instant::compareTo)
+                        .ifPresent(receivedAt -> {
+                            if (dispatchTime.isBefore(receivedAt)) {
+                                throw new ConflictException(
+                                        "Giờ xuất phát không thể trước thời điểm nhập kho của lô "
+                                                + normalizedLotCode + " tại " + originWarehouse.getName() + "."
+                                );
+                            }
+                        });
+            }
+        }
+    }
+
+    private LocalDate parseHarvestDate(String rawDate) {
+        String text = optionalText(rawDate);
+        if (text == null) return null;
+        for (DateTimeFormatter fmt : List.of(
+                DateTimeFormatter.ofPattern("d/M/uuuu"),
+                DateTimeFormatter.ISO_LOCAL_DATE
+        )) {
+            try {
+                return LocalDate.parse(text, fmt);
+            } catch (DateTimeParseException ignored) {
+            }
+        }
+        return null;
     }
 
     private TrackingEventResponse toTrackingEventResponse(ShipmentTrackingEvent event) {

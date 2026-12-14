@@ -1337,6 +1337,7 @@ function CustomerDashboardContent() {
   });
 
   const filteredVouchers = savedVouchers.filter((v) => {
+    if (v.status === "used" || usedVoucherCodes.includes(v.code.toUpperCase())) return false;
     if (voucherFilter === "ACTIVE") return v.status === "active";
     if (voucherFilter === "SHIPPING") return v.type === "shipping";
     if (voucherFilter === "DISCOUNT") return v.type === "discount";
