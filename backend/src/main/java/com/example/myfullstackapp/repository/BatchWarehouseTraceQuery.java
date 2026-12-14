@@ -106,26 +106,38 @@ public class BatchWarehouseTraceQuery {
                     SELECT upper(l.code) AS batch_code, l.id::text AS lot_id FROM agri_harvest_lots l
                     UNION
                     SELECT upper(b.lot_code) AS batch_code, b.lot_id FROM wh_stock_balances b WHERE b.lot_code IS NOT NULL
+                    UNION
+                    SELECT upper(s.lot_code) AS batch_code, NULL::text AS lot_id
+                    FROM agri_shipments s
+                    WHERE s.lot_code IS NOT NULL AND coalesce(upper(s.status), '') <> 'CANCELLED'
                 )
                 SELECT t.batch_code,
-                       CASE
-                           WHEN EXISTS (
-                               SELECT 1 FROM wh_document_lines dl
-                               JOIN wh_documents d ON d.id = dl.document_id
-                               WHERE dl.lot_id = t.lot_id
-                                 AND d.type = 'OUTBOUND'
-                                 AND d.status = 'HANDED_OVER'
-                                 AND d.handover_shipment_id IS NOT NULL
-                           ) THEN 3
-                           WHEN EXISTS (
-                               SELECT 1 FROM wh_stock_movements m
-                               WHERE m.lot_id = t.lot_id
-                                 AND m.type IN ('INBOUND', 'TRANSFER_IN')
-                           ) THEN 2
-                           ELSE 1
-                       END AS score
+                       MAX(
+                           (CASE
+                               WHEN t.lot_id IS NOT NULL AND EXISTS (
+                                   SELECT 1 FROM wh_stock_movements m
+                                   WHERE m.lot_id = t.lot_id
+                                     AND m.type IN ('INBOUND', 'TRANSFER_IN')
+                               ) THEN 1 ELSE 0 END)
+                           +
+                           (CASE
+                               WHEN (t.lot_id IS NOT NULL AND EXISTS (
+                                   SELECT 1 FROM wh_document_lines dl
+                                   JOIN wh_documents d ON d.id = dl.document_id
+                                   WHERE dl.lot_id = t.lot_id
+                                     AND d.type = 'OUTBOUND'
+                                     AND d.status = 'HANDED_OVER'
+                                     AND d.handover_shipment_id IS NOT NULL
+                               )) OR EXISTS (
+                                   SELECT 1 FROM agri_shipments s
+                                   WHERE upper(s.lot_code) = t.batch_code
+                                     AND coalesce(upper(s.status), '') <> 'CANCELLED'
+                               ) THEN 2 ELSE 0 END)
+                           + 1
+                       ) AS score
                 FROM tracked t
                 WHERE t.batch_code IS NOT NULL
+                GROUP BY t.batch_code
                 """, (rs, row) -> Map.entry(rs.getString("batch_code"), rs.getInt("score")))
                 .stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Math::max));

@@ -120,4 +120,70 @@ class TraceabilityChainServiceTest {
         assertEquals(List.of("XL-2026-1211", "CX-2026-67", "DT-MC-2026-11"),
                 ordered.stream().map(com.example.myfullstackapp.entity.TraceabilityRecord::getBatchCode).toList());
     }
+
+    @Test
+    void mergesDirectLotShipmentsWithoutWarehouseHandoverAndDeduplicatesDispatchIds() {
+        HarvestLot lot = HarvestLot.builder()
+                .code("CX-2026-67")
+                .product("Cải xoăn")
+                .farmName("Nông trại B")
+                .createdAt(java.time.LocalDateTime.of(2026, 11, 1, 8, 0))
+                .build();
+        Shipment directShipment = Shipment.builder()
+                .id(20L)
+                .shipmentCode("SHIP-CX-2026-67")
+                .lotCode("CX-2026-67")
+                .status("RECEIVED")
+                .origin("Kho Đà Lạt")
+                .plannedQuantityKg(java.math.BigDecimal.valueOf(50))
+                .dispatchTime(Instant.parse("2026-11-02T01:00:00Z"))
+                .build();
+        Shipment cancelledShipment = Shipment.builder()
+                .id(21L)
+                .shipmentCode("SHIP-CANCELLED")
+                .lotCode("CX-2026-67")
+                .status("CANCELLED")
+                .build();
+        ShipmentTrackingEvent realEvent = ShipmentTrackingEvent.builder()
+                .shipment(directShipment)
+                .temperatureC(4.1)
+                .humidityPercent(82.0)
+                .status("IN_TRANSIT")
+                .note("Qua trạm Lâm Đồng")
+                .eventTime(Instant.parse("2026-11-02T02:00:00Z"))
+                .build();
+        ShipmentTrackingEvent sampleGpsEvent = ShipmentTrackingEvent.builder()
+                .shipment(directShipment)
+                .temperatureC(3.0)
+                .humidityPercent(75.0)
+                .status("IN_TRANSIT")
+                .note("GPS mẫu demo")
+                .eventTime(Instant.parse("2026-11-02T02:30:00Z"))
+                .build();
+        ShipmentReceipt receipt = ShipmentReceipt.builder()
+                .shipment(directShipment)
+                .receiverName("Cửa hàng Q1")
+                .receiverPhone("0901234567")
+                .qrValue("QR-CX")
+                .receivedAt(Instant.parse("2026-11-02T05:00:00Z"))
+                .build();
+
+        when(lots.findByCodeIgnoreCase("CX-2026-67")).thenReturn(Optional.of(lot));
+        when(legacy.findByBatchCodeIgnoreCase("CX-2026-67")).thenReturn(Optional.empty());
+        when(ledger.warehouseStops("CX-2026-67")).thenReturn(List.of());
+        when(ledger.dispatches("CX-2026-67")).thenReturn(List.of());
+        when(shipments.findByLotCodeIgnoreCaseOrderByCreatedAtAsc("CX-2026-67"))
+                .thenReturn(List.of(directShipment, cancelledShipment));
+        when(tracking.findByShipmentIdInOrderByEventTimeAsc(List.of(20L)))
+                .thenReturn(List.of(realEvent, sampleGpsEvent));
+        when(receipts.findByShipmentIdIn(List.of(20L))).thenReturn(List.of(receipt));
+
+        TraceabilityChainResponse response = service.traceByBatchCode("CX-2026-67");
+
+        assertEquals(1, response.shipments().size());
+        assertEquals("SHIP-CX-2026-67", response.shipments().getFirst().shipmentCode());
+        assertEquals(1, response.shipments().getFirst().trackingEvents().size());
+        assertEquals(receipt.getReceivedAt(), response.delivery().receivedAt());
+        assertEquals("DELIVERED", response.timeline().getLast().stage());
+    }
 }

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -52,7 +53,11 @@ public class TraceabilityChainService {
         var legacy = legacyRecords.findByBatchCodeIgnoreCase(code).orElse(null);
         var stops = ledger.warehouseStops(code);
         var dispatches = ledger.dispatches(code);
-        if (lot == null && legacy == null && stops.isEmpty() && dispatches.isEmpty())
+        var rawDirectShipments = shipments.findByLotCodeIgnoreCaseOrderByCreatedAtAsc(code);
+        var directShipments = rawDirectShipments == null ? List.<Shipment>of() : rawDirectShipments.stream()
+                .filter(s -> s.getStatus() == null || !"CANCELLED".equalsIgnoreCase(s.getStatus()))
+                .toList();
+        if (lot == null && legacy == null && stops.isEmpty() && dispatches.isEmpty() && directShipments.isEmpty())
             throw new ResourceNotFoundException("Không tìm thấy dữ liệu truy xuất cho lô " + code);
 
         var farm = lot != null
@@ -74,35 +79,63 @@ public class TraceabilityChainService {
 
         var shipmentViews = new ArrayList<ShipmentInfo>();
         Instant lastReceipt = null;
-        if (!dispatches.isEmpty()) {
-            var ids = dispatches.stream().map(BatchWarehouseTraceQuery.Dispatch::shipmentId).toList();
-            var byId = shipments.findAllById(ids).stream().collect(Collectors.toMap(Shipment::getId, s -> s));
-            var events = trackingEvents.findByShipmentIdInOrderByEventTimeAsc(ids).stream()
+        var dispatchIds = dispatches.stream().map(BatchWarehouseTraceQuery.Dispatch::shipmentId).toList();
+        Set<Long> allShipmentIds = new LinkedHashSet<>(dispatchIds);
+        for (var s : directShipments) {
+            if (s.getId() != null) allShipmentIds.add(s.getId());
+        }
+        if (!allShipmentIds.isEmpty()) {
+            var idList = new ArrayList<>(allShipmentIds);
+            Map<Long, Shipment> byId = new LinkedHashMap<>();
+            if (!dispatchIds.isEmpty()) {
+                shipments.findAllById(dispatchIds).forEach(s -> byId.put(s.getId(), s));
+            }
+            for (var s : directShipments) {
+                if (s.getId() != null) byId.putIfAbsent(s.getId(), s);
+            }
+            var events = trackingEvents.findByShipmentIdInOrderByEventTimeAsc(idList).stream()
                     .collect(Collectors.groupingBy(e -> e.getShipment().getId()));
-            var delivered = receipts.findByShipmentIdIn(ids).stream()
+            var delivered = receipts.findByShipmentIdIn(idList).stream()
                     .filter(r -> r.getReceivedAt() != null)
                     .collect(Collectors.toMap(r -> r.getShipment().getId(), ShipmentReceipt::getReceivedAt, (a, b) -> b));
+            Set<Long> handledShipmentIds = new HashSet<>();
             for (var dispatch : dispatches) {
                 var shipment = byId.get(dispatch.shipmentId());
                 if (shipment == null) continue;
-                var tracking = events.getOrDefault(shipment.getId(), List.of()).stream()
-                        .filter(e -> e.getEventTime() != null && !e.getEventTime().isBefore(dispatch.handedOverAt()))
-                        .filter(e -> !DistributorShipmentService.isSampleGps(e.getNote()))
-                        .map(e -> new TrackingEventInfo(e.getTemperatureC(), e.getHumidityPercent(), e.getStatus(),
-                                e.getEventTime())).toList();
-                var arrival = delivered.getOrDefault(shipment.getId(), shipment.getActualArrival());
-                shipmentViews.add(new ShipmentInfo(shipment.getShipmentCode(), shipment.getStatus(), dispatch.quantityKg(),
-                        shipment.getDispatchTime(), shipment.getEstimatedArrival(), arrival, tracking));
-                timeline.add(new TimelineEvent("WAREHOUSE_OUT", "Bàn giao cho chuyến " + shipment.getShipmentCode(),
-                        dispatch.quantityKg().stripTrailingZeros().toPlainString() + " kg", null, null, dispatch.handedOverAt()));
-                for (var e : tracking)
-                    timeline.add(new TimelineEvent("SHIPPING", "Theo dõi chuyến " + shipment.getShipmentCode(),
-                            e.status(), null, e.temperatureC(), e.timestamp()));
-                if (arrival != null) {
-                    timeline.add(new TimelineEvent("DELIVERED", "Chuyến đã giao hàng", shipment.getShipmentCode(),
-                            null, null, arrival));
-                    if (lastReceipt == null || arrival.isAfter(lastReceipt)) lastReceipt = arrival;
-                }
+                handledShipmentIds.add(shipment.getId());
+                lastReceipt = appendShipment(
+                        shipment,
+                        dispatch.quantityKg(),
+                        dispatch.handedOverAt(),
+                        "Bàn giao cho chuyến " + shipment.getShipmentCode(),
+                        null,
+                        null,
+                        dispatch.handedOverAt(),
+                        events.getOrDefault(shipment.getId(), List.of()),
+                        delivered,
+                        shipmentViews,
+                        timeline,
+                        lastReceipt);
+            }
+            for (var shipment : directShipments) {
+                if (shipment.getId() != null && handledShipmentIds.contains(shipment.getId())) continue;
+                if (shipment.getId() != null) handledShipmentIds.add(shipment.getId());
+                List<ShipmentTrackingEvent> raw = shipment.getId() == null
+                        ? List.of()
+                        : events.getOrDefault(shipment.getId(), List.of());
+                lastReceipt = appendShipment(
+                        shipment,
+                        shipment.getPlannedQuantityKg(),
+                        shipment.getDispatchTime(),
+                        "Xuất vận chuyển chuyến " + shipment.getShipmentCode(),
+                        shipment.getOrigin(),
+                        shipment.getTemperatureC(),
+                        null,
+                        raw,
+                        delivered,
+                        shipmentViews,
+                        timeline,
+                        lastReceipt);
             }
         }
         timeline.sort(Comparator.comparing(TimelineEvent::timestamp, Comparator.nullsLast(Comparator.naturalOrder())));
@@ -110,6 +143,48 @@ public class TraceabilityChainService {
         return new TraceabilityChainResponse(lot != null ? lot.getCode() : legacy != null ? legacy.getBatchCode() : code,
                 lot != null ? lot.getProduct() : legacy == null ? null : legacy.getProductName(), source, farm, harvest,
                 new WarehouseInfo(stops), shipmentViews, lastReceipt == null ? null : new DeliveryInfo(lastReceipt), timeline);
+    }
+
+    private Instant appendShipment(
+            Shipment shipment,
+            BigDecimal quantityKg,
+            Instant outTimestamp,
+            String outTitle,
+            String outLocation,
+            Double outTemperatureC,
+            Instant minEventTime,
+            List<ShipmentTrackingEvent> rawEvents,
+            Map<Long, Instant> delivered,
+            List<ShipmentInfo> shipmentViews,
+            List<TimelineEvent> timeline,
+            Instant lastReceipt) {
+        var tracking = rawEvents.stream()
+                .filter(e -> e.getEventTime() != null && (minEventTime == null || !e.getEventTime().isBefore(minEventTime)))
+                .filter(e -> !DistributorShipmentService.isSampleGps(e.getNote()))
+                .map(e -> new TrackingEventInfo(e.getTemperatureC(), e.getHumidityPercent(), e.getStatus(),
+                        e.getEventTime()))
+                .toList();
+        var arrival = shipment.getId() == null
+                ? shipment.getActualArrival()
+                : delivered.getOrDefault(shipment.getId(), shipment.getActualArrival());
+        shipmentViews.add(new ShipmentInfo(shipment.getShipmentCode(), shipment.getStatus(), quantityKg,
+                shipment.getDispatchTime(), shipment.getEstimatedArrival(), arrival, tracking));
+        if (outTimestamp != null) {
+            String qtyLabel = quantityKg != null
+                    ? quantityKg.stripTrailingZeros().toPlainString() + " kg"
+                    : shipment.getProductSummary();
+            timeline.add(new TimelineEvent("WAREHOUSE_OUT", outTitle, qtyLabel, outLocation, outTemperatureC, outTimestamp));
+        }
+        for (var e : tracking) {
+            timeline.add(new TimelineEvent("SHIPPING", "Theo dõi chuyến " + shipment.getShipmentCode(),
+                    e.status(), null, e.temperatureC(), e.timestamp()));
+        }
+        if (arrival != null) {
+            timeline.add(new TimelineEvent("DELIVERED", "Chuyến đã giao hàng", shipment.getShipmentCode(),
+                    null, null, arrival));
+            if (lastReceipt == null || arrival.isAfter(lastReceipt)) lastReceipt = arrival;
+        }
+        return lastReceipt;
     }
 
     private Instant dateAtStart(String value) {

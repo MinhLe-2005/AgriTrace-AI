@@ -76,14 +76,14 @@ type Chain = {
       location: string | null;
       receivedAt: string;
       targetTemperatureC: number | null;
-      quantityKg: number;
+      quantityKg: number | null;
       measurement: Measurement | null;
     }[];
   };
   shipments: {
     shipmentCode: string;
     status: string;
-    quantityKg: number;
+    quantityKg: number | null;
     dispatchTime: string | null;
     estimatedArrival: string | null;
     actualArrival: string | null;
@@ -748,7 +748,9 @@ function TracePage() {
                             )}
                           </div>
                           <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                            Tồn: {s.quantityKg.toLocaleString("vi-VN")} kg
+                            {s.quantityKg != null
+                              ? `Tồn: ${s.quantityKg.toLocaleString("vi-VN")} kg`
+                              : "Đang lưu kho"}
                           </span>
                         </div>
 
@@ -848,7 +850,9 @@ function TracePage() {
                               Sản lượng bàn giao
                             </span>
                             <strong className="text-sm text-foreground">
-                              {s.quantityKg.toLocaleString("vi-VN")} kg
+                              {s.quantityKg != null
+                                ? `${s.quantityKg.toLocaleString("vi-VN")} kg`
+                                : "Theo chuyến xe"}
                             </strong>
                           </div>
                           <div className="rounded-lg bg-white p-2.5">
