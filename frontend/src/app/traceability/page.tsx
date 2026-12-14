@@ -36,7 +36,7 @@ import { LotQrReader, readLotCode } from "@/components/ui/lot-qr-reader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import { catalogService } from "@/services/catalog.service";
+import { ApiProduct, catalogService } from "@/services/catalog.service";
 import { farmerService } from "@/services/farmer.service";
 import { QrLabelModal } from "@/features/farmer/qr-label-modal";
 import { useAuthStore } from "@/stores/auth-store";
@@ -187,6 +187,51 @@ function formatDateText(raw?: string | null) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : raw;
 }
 
+function normalizeText(value?: string | null) {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
+}
+
+function findMatchingProduct(
+  products: ApiProduct[] | undefined,
+  batchCode?: string | null,
+  productName?: string | null
+): ApiProduct | undefined {
+  if (!products?.length) return undefined;
+  const code = (batchCode ?? "").trim().toUpperCase();
+  if (code) {
+    const byBatch = products.find(
+      (p) => (p.batchCode ?? "").trim().toUpperCase() === code
+    );
+    if (byBatch) return byBatch;
+  }
+  const target = normalizeText(productName);
+  if (!target) return undefined;
+  const exact = products.find((p) => normalizeText(p.name) === target);
+  if (exact) return exact;
+  const words = target.split(/\s+/).filter((w) => w.length >= 2);
+  let best: ApiProduct | undefined;
+  let bestScore = 0;
+  for (const p of products) {
+    const pName = normalizeText(p.name);
+    if (!pName) continue;
+    let score = 0;
+    for (const w of words) {
+      if (pName.includes(w)) score++;
+    }
+    if (score >= 2 && score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return best;
+}
+
 function getExpiryBadge(raw?: string | null) {
   if (!raw) return null;
   const cleaned = raw.trim();
@@ -267,6 +312,12 @@ function TracePage() {
     queryFn: catalogService.getAllTraceability,
   });
 
+  const productsQuery = useQuery({
+    queryKey: ["trace-products"],
+    queryFn: () => catalogService.getProducts(),
+    staleTime: 60_000,
+  });
+
   const visibleSuggestions = useMemo(() => {
     const list = records.data ?? [];
     const filtered = isOperator
@@ -300,6 +351,15 @@ function TracePage() {
   });
 
   const data = query.data;
+  const matchedProduct = useMemo(
+    () =>
+      findMatchingProduct(
+        productsQuery.data,
+        data?.batchCode,
+        data?.productName
+      ),
+    [productsQuery.data, data?.batchCode, data?.productName]
+  );
   const logs = useQuery({
     queryKey: ["trace-logs", data?.batchCode],
     enabled: !!data,
@@ -468,18 +528,31 @@ function TracePage() {
                 {visibleSuggestions.map((r) => {
                   const active =
                     code.toLowerCase() === r.batchCode.toLowerCase();
+                  const thumb = findMatchingProduct(
+                    productsQuery.data,
+                    r.batchCode,
+                    r.productName
+                  )?.image;
                   return (
                     <button
                       type="button"
                       key={r.batchCode}
                       onClick={() => lookup(r.batchCode)}
                       className={
-                        "inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-all " +
+                        "inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs transition-all " +
                         (active
                           ? "border-primary bg-primary text-primary-foreground shadow-sm"
                           : "border-border bg-surface/80 text-foreground hover:border-emerald-300 hover:bg-emerald-50")
                       }
                     >
+                      {thumb && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={thumb}
+                          alt={r.productName || r.batchCode}
+                          className="size-6 shrink-0 rounded-md object-cover bg-white"
+                        />
+                      )}
                       <span className="font-bold tracking-wide tabular-nums">
                         {r.batchCode}
                       </span>
@@ -548,42 +621,116 @@ function TracePage() {
           </div>
         )}
 
-        {/* Empty Initial State */}
+        {/* Empty Initial State: Visual Product Batch Showcase + 3-Step Guide */}
         {!code && !invalid && (
-          <section className="bento-card grid gap-4 p-6 text-center sm:grid-cols-3 sm:text-left">
-            <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-              <Sprout className="text-primary" size={20} />
-              <h2 className="text-sm font-semibold text-foreground">
-                1. Nguồn gốc & Canh tác
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Hiển thị nông trại sản xuất, chứng nhận VietGAP/GlobalGAP, ngày
-                thu hoạch và nhật ký chăm sóc có minh chứng.
-              </p>
-            </div>
-            <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-              <Thermometer className="text-teal-700" size={20} />
-              <h2 className="text-sm font-semibold text-foreground">
-                2. Bảo quản chuỗi lạnh
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {isOperator
-                  ? "Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ, độ ẩm kho trong suốt thời gian lưu lô."
-                  : "Xác thực nông sản được bảo quản đúng nhiệt độ tiêu chuẩn chuỗi lạnh để giữ độ tươi ngon và an toàn thực phẩm."}
-              </p>
-            </div>
-            <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-              <Truck className="text-sky-700" size={20} />
-              <h2 className="text-sm font-semibold text-foreground">
-                3. Vận chuyển &amp; Giao nhận
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {isOperator
-                  ? "Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ hành trình và thời điểm giao hàng."
-                  : "Theo dõi hành trình xe lạnh giao hàng và xác nhận điểm bán tiếp nhận lô nông sản."}
-              </p>
-            </div>
-          </section>
+          <div className="space-y-5">
+            {visibleSuggestions.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold text-foreground">
+                    Nông sản sẵn sàng tra cứu
+                  </h2>
+                  <span className="text-xs text-muted-foreground">
+                    Chọn 1 lô để xem ảnh nông sản, chứng nhận và hành trình lạnh
+                  </span>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {visibleSuggestions.map((r) => {
+                    const prod = findMatchingProduct(
+                      productsQuery.data,
+                      r.batchCode,
+                      r.productName
+                    );
+                    return (
+                      <button
+                        type="button"
+                        key={r.batchCode}
+                        onClick={() => lookup(r.batchCode)}
+                        className="bento-card group flex flex-col overflow-hidden text-left transition-all hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md"
+                      >
+                        <div className="relative h-36 w-full overflow-hidden bg-emerald-50">
+                          {prod?.image ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={prod.image}
+                              alt={r.productName || r.batchCode}
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-emerald-700/40">
+                              <Leaf size={36} aria-hidden="true" />
+                            </div>
+                          )}
+                          <span className="absolute left-3 top-3 rounded-lg bg-emerald-950/85 px-2.5 py-1 text-[11px] font-bold tracking-wide text-white backdrop-blur-sm">
+                            {r.batchCode}
+                          </span>
+                          {r.certType && (
+                            <span className="absolute right-3 top-3 rounded-full bg-white/95 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 shadow-sm">
+                              {r.certType}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-1 flex-col justify-between gap-2 p-4">
+                          <div>
+                            <h3 className="line-clamp-1 text-sm font-semibold text-foreground group-hover:text-primary">
+                              {r.productName || r.batchCode}
+                            </h3>
+                            <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+                              {r.farmName || "Nông trại đối tác AgriTrace"}
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-between border-t border-border/60 pt-2.5 text-xs">
+                            <span className="text-muted-foreground">
+                              Thu hoạch: {formatDateText(r.harvestDate)}
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-semibold text-primary">
+                              Xem QR
+                              <ArrowRight size={12} aria-hidden="true" />
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="bento-card grid gap-4 p-5 text-center sm:grid-cols-3 sm:text-left">
+              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                <Sprout className="text-primary" size={20} />
+                <h2 className="text-sm font-semibold text-foreground">
+                  1. Nguồn gốc &amp; Canh tác
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Hiển thị nông trại sản xuất, chứng nhận VietGAP/GlobalGAP,
+                  ngày thu hoạch và nhật ký chăm sóc có minh chứng.
+                </p>
+              </div>
+              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                <Thermometer className="text-teal-700" size={20} />
+                <h2 className="text-sm font-semibold text-foreground">
+                  2. Bảo quản chuỗi lạnh
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {isOperator
+                    ? "Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ, độ ẩm kho trong suốt thời gian lưu lô."
+                    : "Xác thực nông sản được bảo quản đúng nhiệt độ tiêu chuẩn chuỗi lạnh để giữ độ tươi ngon và an toàn thực phẩm."}
+                </p>
+              </div>
+              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                <Truck className="text-sky-700" size={20} />
+                <h2 className="text-sm font-semibold text-foreground">
+                  3. Vận chuyển &amp; Giao nhận
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {isOperator
+                    ? "Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ hành trình và thời điểm giao hàng."
+                    : "Theo dõi hành trình xe lạnh giao hàng và xác nhận điểm bán tiếp nhận lô nông sản."}
+                </p>
+              </div>
+            </section>
+          </div>
         )}
 
         {/* Traceability Result */}
@@ -592,41 +739,72 @@ function TracePage() {
             {/* Hero Result Banner */}
             <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-900 p-6 text-white shadow-lg sm:p-7">
               <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-lg border border-white/25 bg-white/12 px-3 py-1 text-xs font-bold tracking-wider tabular-nums text-emerald-50">
-                      Lô #{data.batchCode}
-                    </span>
-                    {data.source === "LEGACY_RECORD" ? (
-                      <span className="rounded-full border border-amber-300/40 bg-amber-400/20 px-2.5 py-0.5 text-xs font-medium text-amber-100">
-                        {isOperator ? "Hồ sơ lưu trữ" : "Hồ sơ công bố nông sản"}
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  {matchedProduct?.image && (
+                    <div className="size-20 shrink-0 overflow-hidden rounded-2xl border-2 border-white/25 bg-white shadow-md sm:size-24">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={matchedProduct.image}
+                        alt={data.productName || data.batchCode}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-lg border border-white/25 bg-white/12 px-3 py-1 text-xs font-bold tracking-wider tabular-nums text-emerald-50">
+                        Lô #{data.batchCode}
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/35 bg-emerald-400/20 px-2.5 py-0.5 text-xs font-medium text-emerald-50">
-                        <CheckCircle2 size={12} />
-                        {isOperator
-                          ? "Dữ liệu vận hành thực tế"
-                          : "Đã xác thực nguồn gốc"}
+                      {data.source === "LEGACY_RECORD" ? (
+                        <span className="rounded-full border border-amber-300/40 bg-amber-400/20 px-2.5 py-0.5 text-xs font-medium text-amber-100">
+                          {isOperator
+                            ? "Hồ sơ lưu trữ"
+                            : "Hồ sơ công bố nông sản"}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/35 bg-emerald-400/20 px-2.5 py-0.5 text-xs font-medium text-emerald-50">
+                          <CheckCircle2 size={12} />
+                          {isOperator
+                            ? "Dữ liệu vận hành thực tế"
+                            : "Đã xác thực nguồn gốc"}
+                        </span>
+                      )}
+                      {expiryStatus && (
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${expiryStatus.cls}`}
+                        >
+                          {expiryStatus.label}
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="font-serif-display text-2xl font-bold tracking-tight sm:text-3xl">
+                      {data.productName || "Lô nông sản"}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-emerald-100/85">
+                      <span>
+                        {data.farm.name || "Chưa ghi nhận nông trại"}
+                        {data.farm.location ? ` · ${data.farm.location}` : ""}
                       </span>
-                    )}
-                    {expiryStatus && (
-                      <span
-                        className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${expiryStatus.cls}`}
-                      >
-                        {expiryStatus.label}
-                      </span>
-                    )}
+                      {!isOperator && matchedProduct && (
+                        <span className="inline-flex items-center rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-white">
+                          {matchedProduct.price.toLocaleString("vi-VN")} đ /{" "}
+                          {matchedProduct.unit}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <h2 className="font-serif-display text-2xl font-bold tracking-tight sm:text-3xl">
-                    {data.productName || "Lô nông sản"}
-                  </h2>
-                  <p className="text-sm text-emerald-100/85">
-                    {data.farm.name || "Chưa ghi nhận nông trại"}
-                    {data.farm.location ? ` · ${data.farm.location}` : ""}
-                  </p>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {!isOperator && matchedProduct && (
+                    <Link
+                      href={`/products/${encodeURIComponent(matchedProduct.id)}`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-emerald-950 shadow-sm transition-colors hover:bg-emerald-50"
+                    >
+                      <ShoppingBag size={14} />
+                      Xem &amp; Đặt mua
+                    </Link>
+                  )}
                   <Button
                     type="button"
                     size="sm"
@@ -770,6 +948,24 @@ function TracePage() {
                       </dd>
                     )}
                   </div>
+                  {(matchedProduct?.temperature || matchedProduct?.packaging) && (
+                    <div className="rounded-xl bg-emerald-50/60 p-3 sm:col-span-2">
+                      <dt className="flex items-center gap-1 text-xs font-medium text-emerald-900">
+                        <Thermometer size={12} aria-hidden="true" />
+                        Hướng dẫn bảo quản &amp; quy cách
+                      </dt>
+                      {matchedProduct.temperature && (
+                        <dd className="mt-0.5 text-sm font-medium text-foreground">
+                          {matchedProduct.temperature}
+                        </dd>
+                      )}
+                      {matchedProduct.packaging && (
+                        <dd className="mt-1 text-xs text-muted-foreground">
+                          Quy cách: {matchedProduct.packaging}
+                        </dd>
+                      )}
+                    </div>
+                  )}
                 </dl>
               </section>
 
