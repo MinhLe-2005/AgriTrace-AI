@@ -64,6 +64,13 @@ public class DistributorShipmentController {
         return ApiResponse.ok("Shipment retrieved", distributorShipmentService.get(shipmentCode, actor(authentication), canViewAll));
     }
 
+    @GetMapping("/shipments/{shipmentCode}/items")
+    @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
+    public ApiResponse<List<ShipmentItemResponse>> getShipmentItems(@PathVariable String shipmentCode, Authentication authentication) {
+        boolean canViewAll = isAdmin(authentication) || hasRole(authentication, "ROLE_WAREHOUSE");
+        return ApiResponse.ok("Shipment items retrieved", distributorShipmentService.items(shipmentCode, actor(authentication), canViewAll));
+    }
+
     @PostMapping("/shipments")
     public ApiResponse<ShipmentResponse> createShipment(
             @Valid @RequestBody CreateShipmentRequest request,
