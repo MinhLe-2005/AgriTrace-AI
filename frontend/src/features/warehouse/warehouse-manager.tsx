@@ -2171,6 +2171,11 @@ export function WarehouseManager() {
             setReserving(false);
             setReservingOrderCode("");
           }}
+          onQuickInbound={() => {
+            setReserving(false);
+            setReservingOrderCode("");
+            openNewDocument("INBOUND");
+          }}
           reserve={(orderId, product, kg, ttl) =>
             run(() => service.reserve(id, orderId, product, kg, ttl), "Đã chuyển đơn sang trạng thái Đang chuẩn bị hàng.")
           }

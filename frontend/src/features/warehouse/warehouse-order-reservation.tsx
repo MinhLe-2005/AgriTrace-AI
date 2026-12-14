@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, PackageCheck, Search } from "lucide-react";
+import { AlertCircle, CheckCircle2, PackageCheck, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -18,6 +18,7 @@ interface ReservationProps {
   initialOrderCode?: string;
   busy: boolean;
   close: () => void;
+  onQuickInbound?: () => void;
   reserve: (
     orderId: number,
     product: string,
@@ -32,6 +33,7 @@ export function WarehouseOrderReservation({
   initialOrderCode = "",
   busy,
   close,
+  onQuickInbound,
   reserve,
 }: ReservationProps) {
   const [reference, setReference] = useState(initialOrderCode);
@@ -149,8 +151,23 @@ export function WarehouseOrderReservation({
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-                  <span className="font-mono font-bold text-[#16261E]">{order.orderCode}</span>
-                  <span className="text-[10px] text-[#576B60]">{stockLabel}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-bold text-[#16261E]">{order.orderCode}</span>
+                    <span className="rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#576B60] ring-1 ring-[#E4DFD5]">
+                      {order.itemCount} món
+                    </span>
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      order.stockAvailabilityHere === "FULL"
+                        ? "bg-emerald-100 text-[#166534]"
+                        : order.stockAvailabilityHere === "PARTIAL"
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-[#EFECE4] text-[#576B60]"
+                    }`}
+                  >
+                    {stockLabel}
+                  </span>
                 </div>
                 <p className="mt-1 text-xs font-medium text-[#33483B]">{order.receiverName}</p>
                 <p className="mt-0.5 line-clamp-1 text-[11px] text-[#576B60]">{order.productSummary || "Chưa có thông tin sản phẩm"}</p>
@@ -210,6 +227,7 @@ export function WarehouseOrderReservation({
           order={order.data}
           busy={busy}
           reserve={reserve}
+          onQuickInbound={onQuickInbound}
           onSuccess={close}
           onFailure={() => {
             void order.refetch();
@@ -225,6 +243,7 @@ function OrderLines({
   order,
   busy,
   reserve,
+  onQuickInbound,
   onSuccess,
   onFailure,
 }: {
@@ -232,6 +251,7 @@ function OrderLines({
   order: EligibleWarehouseOrder;
   busy: boolean;
   reserve: ReservationProps["reserve"];
+  onQuickInbound?: () => void;
   onSuccess: () => void;
   onFailure: () => void;
 }) {
@@ -299,6 +319,60 @@ function OrderLines({
         </span>
       </div>
 
+      {order.lines.length > 0 && (
+        <div className="overflow-hidden rounded-xl border border-[#E4DFD5]">
+          <table className="w-full text-left text-[11px]">
+            <thead className="border-b border-[#EFECE4] bg-[#FBF9F5] text-[10px] font-bold uppercase text-[#576B60]">
+              <tr>
+                <th className="px-2.5 py-2">Sản phẩm trong đơn</th>
+                <th className="px-2.5 py-2 text-right">Đặt (kg)</th>
+                <th className="px-2.5 py-2 text-right">Đã giữ/xuất</th>
+                <th className="px-2.5 py-2 text-right">Còn thiếu</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EFECE4]">
+              {order.lines.map((line) => {
+                const dem = line.demandKg ?? 0;
+                const rem = Math.max(0, line.remainingKg ?? 0);
+                const done = Math.max(0, Math.round((dem - rem) * 1000) / 1000);
+                const isSelectable = rem >= 0.001;
+                const isSelected = selected?.productId === line.productId;
+                return (
+                  <tr
+                    key={line.productId}
+                    onClick={() => {
+                      if (isSelectable) handleSelectProduct(line.productId);
+                    }}
+                    className={`${
+                      isSelectable ? "cursor-pointer hover:bg-emerald-50/50" : "bg-[#FBF9F5]/60"
+                    } ${isSelected ? "bg-emerald-50/80" : ""}`}
+                  >
+                    <td className="px-2.5 py-2 font-medium text-[#16261E]">
+                      {line.productName || line.productId}
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#576B60]">
+                      {line.demandKg != null ? line.demandKg.toLocaleString("vi-VN") : "—"}
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-mono tabular-nums text-[#166534]">
+                      {line.demandKg != null ? done.toLocaleString("vi-VN") : "—"}
+                    </td>
+                    <td className="px-2.5 py-2 text-right font-mono font-bold tabular-nums">
+                      {line.issue ? (
+                        <span className="text-amber-700">Chưa quy đổi</span>
+                      ) : rem >= 0.001 ? (
+                        <span className="text-amber-700">{rem.toLocaleString("vi-VN")} kg</span>
+                      ) : (
+                        <span className="text-[#166534]">Đủ</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {order.lines
         .filter((line) => line.issue)
         .map((line) => (
@@ -313,7 +387,7 @@ function OrderLines({
       {selected ? (
         <>
           <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#16261E]">Sản phẩm</span>
+            <span className="font-semibold text-[#16261E]">Sản phẩm đang chuẩn bị</span>
             <Select
               value={selected.productId}
               onChange={(event) => handleSelectProduct(event.target.value)}
@@ -321,7 +395,7 @@ function OrderLines({
             >
               {lines.map((line) => (
                 <option key={line.productId} value={line.productId}>
-                  {line.productName || line.productId}
+                  {line.productName || line.productId} — còn thiếu {(line.remainingKg ?? 0).toLocaleString("vi-VN")} / {(line.demandKg ?? 0).toLocaleString("vi-VN")} kg
                 </option>
               ))}
             </Select>
@@ -406,9 +480,21 @@ function OrderLines({
             </p>
           )}
           {currentPreview && fefoPreview.error && (
-            <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
-              {getApiErrorMessage(fefoPreview.error)}
-            </p>
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+              <span>{getApiErrorMessage(fefoPreview.error)}</span>
+              {onQuickInbound && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 gap-1 border-rose-200 bg-white px-2.5 text-[11px] text-rose-800 hover:bg-rose-100"
+                  onClick={onQuickInbound}
+                >
+                  <Plus size={12} />
+                  Nhập thêm hàng vào kho
+                </Button>
+              )}
+            </div>
           )}
           {currentPreview && fefoPreview.data && !fefoPreview.isFetching && !fefoPreview.error && (
             <div className="overflow-hidden rounded-xl border border-[#D8E6D9]">
@@ -432,7 +518,21 @@ function OrderLines({
                     ))}
                 </div>
               ) : (
-                <p className="px-3 py-2 text-xs text-amber-800">Kho chưa có lô khả dụng cho số lượng này.</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-amber-800">
+                  <span>Kho chưa có lô khả dụng cho số lượng này.</span>
+                  {onQuickInbound && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 gap-1 px-2.5 text-[11px]"
+                      onClick={onQuickInbound}
+                    >
+                      <Plus size={12} />
+                      Nhập thêm hàng vào kho
+                    </Button>
+                  )}
+                </div>
               )}
               <p className="border-t border-[#EFECE4] px-3 py-2 text-[10px] text-[#576B60]">
                 Khi xác nhận, hệ thống kiểm tra tồn và áp dụng FEFO lại.
