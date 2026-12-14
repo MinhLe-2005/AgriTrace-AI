@@ -183,7 +183,7 @@ export default function DistributorShipmentsPage() {
       return;
     }
 
-    const requestedShipmentCode = form.shipmentCode.trim().toUpperCase();
+    const requestedShipmentCode = (form.shipmentCode || "").trim().toUpperCase();
     const existingShipment = requestedShipmentCode
       ? shipments.find(
           (shipment) =>

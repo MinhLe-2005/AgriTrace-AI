@@ -205,7 +205,6 @@ export type DistributorShipment = {
 
 export type CreateShipmentInput = Pick<
   DistributorShipment,
-  | "shipmentCode"
   | "orderCodes"
   | "driverName"
   | "driverPhone"
@@ -221,6 +220,7 @@ export type CreateShipmentInput = Pick<
   | "dispatchTime"
   | "estimatedArrival"
 > & {
+  shipmentCode?: string;
   items?: CreateShipmentItemInput[];
 };
 
