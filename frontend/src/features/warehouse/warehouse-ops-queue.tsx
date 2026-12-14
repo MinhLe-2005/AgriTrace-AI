@@ -159,8 +159,8 @@ function prepStatusLabel(prepStatus: string, warehouses?: string | null) {
     case "HANDED_OVER":
       return {
         stage: 3,
-        shortLabel: "Đang chuyển đi",
-        text: `Đang chuyển đi${suffix}`,
+        shortLabel: "Đã bàn giao xe",
+        text: `Đã bàn giao xe${suffix}`,
         badgeCls: "border-emerald-200 bg-emerald-50 text-[#166534]",
         cls: "text-[#166534]",
       };
@@ -179,7 +179,7 @@ const FULFILLMENT_STEPS = [
   "Chờ chuẩn bị",
   "Đang chuẩn bị",
   "Đang đóng hàng",
-  "Đang chuyển đi",
+  "Đã bàn giao xe",
 ] as const;
 
 function inboundShipmentLabel(status?: string | null) {
@@ -641,7 +641,7 @@ export function WarehouseOpsQueue({
       }
       if (ok > 0) {
         const verb =
-          kind === "PREPARE" ? "chuẩn bị" : kind === "PACK" ? "đóng hàng" : "chuyển đi";
+          kind === "PREPARE" ? "chuẩn bị" : kind === "PACK" ? "đóng hàng" : "bàn giao xe";
         toast.success(`Đã ${verb} thành công ${ok}/${targets.length} đơn.`);
       }
       setSelectedOrderCodes([]);
@@ -914,7 +914,7 @@ export function WarehouseOpsQueue({
           { key: "NOT_PREPARED", label: "Chờ chuẩn bị", count: orderStageCounts.NOT_PREPARED },
           { key: "PREPARING", label: "Đang chuẩn bị", count: orderStageCounts.PREPARING },
           { key: "PACKING", label: "Đang đóng hàng", count: orderStageCounts.PACKING },
-          { key: "SHIPPING_OUT", label: "Đang chuyển đi", count: orderStageCounts.SHIPPING_OUT },
+          { key: "SHIPPING_OUT", label: "Đã bàn giao xe", count: orderStageCounts.SHIPPING_OUT },
         ];
 
         return (
@@ -1045,7 +1045,7 @@ export function WarehouseOpsQueue({
                       className="h-7 bg-sky-700 px-2.5 text-[11px] text-white hover:bg-sky-800"
                       onClick={() => void runBulkAction("SHIP")}
                     >
-                      Chuyển đi hàng loạt ({bulkShipCount})
+                      Bàn giao xe hàng loạt ({bulkShipCount})
                     </Button>
                   )}
                   <button
@@ -1344,7 +1344,7 @@ export function WarehouseOpsQueue({
                                   }
                                 }}
                               >
-                                {busyOrderCode === order.orderCode ? "Đang xử lý…" : "Chuyển đi"}
+                                {busyOrderCode === order.orderCode ? "Đang xử lý…" : "Bàn giao xe"}
                               </Button>
                             ) : order.hasReservationInThisWarehouse &&
                               order.activeReservationId &&
@@ -2457,7 +2457,7 @@ export function WarehouseOpsQueue({
                         }
                       }}
                     >
-                      Chuyển đi
+                      Bàn giao xe
                     </Button>
                   ) : detailOrder.hasReservationInThisWarehouse &&
                     detailOrder.activeReservationId &&
