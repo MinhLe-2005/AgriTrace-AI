@@ -22,4 +22,5 @@ public interface ProductRepository extends JpaRepository<Product, String> {
     List<Product> findByCategoryCodeAndActiveTrue(String categoryCode);
     List<Product> findByFeaturedTrueAndActiveTrue();
     Optional<Product> findByBatchCode(String batchCode);
+    Optional<Product> findByBatchCodeIgnoreCase(String batchCode);
 }

@@ -43,7 +43,7 @@ class DistributorShipmentServiceTest {
         orders = mock(OrderRepository.class);
         notifications = mock(DistributorNotificationService.class);
         warehouseOrders = mock(com.example.myfullstackapp.repository.WarehouseOrderQuery.class);
-        service = new DistributorShipmentService(shipments, trackingEvents, receipts, orders, mock(HarvestLotRepository.class), mock(ApplicationEventPublisher.class), notifications,
+        service = new DistributorShipmentService(shipments, trackingEvents, mock(DistributorShipmentChatService.class), receipts, orders, mock(HarvestLotRepository.class), mock(ApplicationEventPublisher.class), notifications,
                 warehouseOrders, mock(com.example.myfullstackapp.repository.WarehouseDocumentRepository.class),
                 mock(com.example.myfullstackapp.repository.WarehouseRepository.class),
                 mock(com.example.myfullstackapp.repository.WarehouseLotQuery.class),

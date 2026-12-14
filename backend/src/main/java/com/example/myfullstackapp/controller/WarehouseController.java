@@ -16,9 +16,14 @@ import com.example.myfullstackapp.repository.StockBalanceRepository;
 import com.example.myfullstackapp.repository.StockReservationRepository;
 import com.example.myfullstackapp.repository.TraceabilityRecordRepository;
 import com.example.myfullstackapp.repository.WarehouseDocumentRepository;
+import com.example.myfullstackapp.repository.WarehouseOrderQuery;
+import com.example.myfullstackapp.dto.distributor.OrderWarehousePreparation;
+import com.example.myfullstackapp.entity.Order;
+import com.example.myfullstackapp.entity.OrderItem;
 import com.example.myfullstackapp.service.FarmerBatchEventStream;
 import com.example.myfullstackapp.service.FarmerMediaStorageService;
 import com.example.myfullstackapp.service.WarehouseAccessService;
+import com.example.myfullstackapp.service.WarehouseSecurityAuditService;
 import com.example.myfullstackapp.service.WarehouseService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,6 +43,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -59,11 +66,15 @@ import java.util.stream.Collectors;
 @PreAuthorize("hasAnyRole('WAREHOUSE', 'ADMIN')")
 public class WarehouseController {
     private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final long MAX_EVIDENCE_BYTES = 5L * 1024 * 1024;
 
     private final WarehouseService warehouseService;
 
     @Autowired(required = false)
     private WarehouseAccessService accessService;
+
+    @Autowired(required = false)
+    private WarehouseSecurityAuditService securityAuditService;
 
     @Autowired(required = false)
     private StockBalanceRepository stockBalanceRepository;
@@ -94,6 +105,9 @@ public class WarehouseController {
 
     @Autowired(required = false)
     private OrderRepository orderRepository;
+
+    @Autowired(required = false)
+    private WarehouseOrderQuery warehouseOrderQuery;
 
     public record WarehouseDestination(
             UUID id,
@@ -141,6 +155,29 @@ public class WarehouseController {
             boolean handedOver,
             java.time.Instant estimatedArrival,
             java.time.Instant createdAt) {}
+
+    public record PendingOrderView(
+            Long id,
+            String orderCode,
+            String lotCode,
+            LocalDateTime createdAt,
+            String receiverName,
+            String receiverPhone,
+            String receiverAddress,
+            String productSummary,
+            int itemCount,
+            String deliverySlot,
+            Long total,
+            String status,
+            String preparationStatus,
+            String preparationWarehouses,
+            boolean hasReservationInThisWarehouse,
+            UUID activeReservationId,
+            String shipmentCode,
+            String shipmentStatus,
+            String shipmentDriverName,
+            String shipmentVehicleNumber,
+            Double shipmentTemperatureC) {}
 
     @GetMapping("/destinations")
     @PreAuthorize("hasAnyRole('FARMER', 'DISTRIBUTOR', 'WAREHOUSE', 'ADMIN')")
@@ -198,6 +235,10 @@ public class WarehouseController {
             @RequestParam("file") MultipartFile file,
             Authentication auth) {
         warehouseService.getById(id);
+        String validationError = validateEvidenceImage(file);
+        if (validationError != null) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(validationError));
+        }
         if (mediaStorageService == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(ApiResponse.error("Dịch vụ lưu trữ ảnh bằng chứng chưa sẵn sàng."));
@@ -212,6 +253,62 @@ public class WarehouseController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(ApiResponse.error("Không thể lưu ảnh bằng chứng: " + ex.getMessage()));
         }
+    }
+
+    private String validateEvidenceImage(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            return "Tệp ảnh bằng chứng không được để trống.";
+        }
+        if (file.getSize() > MAX_EVIDENCE_BYTES) {
+            return "Dung lượng ảnh bằng chứng tối đa là 5MB.";
+        }
+        byte[] header = new byte[12];
+        int bytesRead;
+        try (InputStream in = file.getInputStream()) {
+            bytesRead = in.readNBytes(header, 0, header.length);
+        } catch (IOException ex) {
+            return "Không thể đọc dữ liệu tệp ảnh bằng chứng.";
+        }
+        if (!hasValidImageMagicBytes(header, bytesRead)) {
+            return "Tệp tải lên không đúng định dạng ảnh hợp lệ (chỉ hỗ trợ JPEG, PNG, GIF hoặc WebP).";
+        }
+        return null;
+    }
+
+    private boolean hasValidImageMagicBytes(byte[] header, int len) {
+        // JPEG: FF D8 FF
+        if (len >= 3
+                && (header[0] & 0xFF) == 0xFF
+                && (header[1] & 0xFF) == 0xD8
+                && (header[2] & 0xFF) == 0xFF) {
+            return true;
+        }
+        // PNG: 89 50 4E 47
+        if (len >= 4
+                && (header[0] & 0xFF) == 0x89
+                && (header[1] & 0xFF) == 0x50
+                && (header[2] & 0xFF) == 0x4E
+                && (header[3] & 0xFF) == 0x47) {
+            return true;
+        }
+        // GIF: 47 49 46 38 (GIF8)
+        if (len >= 4
+                && (header[0] & 0xFF) == 0x47
+                && (header[1] & 0xFF) == 0x49
+                && (header[2] & 0xFF) == 0x46
+                && (header[3] & 0xFF) == 0x38) {
+            return true;
+        }
+        // WebP: 52 49 46 46 .... 57 45 42 50 (RIFF....WEBP)
+        return len >= 12
+                && (header[0] & 0xFF) == 0x52
+                && (header[1] & 0xFF) == 0x49
+                && (header[2] & 0xFF) == 0x46
+                && (header[3] & 0xFF) == 0x46
+                && (header[8] & 0xFF) == 0x57
+                && (header[9] & 0xFF) == 0x45
+                && (header[10] & 0xFF) == 0x42
+                && (header[11] & 0xFF) == 0x50;
     }
 
     @GetMapping("/{id}/pickup-shipments")
@@ -299,6 +396,124 @@ public class WarehouseController {
                         .limit(12)
                         .toList();
         return ApiResponse.ok("Pickup shipments retrieved", items);
+    }
+
+    @GetMapping("/{id}/pending-orders")
+    @Transactional(readOnly = true)
+    public ApiResponse<List<PendingOrderView>> listPendingOrders(@PathVariable UUID id) {
+        warehouseService.getById(id);
+        if (orderRepository == null) {
+            return ApiResponse.ok("Pending orders", List.of());
+        }
+        List<Order> openOrders =
+                orderRepository
+                        .findByStatusInOrderByCreatedAtDesc(
+                                List.of("PENDING", "CONFIRMED", "PAID", "PROCESSING", "SHIPPING"),
+                                org.springframework.data.domain.PageRequest.of(0, 50))
+                        .getContent();
+        if (openOrders.isEmpty()) {
+            return ApiResponse.ok("Pending orders retrieved", List.of());
+        }
+
+        List<String> orderCodes =
+                openOrders.stream()
+                        .map(Order::getOrderCode)
+                        .filter(c -> c != null && !c.isBlank())
+                        .toList();
+
+        Map<String, OrderWarehousePreparation> prepMap =
+                warehouseOrderQuery != null && !orderCodes.isEmpty()
+                        ? warehouseOrderQuery.preparation(orderCodes)
+                        : Map.of();
+
+        Map<Long, UUID> activeReservationByOrderId = new HashMap<>();
+        if (stockReservationRepository != null) {
+            for (var r :
+                    stockReservationRepository.findByWarehouseIdOrderByCreatedAtDesc(
+                            id, org.springframework.data.domain.PageRequest.of(0, 200))) {
+                if (r.getOrderId() != null
+                        && r.getStatus() == StockReservation.Status.ACTIVE
+                        && r.getExpiresAt() != null
+                        && r.getExpiresAt().isAfter(java.time.Instant.now())) {
+                    activeReservationByOrderId.putIfAbsent(r.getOrderId(), r.getId());
+                }
+            }
+        }
+
+        Map<String, Shipment> shipmentByOrderCode = new HashMap<>();
+        if (shipmentRepository != null) {
+            for (var s : shipmentRepository.findAllByOrderByCreatedAtDesc()) {
+                if ("CANCELLED".equalsIgnoreCase(s.getStatus())) continue;
+                if (s.getOrderCodes() != null && !s.getOrderCodes().isBlank()) {
+                    for (String part : s.getOrderCodes().split(",")) {
+                        String key = part.trim().toUpperCase(Locale.ROOT);
+                        if (!key.isEmpty()) {
+                            shipmentByOrderCode.putIfAbsent(key, s);
+                        }
+                    }
+                }
+            }
+        }
+
+        List<PendingOrderView> result =
+                openOrders.stream()
+                        .map(
+                                o -> {
+                                    String code = o.getOrderCode();
+                                    OrderWarehousePreparation prep =
+                                            code == null ? null : prepMap.get(code);
+                                    String prepStatus =
+                                            prep != null && prep.status() != null
+                                                    ? prep.status().name()
+                                                    : "NOT_PREPARED";
+                                    String prepWhNames =
+                                            prep != null && prep.warehouses() != null
+                                                    ? prep.warehouses().stream()
+                                                            .map(OrderWarehousePreparation.WarehouseRef::name)
+                                                            .filter(n -> n != null && !n.isBlank())
+                                                            .distinct()
+                                                            .collect(Collectors.joining(", "))
+                                                    : null;
+                                    UUID activeResId =
+                                            o.getId() == null
+                                                    ? null
+                                                    : activeReservationByOrderId.get(o.getId());
+                                    Shipment sh =
+                                            code == null
+                                                    ? null
+                                                    : shipmentByOrderCode.get(
+                                                            code.trim().toUpperCase(Locale.ROOT));
+                                    List<OrderItem> items = o.getItems() == null ? List.of() : o.getItems();
+                                    String productSummary =
+                                            items.stream()
+                                                    .map(OrderItem::getName)
+                                                    .filter(n -> n != null && !n.isBlank())
+                                                    .collect(Collectors.joining(", "));
+                                    return new PendingOrderView(
+                                            o.getId(),
+                                            code,
+                                            o.getLotCode(),
+                                            o.getCreatedAt(),
+                                            o.getReceiverName(),
+                                            o.getReceiverPhone(),
+                                            o.getReceiverAddress(),
+                                            productSummary,
+                                            items.size(),
+                                            o.getDeliverySlot(),
+                                            o.getTotal(),
+                                            o.getStatus(),
+                                            prepStatus,
+                                            prepWhNames,
+                                            activeResId != null,
+                                            activeResId,
+                                            sh != null ? sh.getShipmentCode() : o.getShipmentCode(),
+                                            sh != null ? sh.getStatus() : null,
+                                            sh != null ? sh.getDriverName() : o.getDriverName(),
+                                            sh != null ? sh.getVehicleNumber() : null,
+                                            sh != null ? sh.getTemperatureC() : null);
+                                })
+                        .toList();
+        return ApiResponse.ok("Pending orders retrieved", result);
     }
 
     @GetMapping("/{id}/defect-reports")
@@ -494,8 +709,16 @@ public class WarehouseController {
 
     @PostMapping
     public ResponseEntity<ApiResponse<WarehouseResponse>> create(
-            @Valid @RequestBody WarehouseCreateRequest request) {
+            @Valid @RequestBody WarehouseCreateRequest request, Authentication auth) {
         WarehouseResponse warehouse = warehouseService.create(request);
+        recordAudit(
+                warehouse != null ? warehouse.id() : null,
+                auth,
+                "WAREHOUSE_CREATE",
+                "Tạo kho mới: "
+                        + (warehouse != null && warehouse.name() != null
+                                ? warehouse.name()
+                                : request.name()));
         var location =
                 ServletUriComponentsBuilder.fromCurrentRequest()
                         .path("/{id}")
@@ -507,21 +730,48 @@ public class WarehouseController {
 
     @PutMapping("/{id}")
     public ApiResponse<WarehouseResponse> update(
-            @PathVariable UUID id, @Valid @RequestBody WarehouseUpdateRequest request) {
-        return ApiResponse.ok("Warehouse updated", warehouseService.update(id, request));
+            @PathVariable UUID id,
+            @Valid @RequestBody WarehouseUpdateRequest request,
+            Authentication auth) {
+        WarehouseResponse updated = warehouseService.update(id, request);
+        recordAudit(
+                id,
+                auth,
+                "WAREHOUSE_UPDATE",
+                "Cập nhật thông tin kho: "
+                        + (updated != null && updated.name() != null
+                                ? updated.name()
+                                : request.name()));
+        return ApiResponse.ok("Warehouse updated", updated);
     }
 
     @PutMapping("/{id}/status")
     public ApiResponse<WarehouseResponse> setActive(
-            @PathVariable UUID id, @Valid @RequestBody ActiveStatusRequest request) {
-        return ApiResponse.ok(
-                "Warehouse status updated", warehouseService.setActive(id, request.active()));
+            @PathVariable UUID id,
+            @Valid @RequestBody ActiveStatusRequest request,
+            Authentication auth) {
+        WarehouseResponse updated = warehouseService.setActive(id, request.active());
+        recordAudit(
+                id,
+                auth,
+                "WAREHOUSE_STATUS_CHANGE",
+                Boolean.TRUE.equals(request.active())
+                        ? "Kích hoạt lại kho"
+                        : "Tạm ngưng hoạt động kho");
+        return ApiResponse.ok("Warehouse status updated", updated);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deactivate(@PathVariable UUID id) {
+    public void deactivate(@PathVariable UUID id, Authentication auth) {
         warehouseService.setActive(id, false);
+        recordAudit(id, auth, "WAREHOUSE_STATUS_CHANGE", "Ngưng kích hoạt kho");
+    }
+
+    private void recordAudit(UUID warehouseId, Authentication auth, String action, String detail) {
+        if (securityAuditService == null) return;
+        String actor = auth != null ? auth.getName() : "system";
+        securityAuditService.recordCurrentRequest(warehouseId, actor, action, "ALLOW", detail);
     }
 
     @GetMapping("/{id}/capacity")

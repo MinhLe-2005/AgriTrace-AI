@@ -1116,7 +1116,7 @@ function ProductsContent() {
                     <div>
                       {/* Top Specimen Header Bar (Chuẩn phong cách Home) */}
                       <div className="px-3.5 py-2.5 bg-[#FBF9F5] border-b border-[#EFECE4] flex items-center justify-between gap-1 text-[10px] font-mono">
-                        <span className="font-bold text-[#166534] flex items-center gap-1 whitespace-nowrap truncate">
+                        <span className="font-bold text-[#166534] flex items-center gap-1 min-w-0">
                           <QrCode size={11} className="shrink-0" />
                           <span className="truncate">LÔ #{displayBatch}</span>
                         </span>
@@ -1185,9 +1185,9 @@ function ProductsContent() {
                         )}
 
                         {/* Harvest time tag */}
-                        <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#16261E]/85 backdrop-blur-md text-stone-100 text-[10px] font-mono pointer-events-none">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                          <span>{p.harvest || "Thu hoạch tươi theo đơn"}</span>
+                        <div className="absolute bottom-2.5 left-2.5 max-w-[65%] flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#16261E]/85 backdrop-blur-md text-stone-100 text-[10px] font-mono pointer-events-none">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                          <span className="truncate">{p.harvest || "Thu hoạch tươi theo đơn"}</span>
                         </div>
 
                         {/* Cold-Chain Temp tag */}
@@ -1206,7 +1206,7 @@ function ProductsContent() {
                               e.stopPropagation();
                               setSelectedFarmName(p.farm || p.origin);
                             }}
-                            className="flex items-center gap-1 text-[11px] text-stone-500 hover:text-[#166534] mb-1 transition-colors cursor-pointer text-left max-w-full"
+                            className="flex w-full min-w-0 items-center gap-1 text-[11px] text-stone-500 hover:text-[#166534] mb-1 transition-colors cursor-pointer text-left"
                             title="Xem hồ sơ & chứng nhận nhà vườn"
                           >
                             <MapPin size={12} className="text-[#166534] shrink-0" />
@@ -1220,32 +1220,32 @@ function ProductsContent() {
                         </div>
 
                         {/* Rating & Stock */}
-                        <div className="flex items-center justify-between text-xs">
-                          <div className="flex items-center gap-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1 min-w-0 shrink-0">
                             <Star
                               size={13}
-                              className={p.reviews > 0 ? "fill-amber-400 text-amber-400" : "text-stone-300"}
+                              className={p.reviews > 0 ? "fill-amber-400 text-amber-400 shrink-0" : "text-stone-300 shrink-0"}
                             />
                             {p.reviews > 0 ? (
                               <>
                                 <span className="font-bold text-[#16261E]">{p.rating}</span>
-                                <span className="text-stone-400">({p.reviews} đánh giá)</span>
+                                <span className="text-stone-400 whitespace-nowrap">({p.reviews} đánh giá)</span>
                               </>
                             ) : (
-                              <span className="text-stone-400">Chưa có đánh giá</span>
+                              <span className="text-stone-400 whitespace-nowrap">Chưa có đánh giá</span>
                             )}
                           </div>
 
                           {p.stockLeft <= 0 ? (
-                            <span className="font-mono text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                            <span className="font-mono text-[10px] text-rose-700 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200 whitespace-nowrap shrink-0">
                               HẾT HÀNG (0)
                             </span>
                           ) : p.stockSource === "FARM" ? (
-                            <span className="font-mono text-[10px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                            <span className="font-mono text-[10px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded border border-amber-200 truncate max-w-[54%] whitespace-nowrap">
                               TẠI VƯỜN: {p.stockLeft} {p.unit || "KG"}
                             </span>
                           ) : (
-                            <span className="font-mono text-[10px] text-[#166534] font-bold bg-emerald-50/80 px-2 py-0.5 rounded border border-emerald-200">
+                            <span className="font-mono text-[10px] text-[#166534] font-bold bg-emerald-50/80 px-2 py-0.5 rounded border border-emerald-200 truncate max-w-[54%] whitespace-nowrap">
                               KHO LẠNH: {p.stockLeft} {p.unit || "KG"}
                             </span>
                           )}
@@ -1274,12 +1274,15 @@ function ProductsContent() {
                                 e.stopPropagation();
                                 setShowPromoInfoModal(true);
                               }}
-                              className="flex items-center gap-1 text-[11px] font-semibold text-[#A3630A] hover:underline cursor-pointer text-left"
-                              title="Bấm để xem lịch biểu trợ giá mùa vụ"
+                              className="flex w-full min-w-0 items-center gap-1 text-[11px] font-semibold text-[#A3630A] hover:underline cursor-pointer text-left"
+                              title={`${(p as { campaignTitle?: string }).campaignTitle || "Vụ mùa chính vụ"} · Giảm ${(p.oldPrice - p.price).toLocaleString("vi-VN")} đ (Bấm để xem lịch biểu trợ giá mùa vụ)`}
                             >
                               <Flame size={11} className="fill-amber-500 text-amber-500 shrink-0" />
-                              <span className="truncate">
-                                🌾 {(p as { campaignTitle?: string }).campaignTitle || "Vụ mùa chính vụ"} · Giảm {(p.oldPrice - p.price).toLocaleString("vi-VN")} đ
+                              <span className="truncate min-w-0 flex-1">
+                                🌾 {(p as { campaignTitle?: string }).campaignTitle || "Vụ mùa chính vụ"}
+                              </span>
+                              <span className="shrink-0 whitespace-nowrap font-bold">
+                                · Giảm {(p.oldPrice - p.price).toLocaleString("vi-VN")} đ
                               </span>
                             </button>
                           )}
@@ -2001,11 +2004,15 @@ function ProductsContent() {
             {/* Modal Actions Footer */}
             <div className="p-4 sm:p-5 border-t border-gray-100 bg-gray-50/90 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
               <Link
-                href={`/traceability?batch=${selectedProduct.batchCode}`}
+                href={
+                  selectedProduct.batchCode
+                    ? `/traceability?batch=${encodeURIComponent(selectedProduct.batchCode)}`
+                    : "/traceability"
+                }
                 className="px-4 py-2.5 rounded-xl border border-gray-300 hover:border-emerald-600 bg-white hover:bg-emerald-50 text-gray-800 text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-2xs"
               >
                 <QrCode size={15} className="text-emerald-700" />
-                <span>Xem nhật ký QR lô #{selectedProduct.batchCode}</span>
+                <span>Xem hồ sơ nguồn gốc (QR)</span>
               </Link>
 
               <div className="flex items-center gap-2.5">

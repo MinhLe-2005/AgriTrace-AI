@@ -58,6 +58,7 @@ class DistributorShipmentWarehouseLinkTest {
         service = new DistributorShipmentService(
                 shipments,
                 trackingEvents,
+                mock(DistributorShipmentChatService.class),
                 receipts,
                 orders,
                 mock(HarvestLotRepository.class),

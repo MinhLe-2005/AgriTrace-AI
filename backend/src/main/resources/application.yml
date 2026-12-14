@@ -99,3 +99,6 @@ springdoc:
     path: /api-docs
   swagger-ui:
     path: /swagger-ui.html
+warehouse:
+  security:
+    maker-checker-enabled: ${WAREHOUSE_MAKER_CHECKER_ENABLED:false}

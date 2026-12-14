@@ -73,6 +73,36 @@ export interface PickupShipment {
   createdAt?: string | null;
 }
 
+export interface PendingWarehouseOrder {
+  id: number;
+  orderCode: string;
+  lotCode?: string | null;
+  createdAt?: string | null;
+  receiverName: string;
+  receiverPhone?: string | null;
+  receiverAddress: string;
+  productSummary: string;
+  itemCount: number;
+  deliverySlot?: string | null;
+  total: number;
+  status: string;
+  preparationStatus:
+    | "NOT_PREPARED"
+    | "RESERVED"
+    | "PARTIALLY_DISPATCHED"
+    | "DISPATCHED"
+    | "HANDED_OVER"
+    | string;
+  preparationWarehouses?: string | null;
+  hasReservationInThisWarehouse: boolean;
+  activeReservationId?: string | null;
+  shipmentCode?: string | null;
+  shipmentStatus?: string | null;
+  shipmentDriverName?: string | null;
+  shipmentVehicleNumber?: string | null;
+  shipmentTemperatureC?: number | null;
+}
+
 export interface RejectOrderResult {
   orderId: number;
   orderCode: string;
@@ -284,8 +314,13 @@ export interface LotSummary {
   transportStatus?: string;
   targetWarehouseId?: string | null;
   targetWarehouseName?: string | null;
+  farmName?: string | null;
   shipmentCode?: string;
   shipmentStatus?: "IN_TRANSIT" | "DELIVERED";
+  shipmentDriverName?: string | null;
+  shipmentVehicleNumber?: string | null;
+  shipmentTemperatureC?: number | null;
+  shipmentDestination?: string | null;
 }
 export interface Balance {
   id: string;
@@ -345,6 +380,19 @@ export interface WarehouseStaffAssignment {
 export interface WarehouseStaffAssignmentInput {
   userId: string;
   accessRole: WarehouseAccessRole;
+}
+
+export interface SecurityAuditLog {
+  id: string;
+  warehouseId?: string | null;
+  actor: string;
+  action: string;
+  outcome: "ALLOW" | "DENY" | string;
+  httpMethod?: string | null;
+  requestUri?: string | null;
+  clientIp?: string | null;
+  detail?: string | null;
+  createdAt: string;
 }
 export interface DocumentLine {
   id?: string;

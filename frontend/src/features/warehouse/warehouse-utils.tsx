@@ -18,35 +18,35 @@ export const DOC_TYPE_LABELS: Record<DocumentType, string> = {
 export const MOVEMENT_LABELS: Record<string, { label: string; cls: string }> = {
   INBOUND: {
     label: "Nhập kho",
-    cls: "border-emerald-300 bg-emerald-50 text-emerald-900",
+    cls: "border-emerald-200 bg-emerald-50 text-emerald-900",
   },
   OUTBOUND: {
     label: "Xuất kho",
-    cls: "border-sky-300 bg-sky-50 text-sky-900",
+    cls: "border-sky-200 bg-sky-50 text-sky-900",
   },
   TRANSFER_IN: {
     label: "Nhận chuyển kho",
-    cls: "border-teal-300 bg-teal-50 text-teal-900",
+    cls: "border-teal-200 bg-teal-50 text-teal-900",
   },
   TRANSFER_OUT: {
     label: "Xuất chuyển kho",
-    cls: "border-indigo-300 bg-indigo-50 text-indigo-900",
+    cls: "border-indigo-200 bg-indigo-50 text-indigo-900",
   },
   COUNT: {
     label: "Kiểm kê",
-    cls: "border-amber-300 bg-amber-50 text-amber-900",
+    cls: "border-amber-200 bg-amber-50 text-amber-900",
   },
   ADJUSTMENT: {
     label: "Điều chỉnh",
-    cls: "border-orange-300 bg-orange-50 text-orange-900",
+    cls: "border-orange-200 bg-orange-50 text-orange-900",
   },
   RETURN_IN: {
     label: "Hoàn nhập KCS",
-    cls: "border-amber-300 bg-amber-50 text-amber-950",
+    cls: "border-amber-200 bg-amber-50 text-amber-950",
   },
   DISPOSAL: {
     label: "Xuất hủy",
-    cls: "border-rose-300 bg-rose-50 text-rose-900",
+    cls: "border-rose-200 bg-rose-50 text-rose-900",
   },
 };
 
@@ -56,8 +56,8 @@ export const ALERT_TYPE_LABELS: Record<string, string> = {
   QUALITY_HOLD: "Chất lượng",
   LEDGER_MISMATCH: "Lệch sổ cái",
   STALE_DRAFT: "Phiếu nháp treo",
-  LOGISTICS_DISCREPANCY: "Lệch chứng từ vận chuyển",
-  SHORTAGE_ALERT: "Thiếu hàng nhập kho",
+  LOGISTICS_DISCREPANCY: "Lệch vận chuyển",
+  SHORTAGE_ALERT: "Thiếu hàng nhập",
   STALE_RESERVATION: "Giữ hàng treo",
   LOW_STOCK: "Tồn thấp",
   SENSOR_OFFLINE: "Mất tín hiệu",
@@ -66,8 +66,8 @@ export const ALERT_TYPE_LABELS: Record<string, string> = {
   HUMIDITY_HIGH: "Độ ẩm cao",
   HUMIDITY_LOW: "Độ ẩm thấp",
   NEAR_EXPIRY_HIGH_STOCK: "Gần hạn, tồn lớn",
-  SHELF_LIFE_LOW_HIGH_STOCK: "Hạn dùng còn ít, tồn lớn",
-  SHELF_LIFE_DATA_MISSING: "Thiếu dữ liệu ngày thu hoạch",
+  SHELF_LIFE_LOW_HIGH_STOCK: "Hạn ngắn, tồn lớn",
+  SHELF_LIFE_DATA_MISSING: "Thiếu ngày thu hoạch",
 };
 
 export const STATUS_NAMES: Record<string, string> = {
@@ -102,20 +102,20 @@ export const ORDER_STATUS_LABELS: Record<string, string> = {
 };
 
 const STATUS_TONES: Record<string, string> = {
-  DRAFT: "border-amber-300 bg-amber-50 text-amber-900",
-  CONFIRMED: "border-emerald-300 bg-emerald-50 text-emerald-900",
-  CANCELLED: "border-rose-300 bg-rose-50 text-rose-900",
-  HANDED_OVER: "border-teal-300 bg-teal-50 text-teal-900",
-  PARTIALLY_CONSUMED: "border-amber-300 bg-amber-50 text-amber-900",
-  IN_TRANSIT: "border-sky-300 bg-sky-50 text-sky-900",
-  RECEIVED: "border-emerald-400 bg-emerald-100 text-emerald-950",
-  ACTIVE: "border-emerald-300 bg-emerald-50 text-emerald-900",
-  EXPIRED: "border-rose-300 bg-rose-50 text-rose-900",
-  CONSUMED: "border-teal-300 bg-teal-50 text-teal-900",
-  RELEASED: "border-slate-300 bg-slate-100 text-slate-700",
-  OPEN: "border-rose-300 bg-rose-50 text-rose-900",
-  ACKNOWLEDGED: "border-amber-300 bg-amber-50 text-amber-900",
-  RESOLVED: "border-emerald-300 bg-emerald-50 text-emerald-900",
+  DRAFT: "border-amber-200 bg-amber-50 text-amber-900",
+  CONFIRMED: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  CANCELLED: "border-rose-200 bg-rose-50 text-rose-900",
+  HANDED_OVER: "border-teal-200 bg-teal-50 text-teal-900",
+  PARTIALLY_CONSUMED: "border-amber-200 bg-amber-50 text-amber-900",
+  IN_TRANSIT: "border-sky-200 bg-sky-50 text-sky-900",
+  RECEIVED: "border-emerald-300 bg-emerald-100 text-emerald-950",
+  ACTIVE: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  EXPIRED: "border-rose-200 bg-rose-50 text-rose-900",
+  CONSUMED: "border-teal-200 bg-teal-50 text-teal-900",
+  RELEASED: "border-[#D8D1C4] bg-[#F4F1EA] text-[#576B60]",
+  OPEN: "border-rose-200 bg-rose-50 text-rose-900",
+  ACKNOWLEDGED: "border-amber-200 bg-amber-50 text-amber-900",
+  RESOLVED: "border-emerald-200 bg-emerald-50 text-emerald-900",
 };
 
 export const roundKg = (value: number) => Math.round(value * 1000) / 1000;
@@ -204,7 +204,7 @@ export function WarehouseTable({
     <div className="overflow-hidden rounded-2xl border border-[#E4DFD5] bg-white shadow-2xs">
       <div className="max-h-[65vh] overflow-auto">
         <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
-          <thead className="sticky top-0 z-10 border-b border-[#E4DFD5] bg-[#F6F3EC] text-xs font-semibold text-[#45564D]">
+          <thead className="sticky top-0 z-10 border-b border-[#E4DFD5] bg-[#F4F1EA] text-[11px] font-semibold uppercase tracking-wide text-[#576B60]">
             <tr>
               {head.map((h, idx) => {
                 const sortKey = sortKeys[idx];
@@ -239,14 +239,14 @@ export function WarehouseTable({
               })}
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#EFECE4] [&_td]:px-3.5 [&_td]:py-2.5 [&_tr]:transition-colors [&_tr:hover]:bg-emerald-50/35">
+          <tbody className="divide-y divide-[#EFECE4] text-[#16261E] [&_td]:px-3.5 [&_td]:py-2.5 [&_tr]:transition-colors [&_tr:hover]:bg-[#FBF9F5]">
             {empty ? (
               <tr>
                 <td
                   colSpan={head.length}
                   className="py-8 text-center text-sm text-[#576B60]"
                 >
-                  Chưa có dữ liệu phù hợp.
+                  Chưa có dữ liệu.
                 </td>
               </tr>
             ) : (

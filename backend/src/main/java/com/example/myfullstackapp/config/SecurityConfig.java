@@ -4,6 +4,7 @@ import com.example.myfullstackapp.security.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -34,6 +35,7 @@ public class SecurityConfig {
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
     private final AppProperties properties;
+    private final Environment environment;
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -54,8 +56,6 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/payment/payos/check-status/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/knowledge/search").permitAll()
                         .requestMatchers("/api/v1/campaigns/**", "/api/v1/blog-posts/**", "/api/v1/vouchers/**", "/api/v1/contact/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/rag/stats", "/api/v1/rag/pending-embeddings").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/rag/search", "/api/v1/rag/embeddings").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/categories/**", "/api/v1/products/**", "/api/v1/traceability/**", "/api/v1/orders/**", "/api/v1/reviews/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/orders/**", "/api/v1/farmer/**", "/api/v1/products/**", "/api/v1/reviews/**").permitAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/**", "/api/v1/farmer/**").permitAll()
@@ -88,13 +88,21 @@ public class SecurityConfig {
     CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
         List<String> originPatterns = new java.util.ArrayList<>(
-                Arrays.stream(properties.getCors().getAllowedOrigins().split(",")).map(String::trim).toList()
+                Arrays.stream(properties.getCors().getAllowedOrigins().split(","))
+                        .map(String::trim)
+                        .filter(origin -> !origin.isEmpty())
+                        .toList()
         );
-        originPatterns.add("http://192.168.*:*");
-        originPatterns.add("http://10.*:*");
-        originPatterns.add("http://172.*:*");
-        originPatterns.add("https://*.lhr.life");
-        originPatterns.add("https://*.trycloudflare.com");
+        boolean isDevProfile = environment != null
+                && Arrays.stream(environment.getActiveProfiles())
+                        .anyMatch(profile -> "dev".equalsIgnoreCase(profile));
+        if (isDevProfile) {
+            originPatterns.add("http://192.168.*:*");
+            originPatterns.add("http://10.*:*");
+            originPatterns.add("http://172.*:*");
+            originPatterns.add("https://*.lhr.life");
+            originPatterns.add("https://*.trycloudflare.com");
+        }
         configuration.setAllowedOriginPatterns(originPatterns);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type"));

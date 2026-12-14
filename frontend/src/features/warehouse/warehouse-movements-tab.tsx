@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Search } from "lucide-react";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +30,13 @@ interface Props {
 }
 
 type DirectionFilter = "ALL" | "IN" | "OUT" | "OTHER";
+
+const DIRECTION_FILTERS: readonly [DirectionFilter, string][] = [
+  ["ALL", "Tất cả"],
+  ["IN", "Nhập (+)"],
+  ["OUT", "Xuất (-)"],
+  ["OTHER", "Kiểm kê / Điều chỉnh"],
+];
 
 export function WarehouseMovementsTab({
   warehouseName,
@@ -120,33 +127,32 @@ export function WarehouseMovementsTab({
   }
 
   return (
-    <>
+    <div className="space-y-3.5">
       <WarehouseErrorNotice error={error} />
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
-        <label className="block min-w-[240px] max-w-md flex-1 space-y-1 text-xs font-medium text-[#576B60]">
-          <span>Tìm nhật ký theo lô, vị trí hoặc người thực hiện</span>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-3 shadow-2xs">
+        <div className="relative min-w-[240px] max-w-sm flex-1">
+          <Search
+            size={14}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#576B60]"
+          />
           <Input
+            aria-label="Tìm nhật ký kho"
             value={search}
             maxLength={120}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Mã lô, sản phẩm, vị trí, người thao tác…"
+            placeholder="Tìm mã lô, sản phẩm, vị trí, người thao tác…"
+            className="h-8 pl-8 text-xs"
           />
-        </label>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ["ALL", "Tất cả"],
-              ["IN", "Nhập / Tăng (+)"],
-              ["OUT", "Xuất / Giảm (-)"],
-              ["OTHER", "Kiểm kê / Điều chỉnh"],
-            ] as const
-          ).map(([key, label]) => (
+          {DIRECTION_FILTERS.map(([key, label]) => (
             <button
               key={key}
               type="button"
               onClick={() => setDirectionFilter(key)}
               className={
-                "rounded-full border px-3 py-1.5 text-xs font-semibold transition " +
+                "rounded-full border px-3 py-1 text-xs font-semibold transition " +
                 (directionFilter === key
                   ? "border-[#166534] bg-[#166534] text-white shadow-2xs"
                   : "border-[#E4DFD5] bg-[#FBF9F5] text-[#45564D] hover:bg-[#F4F1EA]")
@@ -161,9 +167,9 @@ export function WarehouseMovementsTab({
             variant="secondary"
             disabled={!filteredMovements.length}
             onClick={handleExportCsv}
-            className="ml-1 whitespace-nowrap"
+            className="ml-1 h-8 whitespace-nowrap px-3 text-xs"
           >
-            <Download size={14} />
+            <Download size={13} aria-hidden="true" />
             Xuất CSV
           </Button>
         </div>
@@ -184,51 +190,56 @@ export function WarehouseMovementsTab({
         onSort={toggleSort}
         empty={!filteredMovements.length}
       >
-        {filteredMovements.map((m) => (
-          <tr key={m.id}>
-            <td className="font-mono text-xs">{formatTime(m.occurredAt)}</td>
-            <td>
-              <span className="font-mono font-medium">
-                {getLotMeta(m.lotId)?.lotCode ?? m.lotId.slice(0, 8)}
-              </span>{" "}
-              / {locationLabel(m.locationId)}
-              {(getLotMeta(m.lotId)?.productName || getLotMeta(m.lotId)?.productId) && (
-                <span className="block text-[11px] text-slate-500">
-                  {getLotMeta(m.lotId)?.productName || getLotMeta(m.lotId)?.productId}
+        {filteredMovements.map((m) => {
+          const meta = getLotMeta(m.lotId);
+          return (
+            <tr key={m.id}>
+              <td className="whitespace-nowrap font-mono text-xs text-[#576B60]">
+                {formatTime(m.occurredAt)}
+              </td>
+              <td className="text-[#16261E]">
+                <span className="font-mono font-semibold">
+                  {meta?.lotCode ?? m.lotId.slice(0, 8)}
+                </span>{" "}
+                <span className="text-[#576B60]">/ {locationLabel(m.locationId)}</span>
+                {(meta?.productName || meta?.productId) && (
+                  <span className="block text-[11px] text-[#576B60]">
+                    {meta.productName || meta.productId}
+                  </span>
+                )}
+              </td>
+              <td>
+                <span
+                  className={
+                    "inline-flex whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
+                    (MOVEMENT_LABELS[m.type]?.cls ??
+                      "border-[#E4DFD5] bg-[#F4F1EA] text-[#45564D]")
+                  }
+                >
+                  {MOVEMENT_LABELS[m.type]?.label ?? m.type}
                 </span>
-              )}
-            </td>
-            <td>
-              <span
+              </td>
+              <td
                 className={
-                  "inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
-                  (MOVEMENT_LABELS[m.type]?.cls ??
-                    "border-[#E4DFD5] bg-[#F4F1EA] text-[#45564D]")
+                  "text-right font-mono font-semibold tabular-nums " +
+                  (m.deltaKg > 0
+                    ? "text-[#166534]"
+                    : m.deltaKg < 0
+                      ? "text-rose-700"
+                      : "text-[#576B60]")
                 }
               >
-                {MOVEMENT_LABELS[m.type]?.label ?? m.type}
-              </span>
-            </td>
-            <td
-              className={
-                "text-right font-mono font-semibold tabular-nums " +
-                (m.deltaKg > 0
-                  ? "text-emerald-700"
-                  : m.deltaKg < 0
-                    ? "text-rose-700"
-                    : "text-slate-600")
-              }
-            >
-              {m.deltaKg > 0 ? "+" : ""}
-              {quantity(m.deltaKg)}
-            </td>
-            <td className="text-right font-mono tabular-nums">
-              {quantity(m.balanceAfterKg)}
-            </td>
-            <td>{m.actor}</td>
-          </tr>
-        ))}
+                {m.deltaKg > 0 ? "+" : ""}
+                {quantity(m.deltaKg)}
+              </td>
+              <td className="text-right font-mono tabular-nums text-[#16261E]">
+                {quantity(m.balanceAfterKg)}
+              </td>
+              <td className="text-[#45564D]">{m.actor}</td>
+            </tr>
+          );
+        })}
       </WarehouseTable>
-    </>
+    </div>
   );
 }

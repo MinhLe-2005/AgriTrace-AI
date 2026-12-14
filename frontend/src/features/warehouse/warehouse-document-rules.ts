@@ -88,14 +88,12 @@ export function documentLineError(
     if (issueErr) return issueErr;
     if (type === "TRANSFER") {
       if (!targetWarehouseId) return "Vui lòng chọn kho nhận.";
+      const sameWarehouse = warehouseId === targetWarehouseId;
       for (const [index, line] of lines.entries()) {
-        if (!line.targetLocationId) {
+        if (sameWarehouse && !line.targetLocationId) {
           return `Dòng ${index + 1}: vui lòng chọn vị trí nhận ở kho đích.`;
         }
-        if (
-          warehouseId === targetWarehouseId &&
-          line.locationId === line.targetLocationId
-        ) {
+        if (sameWarehouse && line.locationId === line.targetLocationId) {
           return `Dòng ${index + 1}: vị trí nguồn và vị trí đích không được trùng nhau.`;
         }
       }

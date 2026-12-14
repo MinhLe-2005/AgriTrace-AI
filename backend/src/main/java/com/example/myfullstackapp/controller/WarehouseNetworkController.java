@@ -54,7 +54,10 @@ public class WarehouseNetworkController {
     }
 
     @GetMapping("/managers")
-    public ApiResponse<List<ManagerOption>> managers() {
+    public ApiResponse<List<ManagerOption>> managers(Authentication auth) {
+        if (accessService != null) {
+            accessService.assertCanManageAnyWarehouse(auth);
+        }
         return ApiResponse.ok(
                 "Eligible warehouse managers retrieved", networkService.listEligibleManagers());
     }

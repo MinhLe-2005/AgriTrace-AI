@@ -63,7 +63,6 @@ import { WarehouseAlertsTab } from "./warehouse-alerts-tab";
 import { WarehouseMovementsTab } from "./warehouse-movements-tab";
 import { WarehouseVoucherPrintModal } from "./warehouse-voucher-print";
 import { WarehouseOpsQueue } from "./warehouse-ops-queue";
-import { WarehouseAccessPanel } from "./warehouse-access-panel";
 import type {
   DocumentType,
   WarehouseDocument,
@@ -157,11 +156,18 @@ export function WarehouseManager() {
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [action, setAction] = useState<Action | null>(null);
   const [reserving, setReserving] = useState(false);
+  const [reservingOrderCode, setReservingOrderCode] = useState("");
   const [documentType, setDocumentType] = useState<DocumentType | null>(null);
   const [preselectedLine, setPreselectedLine] = useState<{
     lotId: string;
     locationId: string;
   } | null>(null);
+  const [preselectedTargetWarehouseId, setPreselectedTargetWarehouseId] =
+    useState("");
+  const [editingDocument, setEditingDocument] =
+    useState<WarehouseDocument | null>(null);
+  const [inboundCompletedDoc, setInboundCompletedDoc] =
+    useState<WarehouseDocument | null>(null);
   const [stockFilterMode, setStockFilterMode] = useState<StockFilterMode>("ALL");
   const [printingDoc, setPrintingDoc] = useState<WarehouseDocument | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
@@ -252,16 +258,21 @@ export function WarehouseManager() {
     enabled: authorized,
     retry: false,
   });
+  const destinations = useQuery({
+    queryKey: ["warehouse", "destinations"],
+    queryFn: service.destinations,
+    enabled: authorized,
+    retry: false,
+  });
   const myAccess = useQuery({
     queryKey: ["warehouse", "my-access"],
     queryFn: service.myAccess,
     enabled: authorized,
     retry: false,
   });
+  const isSystemAdmin = myAccess.data?.scopeMode === "ADMIN";
   const isNetworkAdmin =
-    !myAccess.data ||
-    myAccess.data.scopeMode === "ADMIN" ||
-    myAccess.data.scopeMode === "NETWORK_FALLBACK";
+    isSystemAdmin || myAccess.data?.scopeMode === "NETWORK_FALLBACK";
   const currentGrant = myAccess.data?.grants.find((g) => g.warehouseId === id);
   const currentAccessRole = isNetworkAdmin
     ? "MANAGER"
@@ -270,11 +281,8 @@ export function WarehouseManager() {
     isNetworkAdmin ||
     currentAccessRole === "MANAGER" ||
     currentAccessRole === "OPERATOR";
-  const canManageWarehouse =
-    isNetworkAdmin || currentAccessRole === "MANAGER";
-  const canCreateWarehouse = myAccess.data
-    ? myAccess.data.canCreateWarehouse
-    : true;
+  const canManageWarehouse = isSystemAdmin;
+  const canCreateWarehouse = isSystemAdmin && Boolean(myAccess.data?.canCreateWarehouse);
   useEffect(() => {
     if (!urlReady || id || !warehouses.data?.length) return;
     const matched = warehouses.data.find((w) => w.id === requestedWarehouseId);
@@ -397,6 +405,14 @@ export function WarehouseManager() {
     enabled: enabled && tab === "Tổng quan",
     retry: false,
   });
+  const pendingOrders = useQuery({
+    queryKey: ["warehouse", id, "pending-orders"],
+    queryFn: () => service.pendingOrders(id),
+    enabled:
+      enabled &&
+      (tab === "Tổng quan" || (tab === "Chứng từ & FEFO" && docView === "fefo")),
+    retry: false,
+  });
   const [rejectOrderTarget, setRejectOrderTarget] = useState<{
     reservationId: string;
     orderLabel: string;
@@ -411,7 +427,7 @@ export function WarehouseManager() {
   const managers = useQuery({
     queryKey: ["warehouse", "managers"],
     queryFn: service.managers,
-    enabled: authorized,
+    enabled: authorized && isSystemAdmin,
     retry: false,
   });
   const heatmapSummary = useQuery({
@@ -501,21 +517,31 @@ export function WarehouseManager() {
       enabled &&
       (confirmation?.type === "INBOUND" ||
         detail?.type === "INBOUND" ||
-        printingDoc?.type === "INBOUND"),
+        printingDoc?.type === "INBOUND" ||
+        inboundCompletedDoc?.type === "INBOUND"),
     retry: false,
   });
   const inspectedIds = [...new Set((tab === "Tồn kho & Kiểm định" ? inspections.data : [])?.map((i) => i.balanceId))];
-  const selectedDocument = confirmation ?? detail ?? printingDoc;
+  const selectedDocument =
+    confirmation ?? detail ?? printingDoc ?? inboundCompletedDoc;
+  const warehouseById = useMemo(
+    () => new Map((warehouses.data ?? []).map((w) => [w.id, w])),
+    [warehouses.data]
+  );
   const targetTransferWarehouseId =
     selectedDocument?.type === "TRANSFER" &&
     selectedDocument.targetWarehouseId &&
     selectedDocument.targetWarehouseId !== id
       ? selectedDocument.targetWarehouseId
       : "";
+  const canReadTargetTransferLocations =
+    !!targetTransferWarehouseId &&
+    (isNetworkAdmin || warehouseById.has(targetTransferWarehouseId)) &&
+    !!selectedDocument?.lines.some((l) => !!l.targetLocationId);
   const targetTransferLocations = useQuery({
     queryKey: ["warehouse", targetTransferWarehouseId, "locations"],
     queryFn: () => service.locations(targetTransferWarehouseId),
-    enabled: !!targetTransferWarehouseId,
+    enabled: canReadTargetTransferLocations,
     retry: false,
   });
   const visibleLots = [
@@ -556,20 +582,16 @@ export function WarehouseManager() {
     return date(new Date(Date.now() + warnDays * 86400000));
   }, [rules.data?.expiryWarningDays]);
 
-  const warehouseById = useMemo(
-    () => new Map((warehouses.data ?? []).map((w) => [w.id, w])),
-    [warehouses.data]
-  );
-  const warehouseNamesById = useMemo(
-    () =>
-      new Map(
-        (warehouses.data ?? []).map((w) => [
-          w.id,
-          w.code ? `[${w.code}] ${w.name}` : w.name,
-        ])
-      ),
-    [warehouses.data]
-  );
+  const warehouseNamesById = useMemo(() => {
+    const map = new Map<string, string>();
+    (destinations.data ?? []).forEach((w) =>
+      map.set(w.id, w.code ? `[${w.code}] ${w.name}` : w.name)
+    );
+    (warehouses.data ?? []).forEach((w) =>
+      map.set(w.id, w.code ? `[${w.code}] ${w.name}` : w.name)
+    );
+    return map;
+  }, [destinations.data, warehouses.data]);
   const warehouse = useMemo(
     () => warehouses.data?.find((w) => w.id === id),
     [warehouses.data, id]
@@ -624,6 +646,16 @@ export function WarehouseManager() {
       setBusy(false);
     }
   }
+  function openNewDocument(
+    docType: DocumentType,
+    line: { lotId: string; locationId: string } | null = null,
+    targetWarehouseId = ""
+  ) {
+    setEditingDocument(null);
+    setPreselectedLine(line);
+    setPreselectedTargetWarehouseId(targetWarehouseId);
+    setDocumentType(docType);
+  }
   const capacityFields = (w?: Warehouse | StorageLocation): Field[] => [
     {
       name: "capacityTons",
@@ -666,15 +698,15 @@ export function WarehouseManager() {
       fields: [
         {
           name: "code",
-          label: "Mã kho (VD: KHO-DONG, KHO-HCM01)",
+          label: "Mã kho",
           value: w?.code ?? "",
-          placeholder: "Chỉ chữ, số, dấu - hoặc _",
+          placeholder: "VD: KHO-HCM01",
           optional: true,
         },
         { name: "name", label: "Tên kho", value: w?.name },
         {
           name: "region",
-          label: "Khu vực / Miền",
+          label: "Khu vực",
           value: w?.region ?? "MIEN_NAM",
           options: REGION_OPTIONS,
           optional: true,
@@ -683,7 +715,7 @@ export function WarehouseManager() {
           name: "province",
           label: "Tỉnh / Thành phố",
           value: w?.province ?? "",
-          placeholder: "VD: TP. Hồ Chí Minh, Lâm Đồng, Hà Nội",
+          placeholder: "VD: TP. Hồ Chí Minh, Lâm Đồng",
           optional: true,
         },
         {
@@ -692,17 +724,17 @@ export function WarehouseManager() {
           value: w?.warehouseType ?? "COLD_HUB",
           options: WAREHOUSE_TYPE_OPTIONS,
         },
-        { name: "location", label: "Địa chỉ cụ thể", value: w?.location },
+        { name: "location", label: "Địa chỉ", value: w?.location },
         {
           name: "contactPhone",
-          label: "Số điện thoại liên hệ kho",
+          label: "Điện thoại liên hệ",
           value: w?.contactPhone ?? "",
           placeholder: "VD: 0901234567",
           optional: true,
         },
         {
           name: "managerId",
-          label: "Thủ kho / Quản lý phụ trách",
+          label: "Người phụ trách",
           value: w?.managerId ?? "",
           options: managerOptions,
           optional: true,
@@ -730,18 +762,19 @@ export function WarehouseManager() {
   }
   function editZone(z?: WarehouseZone) {
     setAction({
-      title: z ? `Sửa khu vực ${z.code}` : "Tạo khu vực (Zone) mới",
+      title: z ? `Sửa khu vực ${z.code}` : "Tạo khu vực mới",
       fields: [
         {
           name: "code",
-          label: "Mã khu vực (VD: KHU-MAT-A, KHU-DONG)",
+          label: "Mã khu vực",
           value: z?.code ?? "",
+          placeholder: "VD: KHU-MAT-A",
         },
         {
           name: "name",
           label: "Tên khu vực",
           value: z?.name ?? "",
-          placeholder: "VD: Khu lạnh rau lá hữu cơ",
+          placeholder: "VD: Khu lạnh rau lá",
         },
         {
           name: "zoneType",
@@ -751,7 +784,7 @@ export function WarehouseManager() {
         },
         {
           name: "capacityTons",
-          label: "Sức chứa mục tiêu khu (tấn, tùy chọn)",
+          label: "Sức chứa khu (tấn)",
           type: "number",
           min: 0.01,
           step: 0.01,
@@ -796,7 +829,7 @@ export function WarehouseManager() {
         },
         {
           name: "description",
-          label: "Mô tả quy chuẩn bảo quản",
+          label: "Ghi chú bảo quản",
           value: z?.description ?? "",
           optional: true,
         },
@@ -865,8 +898,8 @@ export function WarehouseManager() {
     setPendingConfirm({
       title: w.active ? `Ngừng hoạt động ${w.name}?` : `Kích hoạt lại ${w.name}?`,
       description: w.active
-        ? `Kho "${w.name}" sẽ tạm ngừng nhận/xuất hàng mới. Hệ thống sẽ chặn thao tác nếu kho vẫn còn tồn kho, giữ hàng đơn hoặc phiếu chuyển kho đang đi.`
-        : `Kho "${w.name}" sẽ hoạt động trở lại để tiếp nhận và điều phối nông sản.`,
+        ? `Tạm ngừng nhận/xuất hàng mới tại "${w.name}". Chỉ thực hiện được khi hết tồn kho, giữ hàng và chuyến đang đi.`
+        : `Kích hoạt lại kho "${w.name}" để tiếp nhận và xuất hàng.`,
       confirmLabel: w.active ? "Ngừng hoạt động" : "Kích hoạt lại",
       onConfirm: () =>
         run(
@@ -879,8 +912,8 @@ export function WarehouseManager() {
     setPendingConfirm({
       title: z.active ? `Ngừng khu vực ${z.code}?` : `Kích hoạt khu vực ${z.code}?`,
       description: z.active
-        ? `Khu vực "${z.name}" cần không còn vị trí/kệ đang hoạt động trước khi tạm ngừng.`
-        : `Kích hoạt lại khu vực "${z.name}" để gán kệ mới.`,
+        ? `Khu vực "${z.name}" cần tắt hết kệ đang hoạt động trước khi tạm ngừng.`
+        : `Kích hoạt lại khu vực "${z.name}".`,
       confirmLabel: z.active ? "Ngừng khu vực" : "Kích hoạt",
       onConfirm: () =>
         run(
@@ -893,8 +926,8 @@ export function WarehouseManager() {
     setPendingConfirm({
       title: l.active ? `Ngừng vị trí ${l.code}?` : `Bật lại vị trí ${l.code}?`,
       description: l.active
-        ? `Vị trí "${l.code} · ${l.name}" chỉ có thể tạm ngừng khi không còn tồn kho.`
-        : `Kích hoạt lại vị trí "${l.code} · ${l.name}".`,
+        ? `Vị trí "${l.code} · ${l.name}" chỉ ngừng được khi không còn tồn kho.`
+        : `Bật lại vị trí "${l.code} · ${l.name}".`,
       confirmLabel: l.active ? "Ngừng vị trí" : "Bật vị trí",
       onConfirm: () =>
         run(
@@ -951,7 +984,7 @@ export function WarehouseManager() {
                 : movements;
   if (!authorized)
     return (
-      <p role="alert" className="rounded-xl bg-amber-50 p-5">
+      <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-medium text-amber-900">
         Tài khoản cần quyền Warehouse hoặc Admin để quản lý kho.
       </p>
     );
@@ -967,29 +1000,24 @@ export function WarehouseManager() {
 
   return (
     <div className="warehouse-sheet space-y-3.5">
-      {/* Unified Single-Row Branch / Network Command Header */}
+      {/* Unified Command Header */}
       {tab === "Mạng lưới đa kho" ? (
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#166534]/20 bg-gradient-to-r from-[#16261E] via-[#1B3A2A] to-[#166534] px-4 py-3 text-white shadow-xs">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#166534]/20 bg-gradient-to-r from-[#16261E] via-[#1B3A2A] to-[#166534] px-4 py-3 text-white shadow-2xs">
           <div className="flex items-center gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-amber-300">
               <Globe2 className="size-4.5" />
             </span>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-white sm:text-lg">
-                  Mạng lưới kho lạnh toàn quốc
-                </h1>
-                {myAccess.data && (
-                  <span className="rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-50">
-                    {myAccess.data.scopeMode === "ADMIN"
-                      ? "Quản trị mạng lưới (ADMIN)"
-                      : `${warehouses.data?.length ?? 0} kho được phân công`}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-emerald-100/80">
-                Chọn từng chi nhánh kho (Hà Nội · Đà Nẵng · Đà Lạt · TP.HCM) để quản lý gian riêng, tiếp nhận lô và điều phối FEFO.
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base font-bold tracking-tight text-white sm:text-lg">
+                Mạng lưới kho lạnh
+              </h1>
+              {myAccess.data && (
+                <span className="rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-50">
+                  {myAccess.data.scopeMode === "ADMIN"
+                    ? "Quản trị mạng lưới"
+                    : `${warehouses.data?.length ?? 0} kho được phân công`}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1006,7 +1034,7 @@ export function WarehouseManager() {
               <Button
                 size="sm"
                 variant="secondary"
-                className="h-8 border-0 bg-white text-xs text-[#16261E] shadow-xs hover:bg-amber-50"
+                className="h-8 border-0 bg-white text-xs text-[#16261E] shadow-2xs hover:bg-[#FBF9F5]"
                 onClick={() => editWarehouse()}
               >
                 <Plus size={13} />
@@ -1025,7 +1053,7 @@ export function WarehouseManager() {
               <div className="flex flex-wrap items-center gap-2">
                 <Select
                   aria-label="Chọn chi nhánh kho"
-                  className="h-8 w-auto min-w-[210px] border-[#D8D1C4] bg-[#FBF9F5] pr-7 text-sm font-bold text-[#16261E]"
+                  className="h-8 w-auto min-w-[210px] rounded-xl border-[#D8D1C4] bg-[#FBF9F5] pr-7 text-sm font-bold text-[#16261E]"
                   value={id}
                   onChange={(e) => setId(e.target.value)}
                 >
@@ -1043,7 +1071,7 @@ export function WarehouseManager() {
                     className={
                       "rounded-full border px-2 py-0.5 text-[11px] font-semibold " +
                       (warehouse.active
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        ? "border-emerald-200 bg-emerald-50 text-[#166534]"
                         : "border-rose-200 bg-rose-50 text-rose-800")
                     }
                   >
@@ -1057,16 +1085,16 @@ export function WarehouseManager() {
                       (myAccess.data.scopeMode === "ADMIN"
                         ? "border-purple-200 bg-purple-50 text-purple-900"
                         : currentAccessRole === "MANAGER"
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                          ? "border-emerald-200 bg-emerald-50 text-[#166534]"
                           : currentAccessRole === "OPERATOR"
                             ? "border-sky-200 bg-sky-50 text-sky-900"
-                            : "border-slate-200 bg-slate-100 text-slate-800")
+                            : "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]")
                     }
                   >
                     {myAccess.data.scopeMode === "ADMIN"
                       ? "ADMIN"
                       : currentAccessRole
-                        ? `Quyền: ${currentAccessRole}`
+                        ? currentAccessRole
                         : "Chưa phân quyền"}
                   </span>
                 )}
@@ -1078,7 +1106,7 @@ export function WarehouseManager() {
                 <p className="mt-0.5 text-[11px] text-[#576B60]">
                   {regionLabel(warehouse.region)}
                   {warehouse.province ? ` · ${warehouse.province}` : ""} — {warehouse.location}
-                  {zones.data ? ` · ${zones.data.length} gian (Zone)` : ""}
+                  {zones.data ? ` · ${zones.data.length} khu` : ""}
                   {locations.data ? ` · ${locations.data.length} kệ` : ""}
                 </p>
               )}
@@ -1092,10 +1120,7 @@ export function WarehouseManager() {
                   size="sm"
                   className="h-8 text-xs"
                   disabled={!warehouse?.active}
-                  onClick={() => {
-                    setPreselectedLine(null);
-                    setDocumentType("INBOUND");
-                  }}
+                  onClick={() => openNewDocument("INBOUND")}
                 >
                   <Plus size={13} />
                   Nhập kho
@@ -1105,10 +1130,7 @@ export function WarehouseManager() {
                   variant="secondary"
                   className="h-8 text-xs"
                   disabled={!warehouse?.active}
-                  onClick={() => {
-                    setPreselectedLine(null);
-                    setDocumentType("OUTBOUND");
-                  }}
+                  onClick={() => openNewDocument("OUTBOUND")}
                 >
                   Xuất kho
                 </Button>
@@ -1117,10 +1139,7 @@ export function WarehouseManager() {
                   variant="secondary"
                   className="h-8 text-xs"
                   disabled={!warehouse?.active}
-                  onClick={() => {
-                    setPreselectedLine(null);
-                    setDocumentType("TRANSFER");
-                  }}
+                  onClick={() => openNewDocument("TRANSFER")}
                 >
                   Chuyển kho
                 </Button>
@@ -1129,8 +1148,9 @@ export function WarehouseManager() {
             <Button
               size="sm"
               variant="ghost"
-              className="h-8 px-2.5 text-xs text-[#45564D]"
+              className="h-8 px-2.5 text-xs text-[#576B60]"
               title="Làm mới dữ liệu"
+              aria-label="Làm mới dữ liệu"
               onClick={() => client.invalidateQueries({ queryKey: ["warehouse"] })}
             >
               <RefreshCw size={13} className={enabled && activeQuery.isFetching ? "animate-spin" : ""} />
@@ -1158,7 +1178,7 @@ export function WarehouseManager() {
                 className={
                   "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition " +
                   (tab === t
-                    ? "bg-emerald-100 text-[#166534]"
+                    ? "bg-emerald-50 text-[#166534]"
                     : "text-[#576B60] hover:bg-[#F4F1EA]")
                 }
               >
@@ -1184,9 +1204,11 @@ export function WarehouseManager() {
             setId(warehouseId);
             setTab(TAB_SLUG_TO_PRIMARY[targetSlug ?? "overview"] ?? "Tổng quan");
           }}
-          onCreateWarehouse={() => editWarehouse()}
-          onEditWarehouse={(w) => editWarehouse(w)}
-          onToggleWarehouseStatus={(w) => requestToggleWarehouseStatus(w)}
+          onCreateWarehouse={canCreateWarehouse ? () => editWarehouse() : undefined}
+          onEditWarehouse={canManageWarehouse ? (w) => editWarehouse(w) : undefined}
+          onToggleWarehouseStatus={
+            canManageWarehouse ? (w) => requestToggleWarehouseStatus(w) : undefined
+          }
         />
       )}
 
@@ -1203,11 +1225,11 @@ export function WarehouseManager() {
         <>
           {(tab === "Tổng quan" || tab === "Nhật ký") && (
             <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
-              <span className="font-medium text-[#576B60] whitespace-nowrap">Khoảng thống kê:</span>
+              <span className="whitespace-nowrap font-medium text-[#576B60]">Khoảng ngày:</span>
               <Input
                 aria-label="Từ ngày"
                 type="date"
-                className="h-8 !w-[142px] shrink-0 text-xs"
+                className="h-8 !w-[140px] shrink-0 rounded-xl border-[#D8D1C4] bg-white text-xs"
                 value={from}
                 onChange={(e) => {
                   const next = e.target.value;
@@ -1219,7 +1241,7 @@ export function WarehouseManager() {
               <Input
                 aria-label="Đến ngày"
                 type="date"
-                className="h-8 !w-[142px] shrink-0 text-xs"
+                className="h-8 !w-[140px] shrink-0 rounded-xl border-[#D8D1C4] bg-white text-xs"
                 min={from}
                 value={to}
                 onChange={(e) => {
@@ -1244,7 +1266,7 @@ export function WarehouseManager() {
                       : "text-[#576B60] hover:text-[#16261E]")
                   }
                 >
-                  Sơ đồ mặt bằng 2D/2.5D
+                  Sơ đồ kho
                 </button>
                 <button
                   type="button"
@@ -1256,7 +1278,7 @@ export function WarehouseManager() {
                       : "text-[#576B60] hover:text-[#16261E]")
                   }
                 >
-                  Danh sách vị trí & Quy đổi
+                  Vị trí &amp; Quy đổi
                 </button>
               </div>
               {spaceView === "heatmap" && (
@@ -1264,10 +1286,17 @@ export function WarehouseManager() {
                   key={id}
                   warehouseId={id}
                   liveStatus={liveStatus}
-                  onQuickDocument={(type, lotId, locationId) => {
-                    setPreselectedLine({ lotId, locationId });
-                    setDocumentType(type);
-                  }}
+                  canOperate={canOperateWarehouse}
+                  onQuickDocument={
+                    canOperateWarehouse
+                      ? (type, lotId, locationId) =>
+                          openNewDocument(
+                            type,
+                            { lotId, locationId },
+                            type === "TRANSFER" ? id : ""
+                          )
+                      : undefined
+                  }
                   onViewAlerts={() => {
                     setAlertStatusFilter("OPEN_ALL");
                     setTab("Giám sát & Cảnh báo");
@@ -1341,14 +1370,15 @@ export function WarehouseManager() {
                 incomingLots={incomingFarmerLots.data ?? []}
                 defectReports={defectReports.data ?? []}
                 pickupShipments={pickupShipments.data ?? []}
+                pendingOrders={pendingOrders.data ?? []}
                 warehouseNamesById={warehouseNamesById}
-                onCreateDocument={(docType) => {
-                  setPreselectedLine(null);
-                  setDocumentType(docType);
-                }}
-                onReceiveLot={(lotId) => {
-                  setPreselectedLine({ lotId, locationId: "" });
-                  setDocumentType("INBOUND");
+                onCreateDocument={(docType) => openNewDocument(docType)}
+                onReceiveLot={(lotId) =>
+                  openNewDocument("INBOUND", { lotId, locationId: "" })
+                }
+                onReserveOrder={(orderCode) => {
+                  setReservingOrderCode(orderCode);
+                  setReserving(true);
                 }}
                 onResolveDefectReport={(lotCode, note) =>
                   run(
@@ -1486,23 +1516,42 @@ export function WarehouseManager() {
                 onEditLocation={(l) => editLocation(l)}
                 onToggleLocationStatus={(l) => requestToggleLocationStatus(l)}
               />
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
-                <h2 className="font-semibold">Quy đổi trọng lượng sản phẩm</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#16261E]">Quy đổi trọng lượng</h2>
+                  <p className="text-xs text-[#576B60]">Kg, g, tấn quy đổi sẵn; khai báo thêm cho bó/hộp.</p>
+                </div>
                 {canOperateWarehouse && (
                   <Button
+                    size="sm"
                     variant="secondary"
+                    className="h-8 text-xs"
                     onClick={() =>
                       setAction({
-                        title: "Khai báo trọng lượng đo thực tế",
+                        title: "Khai báo quy đổi trọng lượng",
                         fields: [
                           {
                             name: "productId",
-                            label: "Tên sản phẩm đúng theo đơn hàng",
+                            label: "Sản phẩm (theo mã SKU / đơn hàng)",
+                            ...(stockProducts.data?.length
+                              ? {
+                                  options: [
+                                    { value: "", label: "— Chọn nông sản trong kho —" },
+                                    ...stockProducts.data.map((p) => ({
+                                      value: p.productId,
+                                      label:
+                                        p.productName && p.productName !== p.productId
+                                          ? `${p.productName} (${p.productId})`
+                                          : p.productId,
+                                    })),
+                                  ],
+                                }
+                              : { placeholder: "VD: SKU:1 hoặc tên sản phẩm" }),
                           },
-                          { name: "unit", label: "Đơn vị đóng gói (bó, hộp…)" },
+                          { name: "unit", label: "Đơn vị (bó, hộp…)" },
                           {
                             name: "kgPerUnit",
-                            label: "Kg trên mỗi đơn vị",
+                            label: "Kg / đơn vị",
                             type: "number",
                             min: 0.000001,
                             step: 0.000001,
@@ -1521,30 +1570,45 @@ export function WarehouseManager() {
                   </Button>
                 )}
               </div>
-              <p className="text-sm text-slate-500">
-                Kg, g và tấn được quy đổi sẵn. Với bó/hộp, nhập trọng lượng đã
-                đo; cấu hình áp dụng cho cùng sản phẩm ở các kho.
-              </p>
               <ErrorNotice error={conversions.error} />
               <Table
                 head={["Sản phẩm", "Đơn vị", "Kg / đơn vị", "Người cập nhật"]}
                 numericCols={[2]}
                 empty={!conversions.data?.length}
               >
-                {conversions.data?.map((c) => (
-                  <tr key={c.productId + ":" + c.unit}>
-                    <td>{c.productId}</td>
-                    <td>{c.unit}</td>
-                    <td className="text-right font-mono tabular-nums">
-                      {c.kgPerUnit.toLocaleString("vi-VN", {
-                        maximumFractionDigits: 6,
-                      })}
-                    </td>
-                    <td>
-                      {c.updatedBy} · {time(c.updatedAt)}
-                    </td>
-                  </tr>
-                ))}
+                {conversions.data?.map((c) => {
+                  const matchedProduct = stockProducts.data?.find(
+                    (p) => p.productId === c.productId
+                  );
+                  return (
+                    <tr key={c.productId + ":" + c.unit}>
+                      <td>
+                        {matchedProduct &&
+                        matchedProduct.productName !== c.productId ? (
+                          <div>
+                            <p className="font-medium text-[#16261E]">
+                              {matchedProduct.productName}
+                            </p>
+                            <p className="font-mono text-[11px] text-[#576B60]">
+                              {c.productId}
+                            </p>
+                          </div>
+                        ) : (
+                          c.productId
+                        )}
+                      </td>
+                      <td>{c.unit}</td>
+                      <td className="text-right font-mono tabular-nums">
+                        {c.kgPerUnit.toLocaleString("vi-VN", {
+                          maximumFractionDigits: 6,
+                        })}
+                      </td>
+                      <td>
+                        {c.updatedBy} · {time(c.updatedAt)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </Table>
             </>
           )}
@@ -1583,6 +1647,13 @@ export function WarehouseManager() {
                     service.inspect(id, b.id, !b.held, str(data, "note")),
                 })
               }
+              onQuickDocument={(docType, balance) =>
+                openNewDocument(
+                  docType,
+                  { lotId: balance.lotId, locationId: balance.locationId },
+                  docType === "TRANSFER" ? id : ""
+                )
+              }
             />
           )}
           {tab === "Chứng từ & FEFO" && (
@@ -1597,7 +1668,7 @@ export function WarehouseManager() {
                     : "text-[#576B60] hover:text-[#16261E]")
                 }
               >
-                Danh sách chứng từ
+                Chứng từ kho
               </button>
               <button
                 type="button"
@@ -1609,7 +1680,7 @@ export function WarehouseManager() {
                     : "text-[#576B60] hover:text-[#16261E]")
                 }
               >
-                FEFO & Giữ hàng cho đơn
+                FEFO &amp; Giữ hàng
               </button>
             </div>
           )}
@@ -1627,14 +1698,20 @@ export function WarehouseManager() {
               statusFilter={docStatusFilter}
               onTypeFilterChange={setDocTypeFilter}
               onStatusFilterChange={setDocStatusFilter}
-              onCreateDocument={(t) => setDocumentType(t)}
+              onCreateDocument={(t) => openNewDocument(t)}
               onOpenDetail={(d) => setDetail(d)}
               onOpenPrint={(d) => setPrintingDoc(d)}
+              onEditDraft={(d) => {
+                setPreselectedLine(null);
+                setPreselectedTargetWarehouseId("");
+                setEditingDocument(d);
+                setDocumentType(d.type);
+              }}
               onConfirmDocument={(d) => setConfirmation(d)}
               onRequestCancel={(d) =>
                 setPendingConfirm({
-                  title: "Xác nhận hủy phiếu nháp",
-                  description: `Bạn có chắc muốn hủy phiếu ${labels[d.type].toLowerCase()} #${d.id.slice(0, 8)}? Thao tác này không thể hoàn tác.`,
+                  title: "Hủy phiếu nháp",
+                  description: `Hủy phiếu ${labels[d.type].toLowerCase()} #${d.id.slice(0, 8)}? Thao tác không thể hoàn tác.`,
                   confirmLabel: "Hủy phiếu",
                   onConfirm: () =>
                     run(
@@ -1644,31 +1721,47 @@ export function WarehouseManager() {
                     ),
                 })
               }
-              onReceiveTransfer={(d) =>
+              onReceiveTransfer={(d) => {
+                const activeLocalLocations = (locations.data ?? []).filter(
+                  (loc) => loc.active
+                );
+                const locationOptions = activeLocalLocations.map((loc) => ({
+                  value: loc.id,
+                  label: `${loc.zoneCode ? `[${loc.zoneCode}] ` : ""}${loc.code} – ${loc.name}`,
+                }));
                 setAction({
                   title: "Nhận hàng chuyển kho",
                   fields: [
-                    ...d.lines.map((l) => {
+                    ...d.lines.flatMap((l) => {
                       const lotMeta = labelByLotId.get(l.lotId);
                       const lotTitle = lotMeta?.lotCode
                         ? `${lotMeta.lotCode} (${lotMeta.productName || lotMeta.productId})`
                         : `Lô #${l.lotId}`;
-                      return {
-                        name: "receive-" + l.id,
-                        label:
-                          lotTitle +
-                          " · Tổng đã nhận (kg), trước đó " +
-                          quantity(l.receivedKg),
-                        type: "number",
-                        min: roundKg(l.receivedKg ?? 0),
-                        max: roundKg(l.quantityKg),
-                        step: 0.001,
-                        value: roundKg(l.quantityKg),
-                      };
+                      return [
+                        {
+                          name: "receive-" + l.id,
+                          label:
+                            lotTitle +
+                            " · Tổng nhận (kg) (đã nhận " +
+                            quantity(l.receivedKg) +
+                            ")",
+                          type: "number",
+                          min: roundKg(l.receivedKg ?? 0),
+                          max: roundKg(l.quantityKg),
+                          step: 0.001,
+                          value: roundKg(l.quantityKg),
+                        },
+                        {
+                          name: "target-loc-" + l.id,
+                          label: lotTitle + " · Vị trí kệ nhận tại kho",
+                          value: l.targetLocationId ?? "",
+                          options: locationOptions,
+                        },
+                      ];
                     }),
                     {
                       name: "note",
-                      label: "Ghi chú nhận hàng / phần còn chờ đối soát",
+                      label: "Ghi chú nhận hàng",
                       optional: true,
                     },
                   ],
@@ -1679,31 +1772,31 @@ export function WarehouseManager() {
                       d.lines.map((l) => ({
                         lineId: l.id ?? "",
                         receivedKg: num(data, "receive-" + l.id),
+                        targetLocationId: str(data, "target-loc-" + l.id),
                       })),
                       str(data, "note")
                     ),
-                })
-              }
+                });
+              }}
               onHandover={(d) =>
                 setAction({
                   title: "Ghi nhận bàn giao",
                   fields: [
                     {
                       name: "reference",
-                      label: "Mã biên bản / tham chiếu nhà phân phối",
+                      label: "Mã biên bản bàn giao",
                     },
                     ...(d.type === "OUTBOUND"
                       ? [
                           {
                             name: "shipmentCode",
                             label: "Mã chuyến giao",
-                            placeholder:
-                              "Để trống để dùng chuyến đã gán cho đơn",
+                            placeholder: "Để trống dùng chuyến của đơn",
                             optional: true,
                             ...(shipmentOptions.length > 0
                               ? {
                                   options: [
-                                    { value: "", label: "— Dùng chuyến mặc định của đơn —" },
+                                    { value: "", label: "— Theo chuyến của đơn —" },
                                     ...shipmentOptions,
                                   ],
                                 }
@@ -1719,7 +1812,7 @@ export function WarehouseManager() {
                               ...(shipmentOptions.length > 0
                                 ? {
                                     options: [
-                                      { value: "", label: "— Không gắn chuyến / gắn sau —" },
+                                      { value: "", label: "— Gắn sau —" },
                                       ...shipmentOptions,
                                     ],
                                   }
@@ -1739,12 +1832,12 @@ export function WarehouseManager() {
               }
               onAttachShipment={(d) =>
                 setAction({
-                  title: "Gắn mã chuyến giao hàng",
+                  title: "Gắn mã chuyến giao",
                   fields: [
                     {
                       name: "shipmentCode",
-                      label: "Mã chuyến giao (VD: SHIP-...)",
-                      placeholder: "Nhập mã chuyến vận chuyển",
+                      label: "Mã chuyến giao",
+                      placeholder: "VD: SHIP-...",
                       ...(shipmentOptions.length > 0 ? { options: shipmentOptions } : {}),
                     },
                   ],
@@ -1760,46 +1853,57 @@ export function WarehouseManager() {
             />
           )}
           {tab === "Chứng từ & FEFO" && docView === "fefo" && (
-            <>
-              {!!expiredPaidOrders.data?.length && (
-                <button type="button" onClick={() => setReserving(true)}
-                  className="w-fit rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
-                  {expiredPaidOrders.data.length} đơn đã thanh toán cần giữ lại hàng
-                </button>
-              )}
-              <p className="text-sm text-slate-600">
-                Hạn dùng được tính đến hết ngày ghi trên lô theo giờ Việt Nam.
-                Hàng bị giữ chất lượng vẫn cần được mở giữ trước khi xuất.
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  onClick={() =>
-                    setAction({
-                      title: "Đề xuất FEFO",
-                      fields: productFields,
-                      submit: async (data) => {
-                        setAllocation(
-                          await service.fefo(
-                            id,
-                            str(data, "productId"),
-                            num(data, "quantityKg")
-                          )
-                        );
-                      },
-                    })
-                  }
-                >
-                  Đề xuất xuất theo FEFO
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => setReserving(true)}
-                >
-                  Giữ hàng cho đơn
-                </Button>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    className="h-8 text-xs"
+                    onClick={() =>
+                      setAction({
+                        title: "Đề xuất FEFO",
+                        fields: productFields,
+                        submit: async (data) => {
+                          setAllocation(
+                            await service.fefo(
+                              id,
+                              str(data, "productId"),
+                              num(data, "quantityKg")
+                            )
+                          );
+                        },
+                      })
+                    }
+                  >
+                    Đề xuất FEFO
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      setReservingOrderCode("");
+                      setReserving(true);
+                    }}
+                  >
+                    Giữ hàng cho đơn
+                  </Button>
+                </div>
+                {!!expiredPaidOrders.data?.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReservingOrderCode("");
+                      setReserving(true);
+                    }}
+                    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    {expiredPaidOrders.data.length} đơn đã thanh toán cần giữ lại hàng
+                  </button>
+                )}
               </div>
               {allocation && (
-                <>
+                <div className="space-y-2.5">
                   <Table
                     head={["Lô", "Vị trí", "Hạn dùng", "Số lượng (kg)"]}
                     numericCols={[3]}
@@ -1815,6 +1919,8 @@ export function WarehouseManager() {
                     ))}
                   </Table>
                   <Button
+                    size="sm"
+                    className="h-8 text-xs"
                     disabled={busy}
                     onClick={() =>
                       run(
@@ -1827,13 +1933,13 @@ export function WarehouseManager() {
                               quantityKg: a.quantityKg,
                             })),
                           }),
-                        "Đã tạo phiếu xuất nháp. Xem và xác nhận trong Chứng từ."
+                        "Đã tạo phiếu xuất nháp."
                       )
                     }
                   >
                     Lập phiếu xuất theo đề xuất
                   </Button>
-                </>
+                </div>
               )}
               <ErrorNotice error={reservations.error} />
               <Table
@@ -1842,7 +1948,7 @@ export function WarehouseManager() {
                   "Đơn",
                   "Hết hạn",
                   "Trạng thái",
-                  "Đã xuất / Chưa xuất (kg)",
+                  "Đã xuất / Còn lại (kg)",
                   "Thao tác",
                 ]}
                 sortKeys={[undefined, undefined, "expiresAt", "status", "remainingKg", undefined]}
@@ -1861,27 +1967,27 @@ export function WarehouseManager() {
                   const awaitingPayment = r.orderStatus === "PENDING_PAYMENT";
                   return (
                   <tr key={r.id}>
-                    <td>{r.id.slice(0, 8)}</td>
+                    <td className="font-mono text-xs text-[#576B60]">{r.id.slice(0, 8)}</td>
                     <td>
-                      <div>{r.orderCode ? "#" + r.orderCode : r.orderId}</div>
+                      <div className="font-semibold text-[#16261E]">{r.orderCode ? "#" + r.orderCode : r.orderId}</div>
                       {r.orderStatus && (
                         <span
                           className={
-                            "mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold " +
+                            "mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold " +
                             (awaitingPayment
                               ? "bg-amber-100 text-amber-800"
-                              : "bg-emerald-50 text-emerald-800")
+                              : "bg-emerald-50 text-[#166534]")
                           }
                         >
                           {ORDER_STATUS_LABELS[r.orderStatus.toUpperCase()] ?? r.orderStatus}
                         </span>
                       )}
                     </td>
-                    <td>{time(r.expiresAt)}</td>
+                    <td className="text-xs text-[#576B60]">{time(r.expiresAt)}</td>
                     <td>
                       <Status value={r.status} />
                     </td>
-                    <td>
+                    <td className="text-right font-mono tabular-nums">
                       {quantity(
                         r.lines.reduce(
                           (sum, l) => sum + (l.dispatchedKg ?? 0),
@@ -1900,20 +2006,21 @@ export function WarehouseManager() {
                     <td>
                       {(r.status === "ACTIVE" ||
                         r.status === "PARTIALLY_CONSUMED") && (
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-1.5">
                           <Button
                             size="sm"
+                            className="h-7 text-xs"
                             disabled={busy || awaitingPayment || !warehouse?.active}
                             title={
                               awaitingPayment
-                                ? "Đơn hàng chưa hoàn tất thanh toán nên chưa thể xuất kho"
+                                ? "Đơn chưa thanh toán"
                                 : undefined
                             }
                             onClick={() => {
                               const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
                               const defaultRef = "BB-" + (r.orderCode || r.orderId);
                               setAction({
-                                title: "Xuất & Bàn giao ngay cho đơn " + orderLabel,
+                                title: "Xuất & Bàn giao " + orderLabel,
                                 fields: [
                                   {
                                     name: "reference",
@@ -1922,13 +2029,13 @@ export function WarehouseManager() {
                                   },
                                   {
                                     name: "shipmentCode",
-                                    label: "Mã chuyến giao (tùy chọn)",
-                                    placeholder: "Để trống để gắn theo chuyến của đơn",
+                                    label: "Mã chuyến giao",
+                                    placeholder: "Để trống theo chuyến đơn",
                                     optional: true,
                                     ...(shipmentOptions.length > 0
                                       ? {
                                           options: [
-                                            { value: "", label: "— Tự động theo chuyến của đơn / gắn sau —" },
+                                            { value: "", label: "— Theo chuyến của đơn —" },
                                             ...shipmentOptions,
                                           ],
                                         }
@@ -1945,11 +2052,12 @@ export function WarehouseManager() {
                               });
                             }}
                           >
-                            Xuất & Bàn giao ngay
+                            Xuất &amp; Bàn giao
                           </Button>
                           <Button
                             size="sm"
                             variant="secondary"
+                            className="h-7 text-xs"
                             disabled={busy || awaitingPayment || !warehouse?.active}
                             onClick={() => {
                               const pendingLines = r.lines.filter(
@@ -1957,7 +2065,7 @@ export function WarehouseManager() {
                               );
                               const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
                               setAction({
-                                title: "Xuất kho cho đơn " + orderLabel,
+                                title: "Xuất kho đơn " + orderLabel,
                                 fields: pendingLines.map((l) => {
                                   const rem = roundKg(l.quantityKg - (l.dispatchedKg ?? 0));
                                   return {
@@ -2009,11 +2117,12 @@ export function WarehouseManager() {
                           <Button
                             size="sm"
                             variant="secondary"
+                            className="h-7 text-xs"
                             disabled={busy}
                             onClick={() =>
                               run(
                                 () => service.reconcile(id, r.id),
-                                "Đã phân bổ lại; kiểm tra các lô còn bị giữ hoặc thiếu hàng trước khi xuất."
+                                "Đã phân bổ lại giữ hàng."
                               )
                             }
                           >
@@ -2022,11 +2131,12 @@ export function WarehouseManager() {
                           <Button
                             size="sm"
                             variant="secondary"
+                            className="h-7 text-xs"
                             disabled={busy}
                             onClick={() =>
                               setPendingConfirm({
-                                title: "Giải phóng giữ hàng cho đơn",
-                                description: `Giải phóng phần giữ hàng của đơn ${r.orderCode ? "#" + r.orderCode : r.orderId}? Số lượng chưa xuất sẽ trở về tồn khả dụng.`,
+                                title: "Giải phóng giữ hàng",
+                                description: `Giải phóng giữ hàng đơn ${r.orderCode ? "#" + r.orderCode : r.orderId} về tồn khả dụng?`,
                                 confirmLabel: "Giải phóng",
                                 onConfirm: () =>
                                   run(
@@ -2042,7 +2152,7 @@ export function WarehouseManager() {
                             size="sm"
                             variant="secondary"
                             disabled={busy}
-                            className="border-rose-200 text-rose-700 hover:bg-rose-50"
+                            className="h-7 border-rose-200 text-xs text-rose-700 hover:bg-rose-50"
                             onClick={() => {
                               setRejectOrderReason("");
                               setRejectOrderTarget({
@@ -2060,7 +2170,7 @@ export function WarehouseManager() {
                   );
                 })}
               </Table>
-            </>
+            </div>
           )}
           {tab === "Giám sát & Cảnh báo" && monitorView === "alerts" && (
             <WarehouseAlertsTab
@@ -2151,42 +2261,36 @@ export function WarehouseManager() {
             />
           )}
           {tab === "Nhật ký" && (
-            <div className="space-y-5">
-              <WarehouseAccessPanel
-                warehouseId={id}
-                warehouseName={warehouse?.name}
-                canManageAssignments={canManageWarehouse}
-                eligibleStaff={managers.data ?? []}
-              />
-              <WarehouseMovementsTab
-                warehouseName={warehouse?.name}
-                movements={movements.data ?? []}
-                error={movements.error}
-                locationLabel={locationLabel}
-                getLotMeta={(lotId) =>
-                  labelByLotId.get(lotId) ?? inboundLotById.get(lotId)
-                }
-              />
-            </div>
+            <WarehouseMovementsTab
+              warehouseName={warehouse?.name}
+              movements={movements.data ?? []}
+              error={movements.error}
+              locationLabel={locationLabel}
+              getLotMeta={(lotId) =>
+                labelByLotId.get(lotId) ?? inboundLotById.get(lotId)
+              }
+            />
           )}
           {paginated && (
-            <div className="flex items-center justify-end gap-3 text-sm">
+            <div className="flex items-center justify-end gap-2.5 text-xs text-[#576B60]">
               <Button
                 size="sm"
                 variant="secondary"
+                className="h-8 text-xs"
                 disabled={page === 0}
                 onClick={() => setPage(page - 1)}
               >
                 Trước
               </Button>
-              <span>
+              <span className="font-medium">
                 {tab === "Tồn kho & Kiểm định"
-                  ? `Lịch sử kiểm tra · Trang ${page + 1}`
+                  ? `Kiểm định · Trang ${page + 1}`
                   : `Trang ${page + 1}`}
               </span>
               <Button
                 size="sm"
                 variant="secondary"
+                className="h-8 text-xs"
                 disabled={pageLength !== 100}
                 onClick={() => setPage(page + 1)}
               >
@@ -2197,8 +2301,19 @@ export function WarehouseManager() {
         </>
       )}
       {reserving && (
-        <WarehouseOrderReservation key={id} warehouseId={id} busy={busy} close={() => setReserving(false)}
-          reserve={(orderId, product, kg, ttl) => run(() => service.reserve(id, orderId, product, kg, ttl), "Đã giữ hàng cho đơn.")} />
+        <WarehouseOrderReservation
+          key={`${id}-${reservingOrderCode}`}
+          warehouseId={id}
+          initialOrderCode={reservingOrderCode}
+          busy={busy}
+          close={() => {
+            setReserving(false);
+            setReservingOrderCode("");
+          }}
+          reserve={(orderId, product, kg, ttl) =>
+            run(() => service.reserve(id, orderId, product, kg, ttl), "Đã giữ hàng cho đơn.")
+          }
+        />
       )}
       {action && (
         <Modal title={action.title} onClose={() => setAction(null)}>
@@ -2211,8 +2326,8 @@ export function WarehouseManager() {
             }}
           >
             {action.fields.map((f) => (
-              <label key={f.name} className="block space-y-1 text-sm">
-                <span>{f.label}</span>
+              <label key={f.name} className="block space-y-1 text-xs">
+                <span className="font-semibold text-[#16261E]">{f.label}</span>
                 {f.options ? (
                   <Select
                     name={f.name}
@@ -2243,15 +2358,17 @@ export function WarehouseManager() {
                 )}
               </label>
             ))}
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 border-t border-[#E4DFD5] pt-3">
               <Button
                 type="button"
+                size="sm"
                 variant="secondary"
+                className="h-8 text-xs"
                 onClick={() => setAction(null)}
               >
                 Đóng
               </Button>
-              <Button type="submit" disabled={busy}>
+              <Button type="submit" size="sm" className="h-8 text-xs" disabled={busy}>
                 Lưu
               </Button>
             </div>
@@ -2260,13 +2377,22 @@ export function WarehouseManager() {
       )}
       {documentType && !editorStock.data && (
         <Modal
-          title="Lập phiếu kho"
+          title={editingDocument ? "Sửa phiếu nháp" : "Lập phiếu kho"}
           onClose={() => {
             setDocumentType(null);
             setPreselectedLine(null);
+            setPreselectedTargetWarehouseId("");
+            setEditingDocument(null);
           }}
         >
-          {editorStock.isError ? <><ErrorNotice error={editorStock.error} /><Button onClick={() => editorStock.refetch()}>Thử lại</Button></> : <p role="status">Đang tải tồn kho để lập phiếu…</p>}
+          {editorStock.isError ? (
+            <div className="space-y-3">
+              <ErrorNotice error={editorStock.error} />
+              <Button size="sm" onClick={() => editorStock.refetch()}>Thử lại</Button>
+            </div>
+          ) : (
+            <p role="status" className="text-sm text-[#576B60]">Đang tải tồn kho…</p>
+          )}
         </Modal>
       )}
       {documentType && editorStock.data && (
@@ -2274,8 +2400,12 @@ export function WarehouseManager() {
           key={
             id +
             documentType +
+            (editingDocument ? ":edit:" + editingDocument.id : "") +
             (preselectedLine
               ? ":" + preselectedLine.lotId + ":" + preselectedLine.locationId
+              : "") +
+            (preselectedTargetWarehouseId
+              ? ":" + preselectedTargetWarehouseId
               : "")
           }
           warehouseId={id}
@@ -2285,16 +2415,27 @@ export function WarehouseManager() {
           balances={editorStock.data}
           busy={busy}
           initialLine={preselectedLine}
+          initialTargetWarehouseId={preselectedTargetWarehouseId || undefined}
+          editingDocument={editingDocument}
           run={run}
           close={() => {
             setDocumentType(null);
             setPreselectedLine(null);
+            setPreselectedTargetWarehouseId("");
+            setEditingDocument(null);
           }}
           onOrderOutbound={() => {
             setDocumentType(null);
             setPreselectedLine(null);
+            setPreselectedTargetWarehouseId("");
+            setEditingDocument(null);
             setDocView("fefo");
             setTab("Chứng từ & FEFO");
+          }}
+          onCompleted={(doc) => {
+            if (doc.type === "INBOUND") {
+              setInboundCompletedDoc(doc);
+            }
           }}
         />
       )}
@@ -2305,40 +2446,48 @@ export function WarehouseManager() {
           onClose={() => !busy && setConfirmation(null)}
         >
           <div className="space-y-4">
-            {checkConfirmationReservation && confirmationReservation.isFetching && <p role="status" className="rounded-lg bg-sky-50 p-3 text-sm text-sky-800">Đang kiểm tra hiệu lực lượt giữ hàng…</p>}
-            {checkConfirmationReservation && <ErrorNotice error={confirmationReservation.error} />}
-            {invalidConfirmationReservation && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Lượt giữ hàng của phiếu này không còn hiệu lực. Phiếu chưa làm thay đổi tồn kho. Hãy đóng cửa sổ, hủy phiếu nháp cũ, sau đó giữ hàng lại cho đơn và lập phiếu xuất mới.</p>}
-            <p className="text-sm text-slate-600">
-              Bạn có chắc chắn muốn xác nhận phiếu{" "}
-              <strong className="text-slate-900">
-                {labels[confirmation.type]}
-              </strong>{" "}
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700">
-                {confirmation.id.slice(0, 8)}
-              </code>{" "}
-              và ghi nhận thay đổi tồn kho?
-            </p>
-            {confirmation.note && (
-              <p className="rounded-lg border bg-slate-50 p-2.5 text-xs text-slate-600">
-                <strong>Ghi chú:</strong> {confirmation.note}
+            {checkConfirmationReservation && confirmationReservation.isFetching && (
+              <p role="status" className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+                Đang kiểm tra hiệu lực giữ hàng…
               </p>
             )}
-            <div className="max-h-60 overflow-y-auto rounded-lg border">
+            {checkConfirmationReservation && <ErrorNotice error={confirmationReservation.error} />}
+            {invalidConfirmationReservation && (
+              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+                Lượt giữ hàng đã hết hiệu lực. Hãy hủy phiếu nháp này, giữ hàng lại cho đơn và lập phiếu xuất mới.
+              </p>
+            )}
+            <p className="text-sm text-[#576B60]">
+              Xác nhận phiếu{" "}
+              <strong className="text-[#16261E]">
+                {labels[confirmation.type]}
+              </strong>{" "}
+              <code className="rounded bg-[#F4F1EA] px-1.5 py-0.5 font-mono text-xs text-[#16261E]">
+                {confirmation.id.slice(0, 8)}
+              </code>{" "}
+              và cập nhật tồn kho?
+            </p>
+            {confirmation.note && (
+              <p className="rounded-xl border border-[#E4DFD5] bg-white px-3 py-2 text-xs text-[#576B60]">
+                <strong className="text-[#16261E]">Ghi chú:</strong> {confirmation.note}
+              </p>
+            )}
+            <div className="max-h-60 overflow-y-auto rounded-xl border border-[#E4DFD5] bg-white">
               <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 border-b bg-slate-50 text-slate-500">
+                <thead className="sticky top-0 border-b border-[#E4DFD5] bg-[#F4F1EA] text-[11px] uppercase tracking-wide text-[#576B60]">
                   <tr>
-                    <th className="p-2">Nông sản / mã lô</th>
-                    <th className="p-2">Vị trí</th>
+                    <th className="px-3 py-2 font-semibold">Nông sản / mã lô</th>
+                    <th className="px-3 py-2 font-semibold">Vị trí</th>
                     {confirmation.type === "TRANSFER" && (
-                      <th className="p-2">Vị trí đích</th>
+                      <th className="px-3 py-2 font-semibold">Vị trí đích</th>
                     )}
-                    <th className="p-2 text-right">Số lượng</th>
+                    <th className="px-3 py-2 text-right font-semibold">Số lượng</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-[#EFECE4]">
                   {confirmation.lines.map((l, i) => (
-                    <tr key={i} className="hover:bg-slate-50/50">
-                      <td className="p-2 font-mono text-slate-800">
+                    <tr key={i} className="hover:bg-[#FBF9F5]">
+                      <td className="px-3 py-2 font-mono text-[#16261E]">
                         <p className="font-sans font-semibold">
                           {labelByLotId.get(l.lotId)?.productName ??
                             labelByLotId.get(l.lotId)?.productId ??
@@ -2346,44 +2495,54 @@ export function WarehouseManager() {
                             inboundLotById.get(l.lotId)?.productId ??
                             "Lô nông sản"}
                         </p>
-                        {labelByLotId.get(l.lotId)?.lotCode ?? inboundLotById.get(l.lotId)?.lotCode ?? l.lotId.slice(0, 8)}
+                        <span className="text-[11px] text-[#576B60]">
+                          {labelByLotId.get(l.lotId)?.lotCode ?? inboundLotById.get(l.lotId)?.lotCode ?? l.lotId.slice(0, 8)}
+                        </span>
                       </td>
-                      <td className="p-2 text-slate-700">
+                      <td className="px-3 py-2 text-[#576B60]">
                         {locationLabel(l.locationId)}
                       </td>
                       {confirmation.type === "TRANSFER" && (
-                        <td className="p-2 text-slate-700">
+                        <td className="px-3 py-2 text-[#576B60]">
                           {l.targetLocationId
                             ? locationLabel(l.targetLocationId)
-                            : "—"}
+                            : confirmation.targetWarehouseId !== confirmation.warehouseId
+                              ? "Chọn khi tiếp nhận"
+                              : "—"}
                         </td>
                       )}
-                      <td className="p-2 text-right font-medium text-slate-900">
-                        {(confirmation.type === "COUNT" || confirmation.type === "ADJUSTMENT") && l.expectedKg != null ? <>
-                          {quantity(l.expectedKg)} → {quantity(l.quantityKg)} kg
-                          <span className="block text-xs">Chênh lệch {l.quantityKg > l.expectedKg ? "+" : ""}{quantity(l.quantityKg - l.expectedKg)} kg</span>
-                        </> : <>
-                          <span>{quantity(l.quantityKg)} kg đạt</span>
-                          {(l.damagedKg ?? 0) > 0 && (
-                            <span className="block text-xs font-semibold text-rose-700">
-                              Hư hỏng/lỗi: {quantity(l.damagedKg ?? 0)} kg
-                              {l.defectReason ? ` (${l.defectReason})` : ""}
+                      <td className="px-3 py-2 text-right font-mono font-semibold text-[#16261E]">
+                        {(confirmation.type === "COUNT" || confirmation.type === "ADJUSTMENT") && l.expectedKg != null ? (
+                          <>
+                            {quantity(l.expectedKg)} → {quantity(l.quantityKg)} kg
+                            <span className="block font-sans text-[11px] font-normal text-[#576B60]">
+                              Chênh {l.quantityKg > l.expectedKg ? "+" : ""}{quantity(l.quantityKg - l.expectedKg)} kg
                             </span>
-                          )}
-                        </>}
+                          </>
+                        ) : (
+                          <>
+                            <span>{quantity(l.quantityKg)} kg đạt</span>
+                            {(l.damagedKg ?? 0) > 0 && (
+                              <span className="block font-sans text-[11px] font-semibold text-rose-700">
+                                Lỗi: {quantity(l.damagedKg ?? 0)} kg
+                                {l.defectReason ? ` (${l.defectReason})` : ""}
+                              </span>
+                            )}
+                          </>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
-                <tfoot className="border-t bg-slate-50/80 font-medium">
+                <tfoot className="border-t border-[#E4DFD5] bg-[#FBF9F5] font-medium">
                   <tr>
                     <td
                       colSpan={confirmation.type === "TRANSFER" ? 3 : 2}
-                      className="p-2 text-slate-600"
+                      className="px-3 py-2 text-[#576B60]"
                     >
-                      Tổng cộng ({confirmation.lines.length} dòng):
+                      Tổng cộng ({confirmation.lines.length} dòng)
                     </td>
-                    <td className="p-2 text-right font-bold text-emerald-700">
+                    <td className="px-3 py-2 text-right font-mono font-bold text-[#166534]">
                       {quantity(
                         confirmation.lines.reduce(
                           (sum, l) => sum + (l.quantityKg ?? 0),
@@ -2396,10 +2555,12 @@ export function WarehouseManager() {
                 </tfoot>
               </table>
             </div>
-            <div className="flex justify-end gap-2 border-t pt-3">
+            <div className="flex justify-end gap-2 border-t border-[#E4DFD5] pt-3">
               {invalidConfirmationReservation && (
                 <Button
+                  size="sm"
                   variant="danger"
+                  className="h-8 text-xs"
                   disabled={busy}
                   onClick={async () => {
                     if (
@@ -2412,27 +2573,40 @@ export function WarehouseManager() {
                       setConfirmation(null);
                   }}
                 >
-                  Hủy phiếu nháp này
+                  Hủy phiếu nháp
                 </Button>
               )}
               <Button
+                size="sm"
                 variant="secondary"
+                className="h-8 text-xs"
                 disabled={actionLoadingId === `confirm-${confirmation.id}`}
                 onClick={() => setConfirmation(null)}
               >
                 Đóng
               </Button>
               <Button
+                size="sm"
+                className="h-8 text-xs"
                 disabled={actionLoadingId === `confirm-${confirmation.id}` || reservationConfirmationPending}
                 onClick={async () => {
+                  const targetDoc = confirmation;
+                  let confirmedResult: WarehouseDocument | null = null;
                   if (
                     await run(
-                      () => service.confirm(id, confirmation.id),
+                      async () => {
+                        confirmedResult = await service.confirm(id, targetDoc.id);
+                        return confirmedResult;
+                      },
                       "Đã xác nhận phiếu.",
-                      `confirm-${confirmation.id}`
+                      `confirm-${targetDoc.id}`
                     )
-                  )
+                  ) {
                     setConfirmation(null);
+                    if (targetDoc.type === "INBOUND" && confirmedResult) {
+                      setInboundCompletedDoc(confirmedResult);
+                    }
+                  }
                 }}
               >
                 {actionLoadingId === `confirm-${confirmation.id}`
@@ -2448,92 +2622,156 @@ export function WarehouseManager() {
           title={"Chi tiết phiếu " + detail.id.slice(0, 8)}
           onClose={() => setDetail(null)}
         >
-          <div className="max-h-[65vh] space-y-3 overflow-auto">
-            <p>
-              {labels[detail.type]} · <Status value={detail.status} />
-            </p>
+          <div className="max-h-[65vh] space-y-3 overflow-auto pr-0.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#16261E]">
+              <span>{labels[detail.type]}</span>
+              <Status value={detail.status} />
+            </div>
             {detail.type === "TRANSFER" && detail.targetWarehouseId && (
-              <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-                Kho nhận đích:{" "}
+              <p className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+                Kho đích:{" "}
                 <strong>
                   {warehouseById.get(detail.targetWarehouseId)?.name ??
+                    warehouseNamesById.get(detail.targetWarehouseId) ??
                     detail.targetWarehouseId.slice(0, 8)}
                 </strong>
-                {detail.targetWarehouseId === detail.warehouseId &&
-                  " (Chuyển khu / đổi kệ nội bộ)"}
+                {detail.targetWarehouseId === detail.warehouseId && " (Đổi kệ nội bộ)"}
               </p>
             )}
-            <p>{detail.note}</p>
-            {detail.lines.map((l, i) => (
-              <div key={i} className="rounded-lg border p-3 text-sm">
-                <p className="font-semibold text-slate-900">
-                  {labelByLotId.get(l.lotId)?.productName ??
-                    labelByLotId.get(l.lotId)?.productId ??
-                    inboundLotById.get(l.lotId)?.productName ??
-                    inboundLotById.get(l.lotId)?.productId ??
-                    "Lô nông sản"}
-                </p>
-                <p>
-                  Mã lô:{" "}
-                  <span className="font-mono">
-                    {labelByLotId.get(l.lotId)?.lotCode ??
-                      inboundLotById.get(l.lotId)?.lotCode ??
-                      l.lotId}
-                  </span>
-                </p>
-                <p>
-                  Vị trí: {locationLabel(l.locationId)}
-                  {l.targetLocationId && (
-                    <> → Đích: <strong>{locationLabel(l.targetLocationId)}</strong></>
-                  )}
-                </p>
-                <p>
-                  Số lượng: <strong>{quantity(l.quantityKg)} kg</strong>
-                  {(l.damagedKg ?? 0) > 0 && (
-                    <span className="ml-2 inline-flex rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-800">
-                      Hư hỏng/lỗi: {quantity(l.damagedKg ?? 0)} kg
-                      {l.defectReason ? ` · ${l.defectReason}` : ""}
+            {detail.note && (
+              <p className="rounded-xl border border-[#E4DFD5] bg-white px-3 py-2 text-xs text-[#576B60]">
+                {detail.note}
+              </p>
+            )}
+            <div className="space-y-2">
+              {detail.lines.map((l, i) => (
+                <div key={i} className="space-y-1 rounded-xl border border-[#E4DFD5] bg-white p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-[#16261E]">
+                      {labelByLotId.get(l.lotId)?.productName ??
+                        labelByLotId.get(l.lotId)?.productId ??
+                        inboundLotById.get(l.lotId)?.productName ??
+                        inboundLotById.get(l.lotId)?.productId ??
+                        "Lô nông sản"}
+                    </p>
+                    <span className="font-mono font-bold text-[#166534]">
+                      {quantity(l.quantityKg)} kg
                     </span>
+                  </div>
+                  <p className="text-[#576B60]">
+                    Mã lô:{" "}
+                    <span className="font-mono font-medium text-[#16261E]">
+                      {labelByLotId.get(l.lotId)?.lotCode ??
+                        inboundLotById.get(l.lotId)?.lotCode ??
+                        l.lotId}
+                    </span>
+                  </p>
+                  <p className="text-[#576B60]">
+                    Vị trí: <span className="text-[#16261E]">{locationLabel(l.locationId)}</span>
+                    {l.targetLocationId ? (
+                      <> → <strong className="text-[#16261E]">{locationLabel(l.targetLocationId)}</strong></>
+                    ) : detail.type === "TRANSFER" &&
+                      detail.targetWarehouseId &&
+                      detail.targetWarehouseId !== detail.warehouseId ? (
+                      <> → <span className="italic text-[#576B60]">Chọn kệ khi tiếp nhận</span></>
+                    ) : null}
+                  </p>
+                  {((l.damagedKg ?? 0) > 0 ||
+                    (l.receivedKg != null && detail.type === "TRANSFER") ||
+                    l.expectedKg != null) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-[#576B60]">
+                      {(l.damagedKg ?? 0) > 0 && (
+                        <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-semibold text-rose-800">
+                          Lỗi: {quantity(l.damagedKg ?? 0)} kg
+                          {l.defectReason ? ` · ${l.defectReason}` : ""}
+                        </span>
+                      )}
+                      {l.receivedKg != null && detail.type === "TRANSFER" && (
+                        <span>Đã nhận: {quantity(l.receivedKg)} kg</span>
+                      )}
+                      {l.expectedKg != null && (
+                        <span>Tồn kiểm kê: {quantity(l.expectedKg)} kg</span>
+                      )}
+                    </div>
                   )}
-                  {l.receivedKg != null && detail.type === "TRANSFER"
-                    ? ` · Đã thực nhận: ${quantity(l.receivedKg)} kg`
-                    : ""}
-                  {l.expectedKg != null
-                    ? " · Tồn tại mốc kiểm kê: " +
-                      quantity(l.expectedKg) +
-                      " kg"
-                    : ""}
-                </p>
-              </div>
-            ))}
-            <p className="text-xs text-slate-500">
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-[#576B60]">
               Lập: {detail.createdBy} · Xác nhận: {detail.confirmedBy ?? "—"}
             </p>
             {detail.receivedBy && (
-              <p className="text-xs text-emerald-800">
-                Tiếp nhận chuyển kho: {detail.receivedBy} · {time(detail.receivedAt)}
+              <p className="text-[11px] text-[#166534]">
+                Tiếp nhận: {detail.receivedBy} · {time(detail.receivedAt)}
                 {detail.receivingNote ? ` — ${detail.receivingNote}` : ""}
               </p>
             )}
             {detail.handoverReference && (
-              <p>
-                Bàn giao: {detail.handoverReference} · {detail.handoverBy} ·{" "}
+              <p className="text-[11px] text-[#16261E]">
+                Bàn giao: <strong>{detail.handoverReference}</strong> · {detail.handoverBy} ·{" "}
                 {time(detail.handedOverAt)}
-                {detail.shipmentCode && <> · Chuyến {detail.shipmentCode}</>}
+                {detail.shipmentCode && <> · {detail.shipmentCode}</>}
               </p>
             )}
-            <div className="flex justify-end gap-2 border-t pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4DFD5] pt-3">
+              {detail.type === "INBOUND" &&
+              detail.status === "CONFIRMED" &&
+              detail.lines.length > 0 &&
+              warehouse?.active ? (
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      const firstLine = detail.lines[0];
+                      setDetail(null);
+                      setPreselectedLine({
+                        lotId: firstLine.lotId,
+                        locationId: firstLine.locationId,
+                      });
+                      setPreselectedTargetWarehouseId(id);
+                      setDocumentType("TRANSFER");
+                    }}
+                  >
+                    Đổi kệ (Chuyển kho)
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      const firstLine = detail.lines[0];
+                      setDetail(null);
+                      setPreselectedLine({
+                        lotId: firstLine.lotId,
+                        locationId: firstLine.locationId,
+                      });
+                      setPreselectedTargetWarehouseId("");
+                      setDocumentType("ADJUSTMENT");
+                    }}
+                  >
+                    Điều chỉnh số lượng
+                  </Button>
+                </div>
+              ) : (
+                <span />
+              )}
               <Button
                 type="button"
+                size="sm"
                 variant="secondary"
+                className="h-8 text-xs"
                 onClick={() => {
                   const targetDoc = detail;
                   setDetail(null);
                   setPrintingDoc(targetDoc);
                 }}
               >
-                <Printer size={14} />
-                In phiếu kho
+                <Printer size={13} />
+                In phiếu
               </Button>
             </div>
           </div>
@@ -2541,7 +2779,7 @@ export function WarehouseManager() {
       )}
       {rejectOrderTarget && (
         <Modal
-          title={`Từ chối xuất & Hủy đơn ${rejectOrderTarget.orderLabel}`}
+          title={`Từ chối & Hủy đơn ${rejectOrderTarget.orderLabel}`}
           onClose={() => {
             if (!busy) setRejectOrderTarget(null);
           }}
@@ -2558,7 +2796,7 @@ export function WarehouseManager() {
                     rejectOrderTarget.reservationId,
                     rejectOrderReason.trim()
                   ),
-                `Đã hủy đơn ${rejectOrderTarget.orderLabel}, giải phóng tồn kho và gửi thông báo/Gmail cho Khách hàng.`
+                `Đã hủy đơn ${rejectOrderTarget.orderLabel} và thông báo cho khách hàng.`
               );
               if (ok) {
                 setRejectOrderTarget(null);
@@ -2566,30 +2804,27 @@ export function WarehouseManager() {
               }
             }}
           >
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
-              <p className="font-bold">Lưu ý tác động thực tế sang Khách hàng:</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                <li>Đơn hàng <strong>{rejectOrderTarget.orderLabel}</strong> sẽ chuyển ngay sang trạng thái <strong>Đã hủy (CANCELLED)</strong>.</li>
-                <li>Toàn bộ lượt giữ hàng FEFO &amp; phiếu nháp liên quan sẽ được giải phóng về tồn kho.</li>
-                <li>Nếu khách đã thanh toán trước, hệ thống tự đánh dấu hoàn tiền và gửi <strong>Gmail + lịch sử đơn</strong> kèm lý do bên dưới cho Khách hàng.</li>
-              </ul>
-            </div>
-            <label className="block space-y-1">
-              <span className="font-medium text-slate-800">
-                Lý do từ chối / hủy xuất đơn gửi Khách hàng *
+            <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+              Đơn <strong>{rejectOrderTarget.orderLabel}</strong> sẽ chuyển Đã hủy, giải phóng giữ hàng FEFO và gửi thông báo hoàn tiền/lý do tới khách hàng.
+            </p>
+            <label className="block space-y-1 text-xs">
+              <span className="font-semibold text-[#16261E]">
+                Lý do từ chối gửi khách hàng *
               </span>
               <Input
                 required
                 maxLength={300}
                 value={rejectOrderReason}
                 onChange={(e) => setRejectOrderReason(e.target.value)}
-                placeholder="VD: Lô hàng vừa bị cách ly KCS sau kiểm định chất lượng, kho không đủ hàng đạt chuẩn để giao..."
+                placeholder="VD: Lô hàng bị cách ly KCS, không đủ hàng đạt chuẩn..."
               />
             </label>
-            <div className="flex justify-end gap-2 border-t pt-3">
+            <div className="flex justify-end gap-2 border-t border-[#E4DFD5] pt-3">
               <Button
                 type="button"
+                size="sm"
                 variant="secondary"
+                className="h-8 text-xs"
                 disabled={busy}
                 onClick={() => setRejectOrderTarget(null)}
               >
@@ -2597,13 +2832,219 @@ export function WarehouseManager() {
               </Button>
               <Button
                 type="submit"
+                size="sm"
                 disabled={busy || !rejectOrderReason.trim()}
-                className="bg-rose-600 text-white hover:bg-rose-700"
+                className="h-8 bg-rose-600 text-xs text-white hover:bg-rose-700"
               >
-                Xác nhận hủy đơn &amp; báo Khách hàng
+                Xác nhận hủy đơn
               </Button>
             </div>
           </form>
+        </Modal>
+      )}
+      {inboundCompletedDoc && (
+        <Modal
+          size="wide"
+          title={
+            inboundCompletedDoc.status === "CONFIRMED"
+              ? "Đã xác nhận nhập kho"
+              : "Đã lưu phiếu nhập nháp"
+          }
+          onClose={() => setInboundCompletedDoc(null)}
+        >
+          <div className="space-y-4 text-sm">
+            {inboundCompletedDoc.status === "CONFIRMED" ? (
+              <p className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-3.5 py-2.5 text-xs font-medium text-emerald-950">
+                Đã cộng tồn kho, cập nhật sơ đồ kệ &amp; truy xuất QR
+                {inboundCompletedDoc.lines.some((l) => (l.damagedKg ?? 0) > 0)
+                  ? " và gửi báo cáo hàng lỗi về Nông trại."
+                  : "."}
+              </p>
+            ) : (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950">
+                Phiếu đang ở trạng thái Nháp — tồn kho chưa thay đổi.
+              </p>
+            )}
+
+            <div className="max-h-56 overflow-y-auto rounded-xl border border-[#E4DFD5] bg-white">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 border-b border-[#E4DFD5] bg-[#F4F1EA] text-[11px] uppercase tracking-wide text-[#576B60]">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Lô / Nông sản</th>
+                    <th className="px-3 py-2 font-semibold">Vị trí kệ</th>
+                    <th className="px-3 py-2 text-right font-semibold">Thực nhận</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE4]">
+                  {inboundCompletedDoc.lines.map((l, idx) => (
+                    <tr key={idx}>
+                      <td className="px-3 py-2">
+                        <p className="font-semibold text-[#16261E]">
+                          {labelByLotId.get(l.lotId)?.productName ??
+                            labelByLotId.get(l.lotId)?.productId ??
+                            inboundLotById.get(l.lotId)?.productName ??
+                            inboundLotById.get(l.lotId)?.productId ??
+                            "Lô nông sản"}
+                        </p>
+                        <p className="font-mono text-[11px] text-[#576B60]">
+                          {labelByLotId.get(l.lotId)?.lotCode ??
+                            inboundLotById.get(l.lotId)?.lotCode ??
+                            l.lotId.slice(0, 8)}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2 text-[#576B60]">
+                        {locationLabel(l.locationId)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold text-[#166534]">
+                        {quantity(l.quantityKg)} kg
+                        {(l.damagedKg ?? 0) > 0 && (
+                          <span className="block font-sans text-[11px] text-rose-700">
+                            Lỗi: {quantity(l.damagedKg ?? 0)} kg
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {inboundCompletedDoc.status === "CONFIRMED" &&
+              inboundCompletedDoc.lines.length > 0 &&
+              warehouse?.active && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E4DFD5] bg-white px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-[#576B60]">
+                    Cần điều chỉnh sau nhập?
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        const firstLine = inboundCompletedDoc.lines[0];
+                        setInboundCompletedDoc(null);
+                        setPreselectedLine({
+                          lotId: firstLine.lotId,
+                          locationId: firstLine.locationId,
+                        });
+                        setPreselectedTargetWarehouseId(id);
+                        setDocumentType("TRANSFER");
+                      }}
+                    >
+                      Chuyển sang kệ khác
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        const firstLine = inboundCompletedDoc.lines[0];
+                        setInboundCompletedDoc(null);
+                        setPreselectedLine({
+                          lotId: firstLine.lotId,
+                          locationId: firstLine.locationId,
+                        });
+                        setPreselectedTargetWarehouseId("");
+                        setDocumentType("ADJUSTMENT");
+                      }}
+                    >
+                      Điều chỉnh số lượng
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4DFD5] pt-3">
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 text-xs"
+                  onClick={() => {
+                    const targetDoc = inboundCompletedDoc;
+                    setInboundCompletedDoc(null);
+                    setPrintingDoc(targetDoc);
+                  }}
+                >
+                  <Printer size={13} />
+                  In phiếu nhập
+                </Button>
+                {inboundCompletedDoc.status === "CONFIRMED" && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-8 text-xs"
+                      onClick={() => {
+                        setInboundCompletedDoc(null);
+                        setSpaceView("heatmap");
+                        setTab("Sơ đồ & Vị trí");
+                      }}
+                    >
+                      Xem Sơ đồ kho
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-8 text-xs"
+                      onClick={() => {
+                        setInboundCompletedDoc(null);
+                        setTab("Tồn kho & Kiểm định");
+                      }}
+                    >
+                      Kiểm định KCS
+                    </Button>
+                  </>
+                )}
+                {inboundCompletedDoc.status === "DRAFT" && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-8 text-xs"
+                      onClick={() => {
+                        const targetDoc = inboundCompletedDoc;
+                        setInboundCompletedDoc(null);
+                        setPreselectedLine(null);
+                        setPreselectedTargetWarehouseId("");
+                        setEditingDocument(targetDoc);
+                        setDocumentType(targetDoc.type);
+                      }}
+                    >
+                      Sửa phiếu nháp
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-8 text-xs"
+                      onClick={() => {
+                        const targetDoc = inboundCompletedDoc;
+                        setInboundCompletedDoc(null);
+                        setConfirmation(targetDoc);
+                      }}
+                    >
+                      Xác nhận ngay
+                    </Button>
+                  </>
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => setInboundCompletedDoc(null)}
+              >
+                Xong
+              </Button>
+            </div>
+          </div>
         </Modal>
       )}
       {printingDoc && (
@@ -2629,15 +3070,15 @@ export function WarehouseManager() {
         >
           <div className="space-y-3 text-sm">
             <div className="grid grid-cols-3 gap-2.5">
-              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
-                <p className="text-[11px] text-stone-500">Tổng sổ cái</p>
-                <p className="mt-1 font-mono text-base font-bold text-stone-900">
+              <div className="rounded-xl border border-[#E4DFD5] bg-white p-3">
+                <p className="text-[11px] text-[#576B60]">Tổng sổ cái</p>
+                <p className="mt-1 font-mono text-base font-bold text-[#16261E]">
                   {quantity(reconcileResult.ledgerKg)} kg
                 </p>
               </div>
-              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
-                <p className="text-[11px] text-stone-500">Tổng tồn kho</p>
-                <p className="mt-1 font-mono text-base font-bold text-stone-900">
+              <div className="rounded-xl border border-[#E4DFD5] bg-white p-3">
+                <p className="text-[11px] text-[#576B60]">Tổng tồn kho</p>
+                <p className="mt-1 font-mono text-base font-bold text-[#16261E]">
                   {quantity(reconcileResult.balanceKg)} kg
                 </p>
               </div>
@@ -2645,7 +3086,7 @@ export function WarehouseManager() {
                 className={
                   "rounded-xl border p-3 " +
                   (reconcileResult.diffKg === 0
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    ? "border-emerald-200 bg-emerald-50 text-[#166534]"
                     : "border-rose-200 bg-rose-50 text-rose-900")
                 }
               >
@@ -2655,23 +3096,23 @@ export function WarehouseManager() {
                 </p>
               </div>
             </div>
-            <ul className="space-y-1.5 rounded-xl border border-stone-200 p-3 text-xs text-stone-700">
+            <ul className="space-y-1.5 rounded-xl border border-[#E4DFD5] bg-white p-3 text-xs text-[#576B60]">
               <li className="flex justify-between">
-                <span>Phiếu nháp treo quá hạn:</span>
-                <strong>{reconcileResult.staleDrafts}</strong>
+                <span>Phiếu nháp treo quá hạn</span>
+                <strong className="font-mono text-[#16261E]">{reconcileResult.staleDrafts}</strong>
               </li>
               <li className="flex justify-between">
-                <span>Giữ hàng treo lâu chưa xuất:</span>
-                <strong>{reconcileResult.staleReservations}</strong>
+                <span>Giữ hàng treo lâu</span>
+                <strong className="font-mono text-[#16261E]">{reconcileResult.staleReservations}</strong>
               </li>
               <li className="flex justify-between">
-                <span>Giữ hàng hết hạn vừa giải phóng:</span>
-                <strong>{reconcileResult.expiredReservations}</strong>
+                <span>Giữ hàng hết hạn đã giải phóng</span>
+                <strong className="font-mono text-[#16261E]">{reconcileResult.expiredReservations}</strong>
               </li>
             </ul>
-            <div className="flex justify-end pt-2">
-              <Button size="sm" onClick={() => setReconcileResult(null)}>
-                Đóng báo cáo
+            <div className="flex justify-end border-t border-[#E4DFD5] pt-3">
+              <Button size="sm" className="h-8 text-xs" onClick={() => setReconcileResult(null)}>
+                Đóng
               </Button>
             </div>
           </div>
@@ -2682,12 +3123,14 @@ export function WarehouseManager() {
           title={pendingConfirm.title}
           onClose={() => !busy && setPendingConfirm(null)}
         >
-          <div className="space-y-4 text-sm text-slate-600">
+          <div className="space-y-4 text-sm text-[#576B60]">
             <p>{pendingConfirm.description}</p>
-            <div className="flex justify-end gap-2 border-t pt-3">
+            <div className="flex justify-end gap-2 border-t border-[#E4DFD5] pt-3">
               <Button
                 type="button"
+                size="sm"
                 variant="secondary"
+                className="h-8 text-xs"
                 disabled={busy}
                 onClick={() => setPendingConfirm(null)}
               >
@@ -2695,7 +3138,9 @@ export function WarehouseManager() {
               </Button>
               <Button
                 type="button"
+                size="sm"
                 variant="danger"
+                className="h-8 text-xs"
                 disabled={busy}
                 onClick={async () => {
                   await pendingConfirm.onConfirm();
@@ -2710,16 +3155,20 @@ export function WarehouseManager() {
       )}
       {history && (
         <Modal title="Lịch sử xử lý cảnh báo" onClose={() => setHistory(null)}>
-          <div className="max-h-[60vh] space-y-3 overflow-auto">
-            {history.map((a) => (
-              <div key={a.id} className="rounded-lg border p-3 text-sm">
-                <Status value={a.status} />
-                <p className="mt-2">{a.note}</p>
-                <p className="text-xs text-slate-500">
-                  {a.actor} · {time(a.createdAt)}
-                </p>
-              </div>
-            ))}
+          <div className="max-h-[60vh] space-y-2.5 overflow-auto pr-0.5">
+            {history.length === 0 ? (
+              <p className="py-4 text-center text-xs text-[#576B60]">Chưa có lịch sử xử lý.</p>
+            ) : (
+              history.map((a) => (
+                <div key={a.id} className="rounded-xl border border-[#E4DFD5] bg-white p-3 text-xs">
+                  <Status value={a.status} />
+                  <p className="mt-1.5 text-[#16261E]">{a.note}</p>
+                  <p className="mt-1 text-[11px] text-[#576B60]">
+                    {a.actor} · {time(a.createdAt)}
+                  </p>
+                </div>
+              ))
+            )}
           </div>
         </Modal>
       )}

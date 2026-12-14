@@ -5,6 +5,7 @@ import com.example.myfullstackapp.rag.domain.KnowledgeLanguage;
 import com.example.myfullstackapp.rag.domain.KnowledgeSensitivity;
 import com.example.myfullstackapp.rag.domain.KnowledgeSourceType;
 import com.example.myfullstackapp.rag.dto.KnowledgeDocumentResponse;
+import com.example.myfullstackapp.rag.dto.KnowledgeSyncSummaryResponse;
 import com.example.myfullstackapp.rag.service.KnowledgeDocumentService;
 import com.example.myfullstackapp.rag.service.KnowledgeIndexingService;
 import com.example.myfullstackapp.rag.service.KnowledgeSyncService;
@@ -132,5 +133,21 @@ class KnowledgeAdminControllerSecurityTest {
         mvc.perform(get("/api/v1/admin/knowledge/documents/" + docId + "/versions/" + versionId + "/download")
                         .with(farmer))
                 .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/knowledge/documents/sync/system")
+                        .with(farmer).with(csrf()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminCanTriggerSystemKnowledgeSync() throws Exception {
+        when(syncService.syncSystemSources(true))
+                .thenReturn(new KnowledgeSyncSummaryResponse(2, 2, 0, List.of("ok")));
+
+        mvc.perform(post("/api/v1/admin/knowledge/documents/sync/system")
+                        .with(user("admin@example.com").roles("ADMIN"))
+                        .with(csrf()))
+                .andExpect(status().isOk());
+
+        verify(syncService).syncSystemSources(true);
     }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -37,6 +37,10 @@ interface Props {
   locationLabel: (locationId: string) => string;
   inspectionLotCode: (balanceId: string) => string;
   onInspect: (balance: Balance) => void;
+  onQuickDocument?: (
+    type: "OUTBOUND" | "TRANSFER" | "ADJUSTMENT",
+    balance: Balance
+  ) => void;
 }
 
 export function WarehouseStockTab({
@@ -61,6 +65,7 @@ export function WarehouseStockTab({
   locationLabel,
   inspectionLotCode,
   onInspect,
+  onQuickDocument,
 }: Props) {
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const [locationFilter, setLocationFilter] = useState<string>("ALL");
@@ -135,25 +140,32 @@ export function WarehouseStockTab({
   return (
     <>
       <WarehouseErrorNotice error={stockError} />
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
-        <label className="block min-w-[240px] max-w-md flex-1 space-y-1 text-xs font-medium text-[#576B60]">
-          <span>Tìm tồn theo lô, sản phẩm hoặc vị trí</span>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+        <div className="relative min-w-[220px] max-w-sm flex-1">
+          <Search
+            size={14}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[#576B60]"
+            aria-hidden="true"
+          />
           <Input
+            aria-label="Tìm tồn theo lô, sản phẩm hoặc vị trí"
+            className="h-8 bg-[#FBF9F5] pl-8 text-xs"
             value={stockSearch}
             maxLength={150}
             onChange={(e) => onStockSearchChange(e.target.value)}
-            placeholder="Nhập tên hoặc mã…"
+            placeholder="Tìm lô, sản phẩm, vị trí…"
           />
-        </label>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {zones.length > 0 && (
             <select
+              aria-label="Lọc theo khu vực"
               value={zoneFilter}
               onChange={(e) => {
                 setZoneFilter(e.target.value);
                 setLocationFilter("ALL");
               }}
-              className="h-8 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 text-xs font-medium text-[#45564D]"
+              className="h-8 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 text-xs font-medium text-[#16261E] outline-none focus:border-[#166534] focus:ring-2 focus:ring-[#166534]/15"
             >
               <option value="ALL">Tất cả khu vực</option>
               {zones.map((z) => (
@@ -166,9 +178,10 @@ export function WarehouseStockTab({
           )}
           {locations.length > 0 && (
             <select
+              aria-label="Lọc theo kệ"
               value={locationFilter}
               onChange={(e) => setLocationFilter(e.target.value)}
-              className="h-8 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 text-xs font-medium text-[#45564D]"
+              className="h-8 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 text-xs font-medium text-[#16261E] outline-none focus:border-[#166534] focus:ring-2 focus:ring-[#166534]/15"
             >
               <option value="ALL">Tất cả kệ</option>
               {locations
@@ -189,8 +202,8 @@ export function WarehouseStockTab({
           {(
             [
               ["ALL", "Tất cả"],
-              ["EXPIRING", "Sắp hết / quá hạn"],
-              ["HELD", "Đang cách ly"],
+              ["EXPIRING", "Sắp / quá hạn"],
+              ["HELD", "Cách ly"],
             ] as const
           ).map(([mode, label]) => (
             <button
@@ -198,10 +211,10 @@ export function WarehouseStockTab({
               type="button"
               onClick={() => onFilterModeChange(mode)}
               className={
-                "rounded-full border px-3 py-1.5 text-xs font-semibold transition " +
+                "h-8 rounded-full border px-3 text-xs font-semibold transition " +
                 (filterMode === mode
                   ? "border-[#166534] bg-[#166534] text-white shadow-2xs"
-                  : "border-[#E4DFD5] bg-[#FBF9F5] text-[#45564D] hover:bg-[#F4F1EA]")
+                  : "border-[#E4DFD5] bg-[#FBF9F5] text-[#576B60] hover:bg-[#F4F1EA] hover:text-[#16261E]")
               }
             >
               {label}
@@ -213,9 +226,9 @@ export function WarehouseStockTab({
             variant="secondary"
             disabled={!filteredRows.length}
             onClick={handleExportCsv}
-            className="ml-1 whitespace-nowrap"
+            className="h-8 whitespace-nowrap px-2.5 text-xs"
           >
-            <Download size={14} />
+            <Download size={13} />
             Xuất CSV
           </Button>
         </div>
@@ -239,14 +252,14 @@ export function WarehouseStockTab({
         {filteredRows.map((b) => (
           <tr key={b.id}>
             <td>
-              <span className="font-semibold text-slate-900">
+              <span className="font-semibold text-[#16261E]">
                 {b.productName || b.productId}
               </span>
-              <span className="block font-mono text-xs text-slate-500">
+              <span className="block font-mono text-xs text-[#576B60]">
                 {b.lotCode}
               </span>
             </td>
-            <td>{locationLabel(b.locationId)}</td>
+            <td className="text-[#16261E]">{locationLabel(b.locationId)}</td>
             <td>
               <span
                 className={
@@ -255,75 +268,149 @@ export function WarehouseStockTab({
                     ? "border-rose-200 bg-rose-50 text-rose-800"
                     : b.expiryDate <= expiryCutoffIso
                       ? "border-amber-200 bg-amber-50 text-amber-800"
-                      : "border-[#E4DFD5] bg-[#F4F1EA] text-[#45564D]")
+                      : "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]")
                 }
               >
                 {b.expiryDate}
               </span>
             </td>
-            <td className="text-right font-mono tabular-nums">
-              {quantity(b.quantityKg)} / {quantity(b.reservedKg)}
+            <td className="text-right font-mono tabular-nums text-[#16261E]">
+              {quantity(b.quantityKg)}
+              <span className="text-[#576B60]"> / {quantity(b.reservedKg)}</span>
             </td>
-            <td className="text-right font-mono font-semibold tabular-nums text-emerald-800">
+            <td className="text-right font-mono font-semibold tabular-nums text-[#166534]">
               {quantity(b.availableKg)}
             </td>
             <td>
-              <span>{b.held ? "Cách ly" : "Chưa cách ly"}</span>
-              {canOperate && (
-                <Button
-                  className="ml-2 whitespace-nowrap"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => onInspect(b)}
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={
+                    "inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
+                    (b.held
+                      ? "border-rose-200 bg-rose-50 text-rose-800"
+                      : "border-emerald-200 bg-emerald-50 text-[#166534]")
+                  }
                 >
-                  {b.held ? "Giải phóng" : "Cách ly"}
-                </Button>
-              )}
+                  {b.held ? "Cách ly" : "Bình thường"}
+                </span>
+                {canOperate && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      className="h-7 whitespace-nowrap px-2 text-xs"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => onInspect(b)}
+                    >
+                      {b.held ? "Giải phóng" : "Cách ly"}
+                    </Button>
+                    {onQuickDocument && !b.held && b.availableKg > 0 && (
+                      <>
+                        <Button
+                          className="h-7 whitespace-nowrap px-2 text-xs"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => onQuickDocument("TRANSFER", b)}
+                        >
+                          Chuyển kệ
+                        </Button>
+                        <Button
+                          className="h-7 whitespace-nowrap px-2 text-xs text-[#166534] hover:bg-emerald-50 hover:text-[#166534]"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onQuickDocument("OUTBOUND", b)}
+                        >
+                          Xuất
+                        </Button>
+                      </>
+                    )}
+                    {onQuickDocument && (
+                      <Button
+                        className="h-7 whitespace-nowrap px-2 text-xs text-[#576B60] hover:text-[#16261E]"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onQuickDocument("ADJUSTMENT", b)}
+                      >
+                        Điều chỉnh
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
             </td>
           </tr>
         ))}
       </WarehouseTable>
 
-      <div className="flex items-center justify-end gap-3 text-sm">
-        <span>
+      <div className="flex items-center justify-end gap-2 text-xs text-[#576B60]">
+        <span className="mr-1 tabular-nums">
+          Trang {stockPage + 1} ·{" "}
           {filteredRows.length !== rows.length
-            ? `${filteredRows.length} / ${rows.length} dòng (trang ${stockPage + 1})`
-            : `${rows.length} dòng trên trang ${stockPage + 1}`}
+            ? `${filteredRows.length}/${rows.length}`
+            : rows.length}{" "}
+          dòng
         </span>
         <Button
           size="sm"
           variant="secondary"
+          className="h-8 px-3 text-xs"
           disabled={stockPage === 0}
           onClick={() => onStockPageChange(stockPage - 1)}
         >
-          Tồn trước
+          Trước
         </Button>
         <Button
           size="sm"
           variant="secondary"
+          className="h-8 px-3 text-xs"
           disabled={!hasNext}
           onClick={() => onStockPageChange(stockPage + 1)}
         >
-          Tồn sau
+          Sau
         </Button>
       </div>
 
-      <h2 className="font-semibold">Lịch sử kiểm tra</h2>
-      <WarehouseErrorNotice error={inspectionsError} />
-      <WarehouseTable
-        head={["Thời gian", "Lô", "Kết quả", "Ghi nhận", "Người thực hiện"]}
-        empty={!inspections.length}
-      >
-        {inspections.map((i) => (
-          <tr key={i.id}>
-            <td>{formatTime(i.createdAt)}</td>
-            <td>{inspectionLotCode(i.balanceId)}</td>
-            <td>{i.held ? "Cách ly" : "Giải phóng"}</td>
-            <td>{i.note}</td>
-            <td>{i.actor}</td>
-          </tr>
-        ))}
-      </WarehouseTable>
+      <div className="space-y-2.5 pt-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-[#16261E]">
+            Lịch sử kiểm tra
+          </h2>
+          {inspections.length > 0 && (
+            <span className="rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#576B60]">
+              {inspections.length}
+            </span>
+          )}
+        </div>
+        <WarehouseErrorNotice error={inspectionsError} />
+        <WarehouseTable
+          head={["Thời gian", "Lô", "Kết quả", "Ghi nhận", "Người thực hiện"]}
+          empty={!inspections.length}
+        >
+          {inspections.map((i) => (
+            <tr key={i.id}>
+              <td className="whitespace-nowrap text-xs tabular-nums text-[#576B60]">
+                {formatTime(i.createdAt)}
+              </td>
+              <td className="font-mono text-xs font-medium text-[#16261E]">
+                {inspectionLotCode(i.balanceId)}
+              </td>
+              <td>
+                <span
+                  className={
+                    "inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold " +
+                    (i.held
+                      ? "border-rose-200 bg-rose-50 text-rose-800"
+                      : "border-emerald-200 bg-emerald-50 text-[#166534]")
+                  }
+                >
+                  {i.held ? "Cách ly" : "Giải phóng"}
+                </span>
+              </td>
+              <td className="text-[#16261E]">{i.note || "—"}</td>
+              <td className="text-xs text-[#576B60]">{i.actor}</td>
+            </tr>
+          ))}
+        </WarehouseTable>
+      </div>
     </>
   );
 }

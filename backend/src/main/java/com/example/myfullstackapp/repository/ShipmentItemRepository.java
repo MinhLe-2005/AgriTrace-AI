@@ -16,6 +16,8 @@ public interface ShipmentItemRepository extends JpaRepository<ShipmentItem, Long
 
     Optional<ShipmentItem> findByShipmentIdAndQrCodeIgnoreCase(Long shipmentId, String qrCode);
 
+    Optional<ShipmentItem> findByIdAndShipmentId(Long id, Long shipmentId);
+
     boolean existsByShipmentIdAndOrderItemId(Long shipmentId, Long orderItemId);
 
     @Query("""
@@ -38,7 +40,6 @@ public interface ShipmentItemRepository extends JpaRepository<ShipmentItem, Long
     BigDecimal sumActivePlannedQuantityByOrderItemIdAndLotCode(
             @Param("orderItemId") Long orderItemId,
             @Param("lotCode") String lotCode);
-
     @Query("""
             select si from ShipmentItem si
             join fetch si.shipment s

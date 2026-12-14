@@ -54,6 +54,7 @@ export default function DistributorReceivePage() {
   const [isReceiving, setIsReceiving] = useState(false);
   const [shipmentItems, setShipmentItems] = useState<DistributorShipmentItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
+  const [itemsLoadError, setItemsLoadError] = useState<string | null>(null);
   const [itemChecks, setItemChecks] = useState<
     Record<
       number,
@@ -124,21 +125,27 @@ export default function DistributorReceivePage() {
     setIsPickingUpBatch(true);
     try {
       const driverName = user?.name || "Tài xế Chuỗi Lạnh AgriTrace";
-      const updated = await farmerService.driverPickup(lot.code, { driverName });
+      const routedWh =
+        (lot.targetWarehouseId
+          ? warehouseDestinations.find((w) => w.id === lot.targetWarehouseId)
+          : undefined) ??
+        (lot.transportDestination
+          ? warehouseDestinations.find(
+              (w) => w.name.trim().toLowerCase() === lot.transportDestination!.trim().toLowerCase()
+            )
+          : undefined);
+      const matchedWh =
+        routedWh ??
+        warehouseDestinations.find((w) => w.id === pickupWarehouseId) ??
+        warehouseDestinations[0];
+      const destination = matchedWh?.name || lot.transportDestination || "Kho phân phối";
+
+      const updated = await farmerService.driverPickup(lot.code, { driverName, destination });
       setFarmerBatches((prev) => prev.map((b) => (b.code === updated.code ? updated : b)));
 
       const existingShipment = shipmentByLotCode.get(lot.code.toUpperCase());
       if (!existingShipment) {
         const origin = lot.farmName || lot.farmCode || "Nông trại nguồn gốc";
-        const matchedWh =
-          warehouseDestinations.find((w) => w.id === pickupWarehouseId) ??
-          warehouseDestinations.find(
-            (w) =>
-              lot.transportDestination &&
-              w.name.trim().toLowerCase() === lot.transportDestination.trim().toLowerCase()
-          ) ??
-          warehouseDestinations[0];
-        const destination = matchedWh?.name || lot.transportDestination || "Kho phân phối";
         const rawQty = Number(String(lot.qty ?? "").replace(",", "."));
         const rawUnit = (lot.unit || "kg").trim().toLowerCase();
         let effectiveQty = rawQty;
@@ -211,15 +218,18 @@ export default function DistributorReceivePage() {
     if (!selectedShipmentKey) {
       setShipmentItems([]);
       setItemChecks({});
+      setItemsLoadError(null);
       return;
     }
     let active = true;
     setLoadingItems(true);
+    setItemsLoadError(null);
     distributorService
       .getShipmentItems(selectedShipmentKey)
       .then((items) => {
         if (!active) return;
         setShipmentItems(items);
+        setItemsLoadError(null);
         const initial: typeof itemChecks = {};
         for (const item of items) {
           const defaultStatus: "DELIVERED" | "PARTIAL" | "DAMAGED" =
@@ -228,7 +238,7 @@ export default function DistributorReceivePage() {
               : item.itemStatus === "PARTIAL"
                 ? "PARTIAL"
                 : "DELIVERED";
-          initial[item.shipmentItemId] = {
+          initial[item.id] = {
             scannedQrCode: item.scannedQrCode ?? "",
             receivedQuantity: String(item.receivedQuantity > 0 ? item.receivedQuantity : item.plannedQuantity),
             damagedQuantity: String(item.damagedQuantity ?? 0),
@@ -240,10 +250,11 @@ export default function DistributorReceivePage() {
         }
         setItemChecks(initial);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (active) {
           setShipmentItems([]);
           setItemChecks({});
+          setItemsLoadError(getApiErrorMessage(err, "Không thể tải danh sách dòng hàng của chuyến."));
         }
       })
       .finally(() => {
@@ -258,40 +269,40 @@ export default function DistributorReceivePage() {
     const errors: Record<number, string> = {};
     for (const item of shipmentItems) {
       if (item.itemStatus === "CANCELLED") continue;
-      const check = itemChecks[item.shipmentItemId];
+      const check = itemChecks[item.id];
       if (!check) {
-        errors[item.shipmentItemId] = "Chưa kiểm tra dòng hàng";
+        errors[item.id] = "Chưa kiểm tra dòng hàng";
         continue;
       }
       const scanned = check.scannedQrCode.trim();
       if (item.qrCode && !scanned) {
-        errors[item.shipmentItemId] = "Chưa quét mã QR";
+        errors[item.id] = "Chưa quét mã QR";
         continue;
       }
       if (item.qrCode && scanned.toUpperCase() !== item.qrCode.trim().toUpperCase()) {
-        errors[item.shipmentItemId] = "Mã QR không khớp lô/dòng hàng";
+        errors[item.id] = "Mã QR không khớp lô/dòng hàng";
         continue;
       }
       const rec = Number(check.receivedQuantity);
       const dmg = Number(check.damagedQuantity || 0);
       if (Number.isNaN(rec) || rec < 0 || Number.isNaN(dmg) || dmg < 0) {
-        errors[item.shipmentItemId] = "Số lượng không hợp lệ";
+        errors[item.id] = "Số lượng không hợp lệ";
         continue;
       }
       if (rec + dmg > item.plannedQuantity) {
-        errors[item.shipmentItemId] = "Tổng nhận + hỏng vượt kế hoạch";
+        errors[item.id] = "Tổng nhận + hỏng vượt kế hoạch";
         continue;
       }
       if ((check.itemStatus === "PARTIAL" || check.itemStatus === "DAMAGED") && !check.issueNote.trim()) {
-        errors[item.shipmentItemId] = "Thiếu lý do giao thiếu/hư hỏng";
+        errors[item.id] = "Thiếu lý do giao thiếu/hư hỏng";
         continue;
       }
       if (check.itemStatus === "DAMAGED" && !check.proofPhotoUrl && !proofPhotoUrl) {
-        errors[item.shipmentItemId] = "Bắt buộc có ảnh bằng chứng hư hỏng";
+        errors[item.id] = "Bắt buộc có ảnh bằng chứng hư hỏng";
         continue;
       }
       if (!check.checked) {
-        errors[item.shipmentItemId] = "Chưa tick xác nhận đã kiểm đếm";
+        errors[item.id] = "Chưa tick xác nhận đã kiểm đếm";
       }
     }
     return errors;
@@ -311,8 +322,8 @@ export default function DistributorReceivePage() {
     if (matchedItem) {
       setItemChecks((prev) => ({
         ...prev,
-        [matchedItem.shipmentItemId]: {
-          ...(prev[matchedItem.shipmentItemId] ?? {
+        [matchedItem.id]: {
+          ...(prev[matchedItem.id] ?? {
             scannedQrCode: rawVal,
             receivedQuantity: String(matchedItem.plannedQuantity),
             damagedQuantity: "0",
@@ -324,7 +335,7 @@ export default function DistributorReceivePage() {
           checked: true,
         },
       }));
-      toast.success(`Đã quét QR cho dòng ${matchedItem.productName || matchedItem.lotCode || matchedItem.shipmentItemId}.`);
+      toast.success(`Đã quét QR cho dòng ${matchedItem.productName || matchedItem.lotCode || matchedItem.id}.`);
       return;
     }
     const found = shipments.find((shipment) => shipment.shipmentCode === shipmentCode);
@@ -400,6 +411,15 @@ export default function DistributorReceivePage() {
       return;
     }
 
+    if (loadingItems) {
+      toast.info("Đang tải danh sách dòng hàng, vui lòng chờ...");
+      return;
+    }
+    if (itemsLoadError) {
+      toast.error(itemsLoadError);
+      return;
+    }
+
     setIsReceiving(true);
     if (shipmentItems.length > 0) {
       if (hasChecklistBlockingErrors) {
@@ -417,9 +437,9 @@ export default function DistributorReceivePage() {
         items: shipmentItems
           .filter((item) => item.itemStatus !== "CANCELLED")
           .map((item) => {
-            const check = itemChecks[item.shipmentItemId];
+            const check = itemChecks[item.id];
             return {
-              shipmentItemId: item.shipmentItemId,
+              shipmentItemId: item.id,
               scannedQrCode: check?.scannedQrCode.trim() || undefined,
               receivedQuantity: Number(check?.receivedQuantity ?? item.plannedQuantity),
               damagedQuantity: Number(check?.damagedQuantity ?? 0),
@@ -500,6 +520,11 @@ export default function DistributorReceivePage() {
             {selectedShipment && loadingItems && (
               <p className="text-xs text-gray-500">Đang tải danh sách dòng hàng của chuyến...</p>
             )}
+            {selectedShipment && itemsLoadError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                {itemsLoadError} Không thể xác nhận tiếp nhận khi chưa tải được danh sách dòng hàng.
+              </div>
+            )}
             {selectedShipment && shipmentItems.length > 0 && (
               <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -511,7 +536,7 @@ export default function DistributorReceivePage() {
                   </span>
                 </div>
                 {shipmentItems.map((item) => {
-                  const check = itemChecks[item.shipmentItemId] ?? {
+                  const check = itemChecks[item.id] ?? {
                     scannedQrCode: "",
                     receivedQuantity: String(item.plannedQuantity),
                     damagedQuantity: "0",
@@ -519,14 +544,14 @@ export default function DistributorReceivePage() {
                     issueNote: "",
                     checked: false,
                   };
-                  const err = itemValidationErrors[item.shipmentItemId];
+                  const err = itemValidationErrors[item.id];
                   const qrMatch =
                     !item.qrCode ||
                     (check.scannedQrCode.trim() &&
                       check.scannedQrCode.trim().toUpperCase() === item.qrCode.trim().toUpperCase());
                   return (
                     <div
-                      key={item.shipmentItemId}
+                      key={item.id}
                       className={`rounded-xl border bg-white p-3.5 text-xs space-y-2.5 ${
                         err ? "border-rose-200" : "border-emerald-200"
                       }`}
@@ -572,7 +597,7 @@ export default function DistributorReceivePage() {
                             onChange={(e) =>
                               setItemChecks((prev) => ({
                                 ...prev,
-                                [item.shipmentItemId]: { ...check, scannedQrCode: e.target.value },
+                                [item.id]: { ...check, scannedQrCode: e.target.value },
                               }))
                             }
                             placeholder="Nhập hoặc quét mã QR của dòng này"
@@ -595,7 +620,7 @@ export default function DistributorReceivePage() {
                                 dmgNum > 0 ? "DAMAGED" : recNum < item.plannedQuantity ? "PARTIAL" : "DELIVERED";
                               setItemChecks((prev) => ({
                                 ...prev,
-                                [item.shipmentItemId]: {
+                                [item.id]: {
                                   ...check,
                                   receivedQuantity: nextRec,
                                   itemStatus: autoStatus,
@@ -621,7 +646,7 @@ export default function DistributorReceivePage() {
                                 dmgNum > 0 ? "DAMAGED" : recNum < item.plannedQuantity ? "PARTIAL" : "DELIVERED";
                               setItemChecks((prev) => ({
                                 ...prev,
-                                [item.shipmentItemId]: {
+                                [item.id]: {
                                   ...check,
                                   damagedQuantity: nextDmg,
                                   itemStatus: autoStatus,
@@ -641,7 +666,7 @@ export default function DistributorReceivePage() {
                             onChange={(e) =>
                               setItemChecks((prev) => ({
                                 ...prev,
-                                [item.shipmentItemId]: {
+                                [item.id]: {
                                   ...check,
                                   itemStatus: e.target.value as "DELIVERED" | "PARTIAL" | "DAMAGED",
                                 },
@@ -664,7 +689,7 @@ export default function DistributorReceivePage() {
                             onChange={(e) =>
                               setItemChecks((prev) => ({
                                 ...prev,
-                                [item.shipmentItemId]: { ...check, issueNote: e.target.value },
+                                [item.id]: { ...check, issueNote: e.target.value },
                               }))
                             }
                             placeholder="Nhập lý do nếu giao thiếu hoặc hư hỏng"
@@ -679,7 +704,7 @@ export default function DistributorReceivePage() {
                           onChange={(url) =>
                             setItemChecks((prev) => ({
                               ...prev,
-                              [item.shipmentItemId]: { ...check, proofPhotoUrl: url },
+                              [item.id]: { ...check, proofPhotoUrl: url },
                             }))
                           }
                           accent="amber"
@@ -696,7 +721,7 @@ export default function DistributorReceivePage() {
                             onChange={(e) =>
                               setItemChecks((prev) => ({
                                 ...prev,
-                                [item.shipmentItemId]: { ...check, checked: e.target.checked },
+                                [item.id]: { ...check, checked: e.target.checked },
                               }))
                             }
                             className="rounded border-gray-300"
@@ -711,7 +736,7 @@ export default function DistributorReceivePage() {
               </div>
             )}
             <button
-              disabled={isReceiving || !selectedShipment || hasChecklistBlockingErrors}
+              disabled={isReceiving || !selectedShipment || loadingItems || Boolean(itemsLoadError) || hasChecklistBlockingErrors}
               className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
             >
               <CheckCircle2 size={15} />
@@ -796,7 +821,14 @@ export default function DistributorReceivePage() {
                   <h4 className="font-bold text-gray-900 text-xs mt-2">{lot.product}</h4>
                   <div className="text-[11px] text-gray-500 mt-1 space-y-0.5">
                     <div>Sản lượng: <strong>{lot.qty} {lot.unit || "kg"}</strong></div>
-                    <div>Điểm đến: <strong>{lot.transportDestination || "Kho phân phối"}</strong></div>
+                    <div>
+                      Điểm đến: <strong>{lot.transportDestination || "Kho phân phối"}</strong>
+                      {lot.targetWarehouseId && (
+                        <span className="ml-1.5 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          Đích danh
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">

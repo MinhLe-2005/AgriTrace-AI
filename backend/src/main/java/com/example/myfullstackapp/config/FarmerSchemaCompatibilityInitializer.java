@@ -100,6 +100,13 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_distributor_shipment_messages_sender_client_message "
                             + "ON distributor_shipment_messages (lower(sender_email), client_message_id) "
                             + "WHERE client_message_id IS NOT NULL");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS order_code VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS order_item_id BIGINT");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS lot_code VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS message_type VARCHAR(32) NOT NULL DEFAULT 'USER'");
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_chat_messages_shipment_item ON distributor_shipment_messages(shipment_item_id)");
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_chat_messages_lot ON distributor_shipment_messages(lot_code)");
                     // Flyway is disabled in the normal dev profile. Keep the
                     // per-line shipment schema available for existing databases
                     // instead of relying on ddl-auto to infer indexes/checks.

@@ -131,9 +131,9 @@ export function WarehouseOverviewPanel({
     if (dashboard.openAlerts > 0) {
       items.push({
         key: "alerts",
-        label: `${dashboard.openAlerts} cảnh báo đang mở`,
-        detail: "Cần rà soát nhiệt độ / tồn rủi ro",
-        tone: "border-rose-200 bg-rose-50/80 text-rose-900",
+        label: `${dashboard.openAlerts} cảnh báo mở`,
+        detail: "Rà soát nhiệt độ & tồn rủi ro",
+        tone: "border-rose-200 bg-rose-50/75 text-rose-900",
         actionLabel: "Xử lý ngay",
         onClick: onJumpAlerts,
       });
@@ -142,8 +142,8 @@ export function WarehouseOverviewPanel({
       items.push({
         key: "expiring",
         label: `${dashboard.expiringBalances} lô cận / quá hạn`,
-        detail: "Ưu tiên xuất FEFO hoặc kiểm tra chất lượng",
-        tone: "border-amber-200 bg-amber-50/85 text-amber-900",
+        detail: "Ưu tiên xuất FEFO",
+        tone: "border-amber-200 bg-amber-50/80 text-amber-900",
         actionLabel: "Xem tồn cận hạn",
         onClick: onJumpExpiring,
       });
@@ -151,9 +151,9 @@ export function WarehouseOverviewPanel({
     if (dashboard.draftDocuments > 0) {
       items.push({
         key: "drafts",
-        label: `${dashboard.draftDocuments} phiếu nháp chờ duyệt`,
-        detail: "Xác nhận để cập nhật sổ cái tồn kho",
-        tone: "border-sky-200 bg-sky-50/85 text-sky-900",
+        label: `${dashboard.draftDocuments} phiếu nháp`,
+        detail: "Chờ xác nhận sổ cái",
+        tone: "border-sky-200 bg-sky-50/80 text-sky-900",
         actionLabel: "Mở phiếu nháp",
         onClick: onJumpDrafts,
       });
@@ -161,9 +161,9 @@ export function WarehouseOverviewPanel({
     if (dashboard.heldBalances > 0) {
       items.push({
         key: "held",
-        label: `${dashboard.heldBalances} lô đang cách ly`,
-        detail: "Đang khóa xuất cho tới khi giải phóng",
-        tone: "border-[#E4DFD5] bg-[#F6F3EC] text-[#16261E]",
+        label: `${dashboard.heldBalances} lô cách ly`,
+        detail: "Đang khóa xuất KCS",
+        tone: "border-[#E4DFD5] bg-[#FBF9F5] text-[#16261E]",
         actionLabel: "Xem lô cách ly",
         onClick: onJumpHeld,
       });
@@ -181,7 +181,7 @@ export function WarehouseOverviewPanel({
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <WarehouseErrorNotice error={dashboardError} />
 
       {dashboardPending && (
@@ -190,11 +190,11 @@ export function WarehouseOverviewPanel({
             {[0, 1, 2, 3].map((k) => (
               <div
                 key={k}
-                className="space-y-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-4"
+                className="space-y-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs"
               >
                 <div className="h-3 w-24 animate-pulse rounded bg-[#EFECE4]" />
                 <div className="h-7 w-28 animate-pulse rounded bg-[#EFECE4]" />
-                <div className="h-1.5 w-full animate-pulse rounded-full bg-[#F6F3EC]" />
+                <div className="h-1.5 w-full animate-pulse rounded-full bg-[#F4F1EA]" />
               </div>
             ))}
           </div>
@@ -209,7 +209,7 @@ export function WarehouseOverviewPanel({
         <>
           {/* 4 KPI Cards */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <article className="bento-card p-4">
+            <article className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
               <div className="flex items-center justify-between text-xs font-semibold text-[#576B60]">
                 <span>Tồn thực tế</span>
                 <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-50 text-[#166534]">
@@ -223,8 +223,8 @@ export function WarehouseOverviewPanel({
                 </span>
               </p>
               {dashboard.capacityKg > 0 && (
-                <div className="mt-3 space-y-1.5">
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFECE4]">
+                <div className="mt-2.5 space-y-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EFECE4]">
                     <div
                       className="h-full rounded-full bg-[#166534] transition-all"
                       style={{
@@ -236,19 +236,18 @@ export function WarehouseOverviewPanel({
                     />
                   </div>
                   <p className="text-[11px] font-medium text-[#576B60]">
-                    Chiếm{" "}
                     {Math.round(
                       (dashboard.onHandKg / dashboard.capacityKg) * 100
                     )}
-                    % sức chứa kho
+                    % sức chứa
                   </p>
                 </div>
               )}
             </article>
 
-            <article className="bento-card p-4">
+            <article className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
               <div className="flex items-center justify-between text-xs font-semibold text-[#576B60]">
-                <span>Đang giữ cho đơn</span>
+                <span>Đang giữ đơn</span>
                 <span className="flex size-8 items-center justify-center rounded-xl bg-amber-50 text-[#A3630A]">
                   <PackageCheck size={16} />
                 </span>
@@ -259,14 +258,14 @@ export function WarehouseOverviewPanel({
                   kg
                 </span>
               </p>
-              <p className="mt-3 text-[11px] text-[#576B60]">
-                Đã phân bổ FEFO chờ xuất giao
+              <p className="mt-2.5 text-[11px] text-[#576B60]">
+                Phân bổ FEFO
               </p>
             </article>
 
-            <article className="bento-card p-4">
+            <article className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
               <div className="flex items-center justify-between text-xs font-semibold text-[#576B60]">
-                <span>Khả dụng xuất ngay</span>
+                <span>Khả dụng</span>
                 <span className="flex size-8 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
                   <ArrowUpFromLine size={16} />
                 </span>
@@ -277,14 +276,14 @@ export function WarehouseOverviewPanel({
                   kg
                 </span>
               </p>
-              <p className="mt-3 text-[11px] text-[#576B60]">
-                Đạt chuẩn, không bị giữ hay cách ly
+              <p className="mt-2.5 text-[11px] text-[#576B60]">
+                Sẵn sàng xuất
               </p>
             </article>
 
-            <article className="bento-card p-4">
+            <article className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
               <div className="flex items-center justify-between text-xs font-semibold text-[#576B60]">
-                <span>Sức chứa thiết kế</span>
+                <span>Sức chứa</span>
                 <span className="flex size-8 items-center justify-center rounded-xl bg-[#F4F1EA] text-[#16261E]">
                   <WarehouseIcon size={16} />
                 </span>
@@ -295,29 +294,29 @@ export function WarehouseOverviewPanel({
                   kg
                 </span>
               </p>
-              <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+              <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
                 <button
                   type="button"
                   onClick={onJumpInbound}
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800 hover:bg-emerald-100"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono font-medium text-emerald-800 hover:bg-emerald-100"
                 >
-                  <ArrowDownToLine size={11} />+{quantity(dashboard.inboundKg)} kg
+                  <ArrowDownToLine size={11} />+{quantity(dashboard.inboundKg)}
                 </button>
                 <button
                   type="button"
                   onClick={onJumpOutbound}
-                  className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 font-medium text-sky-800 hover:bg-sky-100"
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono font-medium text-sky-800 hover:bg-sky-100"
                 >
-                  <ArrowUpFromLine size={11} />-{quantity(dashboard.outboundKg)} kg
+                  <ArrowUpFromLine size={11} />-{quantity(dashboard.outboundKg)}
                 </button>
                 {(dashboard.returnedKg ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-900">
-                    Hoàn +{quantity(dashboard.returnedKg)} kg
+                    Hoàn +{quantity(dashboard.returnedKg)}
                   </span>
                 )}
                 {(dashboard.disposedKg ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-medium text-rose-800">
-                    Hủy -{quantity(dashboard.disposedKg)} kg
+                    Hủy -{quantity(dashboard.disposedKg)}
                   </span>
                 )}
               </div>
@@ -326,24 +325,23 @@ export function WarehouseOverviewPanel({
 
           {/* Action Center */}
           <section className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 ${
+                urgentItems.length > 0 ? "mb-3" : ""
+              }`}
+            >
               <div className="flex items-center gap-2">
                 <span className="flex size-7 items-center justify-center rounded-lg bg-amber-50 text-[#A3630A]">
                   <ClipboardList size={15} />
                 </span>
-                <div>
-                  <h2 className="text-sm font-bold text-[#16261E]">
-                    Việc cần xử lý ngay
-                  </h2>
-                  <p className="text-xs text-[#576B60]">
-                    Ưu tiên thao tác theo tình trạng thực tế của kho trong kỳ
-                  </p>
-                </div>
+                <h2 className="text-sm font-bold text-[#16261E]">
+                  Việc cần xử lý
+                </h2>
               </div>
               {!urgentItems.length && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-[#166534]">
                   <CheckCircle2 size={14} />
-                  Kho vận hành ổn định
+                  Kho ổn định
                 </span>
               )}
             </div>
@@ -354,7 +352,7 @@ export function WarehouseOverviewPanel({
                     key={item.key}
                     type="button"
                     onClick={item.onClick}
-                    className={`group flex flex-col justify-between rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-sm ${item.tone}`}
+                    className={`group flex flex-col justify-between rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-xs ${item.tone}`}
                   >
                     <div>
                       <p className="flex items-center gap-1.5 text-xs font-bold">
@@ -366,7 +364,7 @@ export function WarehouseOverviewPanel({
                         {item.detail}
                       </p>
                     </div>
-                    <span className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold group-hover:underline">
+                    <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold group-hover:underline">
                       {item.actionLabel}
                       <ArrowRight size={12} />
                     </span>
@@ -380,14 +378,9 @@ export function WarehouseOverviewPanel({
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-[#16261E]">
-                    Lưu lượng nhập / xuất theo ngày
-                  </h2>
-                  <p className="text-xs text-[#576B60]">
-                    Tổng hợp các ngày phát sinh giao dịch gần nhất trong kỳ lọc
-                  </p>
-                </div>
+                <h2 className="text-sm font-bold text-[#16261E]">
+                  Lưu lượng nhập / xuất
+                </h2>
                 <div className="flex items-center gap-3 text-[11px] font-medium text-[#576B60]">
                   <span className="inline-flex items-center gap-1">
                     <span className="size-2.5 rounded-full bg-[#166534]" />
@@ -401,7 +394,7 @@ export function WarehouseOverviewPanel({
               </div>
               {dailySeries.length === 0 ? (
                 <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-[#E4DFD5] bg-[#FBF9F5] text-xs text-[#576B60]">
-                  Chưa có biến động nhập/xuất trong khoảng ngày đã chọn.
+                  Chưa có giao dịch trong kỳ.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -477,15 +470,12 @@ export function WarehouseOverviewPanel({
             <section className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
               <div className="mb-3">
                 <h2 className="text-sm font-bold text-[#16261E]">
-                  Cơ cấu & sức khỏe tồn kho
+                  Cơ cấu tồn kho
                 </h2>
-                <p className="text-xs text-[#576B60]">
-                  Phân bổ khối lượng đang lưu trong kho theo trạng thái sẵn sàng
-                </p>
               </div>
               {!healthBreakdown || healthBreakdown.total === 0 ? (
                 <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-[#E4DFD5] bg-[#FBF9F5] text-xs text-[#576B60]">
-                  Kho hiện chưa có tồn hàng.
+                  Kho chưa có tồn hàng.
                 </div>
               ) : (
                 <div className="space-y-4 pt-1">
@@ -560,20 +550,13 @@ export function WarehouseOverviewPanel({
 
       {/* Consumption Forecast */}
       <section className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-emerald-50 text-[#166534]">
-              <TrendingUp size={15} />
-            </span>
-            <div>
-              <h2 className="text-sm font-bold text-[#16261E]">
-                Ước tính tiêu thụ từ lịch sử xuất (14 ngày)
-              </h2>
-              <p className="text-xs text-[#576B60]">
-                Cần tối thiểu 3 biến động xuất kho để tính tốc độ tiêu thụ gợi ý
-              </p>
-            </div>
-          </div>
+        <div className="flex items-center gap-2">
+          <span className="flex size-7 items-center justify-center rounded-lg bg-emerald-50 text-[#166534]">
+            <TrendingUp size={15} />
+          </span>
+          <h2 className="text-sm font-bold text-[#16261E]">
+            Dự báo tiêu thụ (14 ngày)
+          </h2>
         </div>
         <WarehouseErrorNotice error={forecastError} />
         <WarehouseTable
@@ -581,9 +564,9 @@ export function WarehouseOverviewPanel({
             "Sản phẩm",
             "Khả dụng (kg)",
             "Xuất TB/ngày",
-            "Ngày xuất hết",
+            "Ngày hết tồn",
             "Đánh giá",
-            "Thao tác nhanh",
+            "Thao tác",
           ]}
           numericCols={[1, 2, 3]}
           empty={!forecasts?.length}
@@ -612,7 +595,7 @@ export function WarehouseOverviewPanel({
                   {insufficientHistory ? (
                     <span
                       title={f.recommendation}
-                      className="inline-flex items-center rounded-full border border-[#E4DFD5] bg-[#F6F3EC] px-2.5 py-0.5 text-[11px] font-medium text-[#576B60]"
+                      className="inline-flex items-center rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2.5 py-0.5 text-[11px] font-medium text-[#576B60]"
                     >
                       Chưa đủ dữ liệu (&lt;3 lần xuất)
                     </span>
@@ -627,7 +610,7 @@ export function WarehouseOverviewPanel({
                     <Button
                       size="sm"
                       variant="secondary"
-                      className="whitespace-nowrap"
+                      className="h-7 whitespace-nowrap text-xs"
                       onClick={() => onSuggestFefo(f)}
                     >
                       Đề xuất FEFO

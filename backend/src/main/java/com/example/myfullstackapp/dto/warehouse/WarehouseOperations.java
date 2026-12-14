@@ -134,7 +134,12 @@ public final class WarehouseOperations {
 
     public record TransferReceiveLine(
             @NotNull UUID lineId,
-            @NotNull @DecimalMin("0") @Digits(integer = 11, fraction = 3) BigDecimal receivedKg) {}
+            @NotNull @DecimalMin("0.000") @Digits(integer = 12, fraction = 3) BigDecimal receivedKg,
+            UUID targetLocationId) {
+        public TransferReceiveLine(UUID lineId, BigDecimal receivedKg) {
+            this(lineId, receivedKg, null);
+        }
+    }
 
     public record TransferReceiveInput(
             @NotEmpty @Size(max = 100) List<@Valid TransferReceiveLine> lines,
@@ -408,7 +413,53 @@ public final class WarehouseOperations {
             String productName,
             BigDecimal damagedKg,
             UUID targetWarehouseId,
-            String targetWarehouseName) {
+            String targetWarehouseName,
+            String farmName,
+            String shipmentDriverName,
+            String shipmentVehicleNumber,
+            Double shipmentTemperatureC,
+            String shipmentDestination) {
+        public LotSummary(
+                String id,
+                String productId,
+                String lotCode,
+                LocalDate expiryDate,
+                BigDecimal initialQuantity,
+                String unit,
+                String status,
+                BigDecimal receivedKg,
+                BigDecimal remainingReceivableKg,
+                String transportStatus,
+                String shipmentCode,
+                String shipmentStatus,
+                String productName,
+                BigDecimal damagedKg,
+                UUID targetWarehouseId,
+                String targetWarehouseName) {
+            this(
+                    id,
+                    productId,
+                    lotCode,
+                    expiryDate,
+                    initialQuantity,
+                    unit,
+                    status,
+                    receivedKg,
+                    remainingReceivableKg,
+                    transportStatus,
+                    shipmentCode,
+                    shipmentStatus,
+                    productName,
+                    damagedKg,
+                    targetWarehouseId,
+                    targetWarehouseName,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
+        }
+
         public LotSummary(
                 String id,
                 String productId,
@@ -439,6 +490,11 @@ public final class WarehouseOperations {
                     productName,
                     BigDecimal.ZERO,
                     null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
                     null);
         }
 
@@ -465,6 +521,11 @@ public final class WarehouseOperations {
                     null,
                     productId,
                     BigDecimal.ZERO,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
                     null,
                     null);
         }

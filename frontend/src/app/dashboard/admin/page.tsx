@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   Clock,
   Crown,
-  Database,
   DollarSign,
   Edit,
   Eye,
@@ -36,6 +35,7 @@ import {
   Truck,
   UserCheck,
   Users,
+  Warehouse,
   X,
   ArrowRight,
   MessageSquare,
@@ -43,11 +43,11 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { AdminRagPanel } from "@/features/admin/AdminRagPanel";
 
 import { ErrorState, LoadingSkeleton } from "@/components/ui/states";
 import { AdminPageHeader, AdminStatCard } from "@/features/admin/admin-ui";
 import { AdminRevenueDashboard } from "@/features/admin/AdminRevenueDashboard";
+import { AdminWarehouseGovernancePanel } from "@/features/admin/AdminWarehouseGovernancePanel";
 import { AdminMessagesPanel } from "@/features/order-chat/AdminMessagesPanel";
 import { AdminTransportChatPanel } from "@/features/distributor/AdminTransportChatPanel";
 import { DeliveryProofCard } from "@/components/common/DeliveryProofCard";
@@ -99,8 +99,8 @@ function submittedAt(value: string) {
   return new Date(value).toLocaleString("vi-VN");
 }
 
-type AdminTab = "verifications" | "revenue" | "farms" | "batches" | "certs" | "orders" | "vouchers" | "loyalty" | "events" | "blog" | "rag" | "messages" | "transport-messages";
-const ADMIN_TABS: AdminTab[] = ["verifications", "revenue", "farms", "batches", "certs", "orders", "vouchers", "loyalty", "events", "blog", "rag", "messages", "transport-messages"];
+type AdminTab = "verifications" | "revenue" | "farms" | "batches" | "certs" | "orders" | "warehouses" | "vouchers" | "loyalty" | "events" | "blog" | "messages" | "transport-messages";
+const ADMIN_TABS: AdminTab[] = ["verifications", "revenue", "farms", "batches", "certs", "orders", "warehouses", "vouchers", "loyalty", "events", "blog", "messages", "transport-messages"];
 
 function AdminPortalContent() {
   const searchParams = useSearchParams();
@@ -1275,11 +1275,11 @@ function AdminPortalContent() {
     batches: { title: "Duyệt lô thu hoạch & xuất kho", description: "Thẩm định hồ sơ kiểm nghiệm KCS và tiêu chuẩn VietGAP/GlobalGAP trước khi cấp lệnh xuất kho.", icon: Package, tone: "forest" as const, meta: `${pendingBatchesCount} lô chờ duyệt` },
     certs: { title: "Duyệt chứng nhận & gia hạn", description: "Thẩm định hồ sơ đăng ký cấp mới hoặc gia hạn chứng chỉ chất lượng nông trại.", icon: Award, tone: "amber" as const, meta: `${pendingCertsCount} chứng nhận chờ` },
     orders: { title: "Quản lý đơn hàng hệ thống", description: "Giám sát vòng đời đơn hàng và điều phối các bước chuyển trạng thái được phép.", icon: ShoppingBag, tone: "ocean" as const, meta: `${orders.length} đơn hàng` },
+    warehouses: { title: "Quản trị kho lạnh & phân quyền nhân sự", description: "Tạo, sửa, tạm ngưng chi nhánh kho, gán quyền phụ trách cho tài khoản Kho và kiểm tra nhật ký bảo mật.", icon: Warehouse, tone: "forest" as const, meta: "Quản trị đa kho" },
     vouchers: { title: "Kho voucher & ưu đãi", description: "Quản lý mã khuyến mãi, điều kiện áp dụng và trạng thái sử dụng trên toàn hệ thống.", icon: Ticket, tone: "violet" as const, meta: `${vouchers.length} voucher` },
     loyalty: { title: "Hội viên AgriClub", description: "Theo dõi hạng thành viên, điểm thưởng và lịch sử chi tiêu của khách hàng.", icon: Crown, tone: "amber" as const, meta: `${members.length} hội viên` },
     events: { title: "Sự kiện & mùa vụ", description: "Quản lý thời gian, ưu đãi và phạm vi nông sản áp dụng cho từng chiến dịch.", icon: CalendarDays, tone: "teal" as const, meta: `${campaigns.length} chiến dịch` },
     blog: { title: "Quản trị blog & cẩm nang", description: "Quản lý nội dung, chuyên mục, trạng thái xuất bản và thông tin tác giả.", icon: BookOpen, tone: "indigo" as const, meta: `${blogPosts.length} bài viết` },
-    rag: { title: "Kho tri thức AI (Hybrid RAG)", description: "Quản lý tri thức PostgreSQL pgvector (768 chiều), đồng bộ blog/sản phẩm và bổ sung FAQ mới cho Chatbot.", icon: Database, tone: "teal" as const, meta: "pgvector 768d" },
     messages: { title: "Hộp thư & khiếu nại khách hàng", description: "Tiếp nhận khiếu nại hoàn tiền, chat trực tiếp với người mua và phê duyệt bồi hoàn theo chuẩn chuỗi lạnh.", icon: MessageSquare, tone: "amber" as const, meta: "Hộp Thư Đơn Hàng" },
     "transport-messages": { title: "Trao đổi vận chuyển", description: "Theo dõi và điều phối tin nhắn thời gian thực với Nhà phân phối trên mọi chuyến đã được phân công.", icon: Truck, tone: "teal" as const, meta: "Hộp Thư Vận Chuyển" },
   } satisfies Record<AdminTab, { title: string; description: string; icon: typeof Shield; tone: "forest" | "ocean" | "violet" | "amber" | "teal" | "indigo"; meta: string }>;
@@ -1296,6 +1296,7 @@ function AdminPortalContent() {
     { key: "batches" as const, label: "Duyệt Lô Xuất Kho", icon: Package, badge: pendingBatchesCount },
     { key: "certs" as const, label: "Duyệt Chứng Nhận", icon: Award, badge: pendingCertsCount },
     { key: "orders" as const, label: "Đơn Hàng", icon: ShoppingBag, badge: orders.length },
+    { key: "warehouses" as const, label: "Kho & Phân Quyền", icon: Warehouse, badge: "RBAC" },
     { key: "messages" as const, label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, badge: pendingSupportCount },
     { key: "transport-messages" as const, label: "Trao Đổi Vận Chuyển", icon: Truck, badge: transportUnreadCount },
     { key: "vouchers" as const, label: "Voucher", icon: Ticket, badge: vouchers.length },
@@ -4364,7 +4365,7 @@ function AdminPortalContent() {
           onDisputeResolved={fetchOrders}
         />
       )}
-      {activeTab === "rag" && <AdminRagPanel />}
+      {activeTab === "warehouses" && <AdminWarehouseGovernancePanel />}
       {activeTab === "transport-messages" && <AdminTransportChatPanel />}
       {showCreateVoucherModal && (
         <div onClick={() => setShowCreateVoucherModal(false)} className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs animate-fade-in cursor-pointer">

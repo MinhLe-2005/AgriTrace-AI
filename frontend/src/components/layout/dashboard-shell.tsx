@@ -82,7 +82,7 @@ const warehouseNavigation: NavItem[] = [
   { href: "/dashboard/warehouse?tab=stock", label: "Tồn Kho & Kiểm Định", icon: PackageCheck, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=documents", label: "Phiếu Kho & FEFO", icon: ClipboardList, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=monitoring", label: "Chuỗi Lạnh IoT & Cảnh Báo", icon: Activity, group: "Không gian kho đang chọn" },
-  { href: "/dashboard/warehouse?tab=movements", label: "Nhân Sự, Quyền & Nhật Ký", icon: History, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=movements", label: "Nhật Ký Biến Động Tồn", icon: History, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?action=inbound", label: "Quét Mã Nhập Kho", icon: QrCode, group: "Thao tác nhanh" },
 ];
 
@@ -105,15 +105,14 @@ const adminNavigation: NavItem[] = [
   { href: "/dashboard/admin?tab=batches", label: "Duyệt Lô Xuất Kho", icon: PackageCheck, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=certs", label: "Duyệt Chứng Nhận Nông Trại", icon: Award, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=orders", label: "Quản Lý Đơn Hàng Hệ Thống", icon: ClipboardList, group: "Vận hành & Khách hàng" },
-  { href: "/dashboard/warehouse?tab=network", label: "Mạng Lưới Kho & Khu Vực", icon: Warehouse, group: "Vận hành & Khách hàng" },
+  { href: "/dashboard/admin?tab=warehouses", label: "Quản Trị Kho & Phân Quyền", icon: Warehouse, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=messages", label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=transport-messages", label: "Trao Đổi Vận Chuyển", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=loyalty", label: "Quản Lý Hội Viên AgriClub", icon: Crown, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=events", label: "Quản Lý Sự Kiện & Mùa Vụ", icon: CalendarRange, group: "Marketing & Nội dung" },
   { href: "/dashboard/admin?tab=vouchers", label: "Quản Lý Voucher & Ưu Đãi", icon: Ticket, group: "Marketing & Nội dung" },
   { href: "/dashboard/admin?tab=blog", label: "Quản Trị Blog & Cẩm Nang", icon: BookOpen, group: "Marketing & Nội dung" },
-  { href: "/dashboard/admin?tab=rag", label: "Kho Tri Thức AI (RAG)", icon: Database, group: "Marketing & Nội dung" },
-  { href: "/dashboard/admin/knowledge", label: "Quản Lý Tài Liệu RAG", icon: Database, group: "Hệ thống" },
+  { href: "/dashboard/admin/knowledge", label: "Kho Tri Thức AI (RAG)", icon: Database, group: "Hệ thống" },
   { href: "/dashboard/users", label: "Quản Lý Người Dùng", icon: Users, group: "Hệ thống" },
 ];
 

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Activity, Bell, Plus, RefreshCw, Settings2 } from "lucide-react";
 import { warehouseMonitoringService as service } from "@/services/warehouse-monitoring.service";
 import { warehouseService } from "@/services/warehouse.service";
 import { getApiErrorMessage } from "@/lib/api";
@@ -29,6 +30,45 @@ const kinds: Record<MonitoringRuleKind, string> = {
   NEAR_EXPIRY_HIGH_STOCK: "Gần hết hạn và tồn lớn",
   SHELF_LIFE_LOW_HIGH_STOCK: "Phần trăm hạn dùng thấp và tồn lớn",
 };
+
+const SEVERITY_META: Record<string, { label: string; cls: string }> = {
+  CRITICAL: {
+    label: "Khẩn cấp",
+    cls: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+  HIGH: {
+    label: "Cao",
+    cls: "border-orange-200 bg-orange-50 text-orange-800",
+  },
+  MEDIUM: {
+    label: "Trung bình",
+    cls: "border-amber-200 bg-amber-50 text-amber-800",
+  },
+};
+
+const DELIVERY_STATUS_META: Record<string, { label: string; cls: string }> = {
+  PENDING: {
+    label: "Chờ gửi",
+    cls: "border-[#E4DFD5] bg-[#F4F1EA] text-[#45564D]",
+  },
+  RETRY: {
+    label: "Chờ thử lại",
+    cls: "border-amber-200 bg-amber-50 text-amber-900",
+  },
+  SENT: {
+    label: "Đã gửi",
+    cls: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  },
+  FAILED: {
+    label: "Thất bại",
+    cls: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+  CANCELLED: {
+    label: "Đã hủy",
+    cls: "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]",
+  },
+};
+
 const formatTime = (value?: string | null) =>
   value
     ? new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })
@@ -36,39 +76,50 @@ const formatTime = (value?: string | null) =>
 const value = (data: FormData, key: string) =>
   String(data.get(key) ?? "").trim();
 const number = (data: FormData, key: string) => Number(data.get(key));
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1 text-sm">
+    <label className="block space-y-1 text-xs font-semibold text-[#45564D]">
       <span>{label}</span>
       {children}
     </label>
   );
 }
+
 export function WarehouseLiveBadge({
   status,
 }: {
   status: WarehouseLiveStatus;
 }) {
   const text = {
-    connecting: "Đang kết nối trực tiếp",
-    connected: "Đang cập nhật trực tiếp",
-    reconnecting: "Đang kết nối lại · tự tải dự phòng",
-    offline: "Chưa kết nối trực tiếp",
+    connecting: "Đang kết nối…",
+    connected: "Trực tiếp",
+    reconnecting: "Đang kết nối lại",
+    offline: "Ngoại tuyến",
   }[status];
+  const connected = status === "connected";
   return (
     <span
       role="status"
       className={
         "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
-        (status === "connected"
+        (connected
           ? "border-emerald-200 bg-emerald-50 text-emerald-900"
           : "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]")
       }
     >
+      <span
+        aria-hidden="true"
+        className={
+          "h-1.5 w-1.5 rounded-full " +
+          (connected ? "bg-[#166534]" : "bg-[#8B978E]")
+        }
+      />
       {text}
     </span>
   );
 }
+
 function SingleSvgChart({
   points,
   values,
@@ -108,10 +159,11 @@ function SingleSvgChart({
 
   return (
     <div className="space-y-1">
-      <div className="flex items-center justify-between text-xs font-medium">
+      <div className="flex items-center justify-between text-xs font-semibold">
         <span style={{ color }}>{label}</span>
-        <span className="text-slate-500 font-normal">
-          Min: {Math.min(...values).toFixed(1)} {unit} · Max: {Math.max(...values).toFixed(1)} {unit}
+        <span className="font-normal tabular-nums text-[#576B60]">
+          Min: {Math.min(...values).toFixed(1)} {unit} · Max:{" "}
+          {Math.max(...values).toFixed(1)} {unit}
         </span>
       </div>
       <svg
@@ -120,7 +172,7 @@ function SingleSvgChart({
         aria-label={label}
         className="w-full"
       >
-        <line x1="20" y1="150" x2="700" y2="150" stroke="#cbd5e1" />
+        <line x1="20" y1="150" x2="700" y2="150" stroke="#E4DFD5" />
         {segments.map((segment, index) => (
           <polyline
             key={index}
@@ -130,16 +182,16 @@ function SingleSvgChart({
             strokeWidth="2"
           />
         ))}
-        <text x="20" y="18" fontSize="12" fill="#475569">
+        <text x="20" y="18" fontSize="12" fill="#45564D">
           {maximum.toFixed(1)} {unit}
         </text>
-        <text x="20" y="140" fontSize="11" fill="#94a3b8">
+        <text x="20" y="140" fontSize="11" fill="#8B978E">
           {minimum.toFixed(1)} {unit}
         </text>
-        <text x="20" y="170" fontSize="11" fill="#64748b">
+        <text x="20" y="170" fontSize="11" fill="#576B60">
           {formatTime(points[0].recordedAt)}
         </text>
-        <text x="700" y="170" textAnchor="end" fontSize="11" fill="#64748b">
+        <text x="700" y="170" textAnchor="end" fontSize="11" fill="#576B60">
           {formatTime(points[points.length - 1].recordedAt)}
         </text>
       </svg>
@@ -154,13 +206,15 @@ function ReadingChart({
   rows: SensorReading[];
   maxGap: number;
 }) {
-  const [metric, setMetric] = useState<"both" | "temperature" | "humidity">("both");
+  const [metric, setMetric] = useState<"both" | "temperature" | "humidity">(
+    "both"
+  );
   const points = [...rows].reverse();
   if (points.length < 2)
     return (
-      <p className="text-sm text-slate-500">
-        Cần ít nhất hai bản đo để vẽ biểu đồ.
-      </p>
+      <div className="rounded-2xl border border-[#E4DFD5] bg-[#FBF9F5] px-4 py-6 text-center text-xs text-[#576B60]">
+        Cần ít nhất 2 bản đo để hiển thị biểu đồ.
+      </div>
     );
   const temperatures = points.map((p) => p.temperature);
   const humidities = points.map((p) => p.humidity);
@@ -169,18 +223,23 @@ function ReadingChart({
 
   return (
     <div className="space-y-3 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
-      <div className="flex items-center justify-between border-b pb-2">
-        <h4 className="text-sm font-semibold text-slate-800">
-          Biểu đồ nhiệt độ & độ ẩm
-        </h4>
-        <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFECE4] pb-2.5">
+        <div className="flex items-center gap-2">
+          <h4 className="text-sm font-semibold text-[#16261E]">
+            Biểu đồ nhiệt độ & độ ẩm
+          </h4>
+          <span className="text-[11px] text-[#576B60]">
+            Ngắt khi mất tín hiệu &gt; {maxGap}s
+          </span>
+        </div>
+        <div className="flex gap-1 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-0.5 text-xs">
           <button
             type="button"
             onClick={() => setMetric("both")}
-            className={`rounded px-2.5 py-1 transition-colors ${
+            className={`rounded-lg px-2.5 py-1 transition-colors ${
               metric === "both"
-                ? "bg-white text-slate-900 shadow-sm font-medium"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-white font-semibold text-[#16261E] shadow-2xs"
+                : "text-[#576B60] hover:text-[#16261E]"
             }`}
           >
             Cả hai
@@ -188,10 +247,10 @@ function ReadingChart({
           <button
             type="button"
             onClick={() => setMetric("temperature")}
-            className={`rounded px-2.5 py-1 transition-colors ${
+            className={`rounded-lg px-2.5 py-1 transition-colors ${
               metric === "temperature"
-                ? "bg-white text-emerald-700 shadow-sm font-medium"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-white font-semibold text-[#166534] shadow-2xs"
+                : "text-[#576B60] hover:text-[#16261E]"
             }`}
           >
             Nhiệt độ (°C)
@@ -199,10 +258,10 @@ function ReadingChart({
           <button
             type="button"
             onClick={() => setMetric("humidity")}
-            className={`rounded px-2.5 py-1 transition-colors ${
+            className={`rounded-lg px-2.5 py-1 transition-colors ${
               metric === "humidity"
-                ? "bg-white text-sky-700 shadow-sm font-medium"
-                : "text-slate-600 hover:text-slate-900"
+                ? "bg-white font-semibold text-sky-700 shadow-2xs"
+                : "text-[#576B60] hover:text-[#16261E]"
             }`}
           >
             Độ ẩm (%)
@@ -215,11 +274,11 @@ function ReadingChart({
           points={points}
           values={temperatures}
           unit="°C"
-          color="#047857"
+          color="#166534"
           start={start}
           end={end}
           maxGap={maxGap}
-          label="Nhiệt độ môi trường (°C)"
+          label="Nhiệt độ (°C)"
         />
       )}
 
@@ -232,17 +291,13 @@ function ReadingChart({
           start={start}
           end={end}
           maxGap={maxGap}
-          label="Độ ẩm không khí (%)"
+          label="Độ ẩm (%)"
         />
       )}
-
-      <p className="text-xs text-slate-500 pt-1 border-t">
-        Tối đa 2.000 bản đo gần nhất trong khoảng chọn. Đường bị ngắt khi khoảng
-        cách giữa hai bản đo vượt cấu hình tín hiệu ({maxGap}s).
-      </p>
     </div>
   );
 }
+
 function decodeScope(raw: string): {
   zoneId: string | null;
   locationId: string | null;
@@ -328,14 +383,14 @@ function RuleForm({
           ))}
         </Select>
       </Field>
-      <Field label="Phạm vi áp dụng (Toàn kho / Khu vực / Kệ)">
+      <Field label="Phạm vi áp dụng">
         <Select
           name="scope"
           defaultValue={encodeScope(initial?.zoneId, initial?.locationId)}
         >
           <option value="">Toàn kho</option>
           {zones.length > 0 && (
-            <optgroup label="Theo Khu vực (Zone)">
+            <optgroup label="Theo khu vực">
               {zones.map((z) => (
                 <option key={z.id} value={"zone:" + z.id}>
                   Khu {z.code} · {z.name} ({z.tempMinC}–{z.tempMaxC}°C)
@@ -344,7 +399,7 @@ function RuleForm({
             </optgroup>
           )}
           {locations.length > 0 && (
-            <optgroup label="Theo Kệ cụ thể">
+            <optgroup label="Theo kệ">
               {locations.map((l) => (
                 <option key={l.id} value={"loc:" + l.id}>
                   Kệ {l.code} · {l.name}
@@ -384,7 +439,7 @@ function RuleForm({
       </Field>
       {stock ? (
         <>
-          <Field label="Tổng tồn thực tế của lô lớn hơn (kg)">
+          <Field label="Tồn tối thiểu của lô (kg)">
             <Input
               name="quantity"
               required
@@ -394,17 +449,15 @@ function RuleForm({
               defaultValue={initial?.minQuantityKg ?? 500}
             />
           </Field>
-          <p className="text-xs text-slate-500">
-            Cộng tồn của cùng lô trong phạm vi chọn, gồm hàng đang giữ và cách
-            ly.{" "}
-            {percent
-              ? "% còn lại = (ngày hết hạn − hôm nay) / (ngày hết hạn − ngày thu hoạch) × 100. Thiếu ngày thu hoạch hợp lệ sẽ tạo cảnh báo dữ liệu, không tự suy đoán."
-              : "Điều kiện tính theo số ngày còn đến hạn."}
-          </p>
+          {percent && (
+            <p className="text-xs text-[#576B60]">
+              Lô thiếu ngày thu hoạch hợp lệ sẽ tạo cảnh báo thiếu dữ liệu.
+            </p>
+          )}
         </>
       ) : (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Vượt ngưỡng liên tục (phút)">
+          <Field label="Duy trì vượt ngưỡng (phút)">
             <Input
               name="duration"
               required
@@ -415,7 +468,7 @@ function RuleForm({
               defaultValue={initial?.durationMinutes ?? 120}
             />
           </Field>
-          <Field label="Ổn định để kết thúc (phút)">
+          <Field label="Ổn định để đóng (phút)">
             <Input
               name="recovery"
               required
@@ -435,24 +488,24 @@ function RuleForm({
           <option value="CRITICAL">Khẩn cấp</option>
         </Select>
       </Field>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex items-center gap-2 text-sm font-medium text-[#16261E]">
         <input
           name="enabled"
           type="checkbox"
+          className="accent-[#166534]"
           defaultChecked={initial?.enabled ?? true}
         />
         Bật quy tắc
       </label>
-      <p className="text-xs text-slate-500">
-        Thiếu bản đo không được tính là vượt ngưỡng liên tục. Kết thúc sự cố
-        nhiệt độ không tự giải phóng hàng cách ly.
-      </p>
-      <Button type="submit" disabled={busy}>
-        Lưu quy tắc
-      </Button>
+      <div className="flex justify-end pt-1">
+        <Button type="submit" disabled={busy}>
+          Lưu quy tắc
+        </Button>
+      </div>
     </form>
   );
 }
+
 export function WarehouseMonitoringPanel({
   warehouseId,
   zones = [],
@@ -549,9 +602,11 @@ export function WarehouseMonitoringPanel({
     }
     if (zoneId) {
       const zone = zones.find((z) => z.id === zoneId);
-      return zone ? `Khu ${zone.code} · ${zone.name}` : `Khu ${zoneId.slice(0, 8)}`;
+      return zone
+        ? `Khu ${zone.code} · ${zone.name}`
+        : `Khu ${zoneId.slice(0, 8)}`;
     }
-    return "Cả kho";
+    return "Toàn kho";
   };
   async function run(
     action: () => Promise<unknown>,
@@ -571,72 +626,89 @@ export function WarehouseMonitoringPanel({
       setBusy(false);
     }
   }
+
+  const activeDevices = devices.data?.filter((d) => d.active) ?? [];
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Giám sát môi trường kho</h2>
-          <p className="text-sm text-slate-500">
-            Cảnh báo được kiểm tra tự động; ngưỡng và thời gian duy trì do quản
-            lý cấu hình.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="flex items-center gap-2 text-base font-bold text-[#16261E]">
+            <Activity size={17} className="text-[#166534]" aria-hidden="true" />
+            Giám sát môi trường
+          </h2>
+          <WarehouseLiveBadge status={liveStatus} />
         </div>
-        <WarehouseLiveBadge status={liveStatus} />
+        {canOperate ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                run(
+                  () => service.evaluate(warehouseId),
+                  "Đã đánh giá quy tắc giám sát."
+                )
+              }
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              Đánh giá ngay
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setModal("device")}
+            >
+              <Plus size={13} aria-hidden="true" />
+              Cảm biến
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setEditingRule(undefined);
+                setModal("rule");
+              }}
+            >
+              <Plus size={13} aria-hidden="true" />
+              Quy tắc
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!settings.data}
+              onClick={() => setModal("settings")}
+            >
+              <Settings2 size={13} aria-hidden="true" />
+              Tín hiệu & thông báo
+            </Button>
+          </div>
+        ) : (
+          <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-0.5 text-[11px] font-semibold text-[#576B60]">
+            Chế độ chỉ xem
+          </span>
+        )}
       </div>
-      {canOperate ? (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            disabled={busy}
-            onClick={() =>
-              run(
-                () => service.evaluate(warehouseId),
-                "Đã đánh giá quy tắc giám sát."
-              )
-            }
-          >
-            Đánh giá ngay
-          </Button>
-          <Button variant="secondary" onClick={() => setModal("device")}>
-            Thêm cảm biến
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setEditingRule(undefined);
-              setModal("rule");
-            }}
-          >
-            Thêm quy tắc
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={!settings.data}
-            onClick={() => setModal("settings")}
-          >
-            Tín hiệu & thông báo
-          </Button>
-        </div>
-      ) : (
-        <p className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
-          Chế độ chỉ xem (VIEWER): bạn có thể theo dõi số đo, biểu đồ và lịch sử
-          cảnh báo nhưng không thể chỉnh sửa cảm biến hay quy tắc.
-        </p>
-      )}
+
       <ErrorNotice error={settings.error} />
       <ErrorNotice error={devices.error} />
       <ErrorNotice error={latest.error} />
       <ErrorNotice error={alerts.error} />
-      {devices.isPending && <p role="status">Đang tải cảm biến…</p>}
-      {!devices.isPending && !devices.error && !devices.data?.length && (
-        <p className="rounded-2xl border border-[#E4DFD5] bg-white p-5 text-sm text-[#576B60]">
-          Chưa có cảm biến. Đăng ký cảm biến cho kho, khu vực hoặc kệ để bắt đầu
-          giám sát nhiệt độ và độ ẩm (qua thiết bị IoT hoặc ghi nhận thủ công).
+
+      {devices.isPending && (
+        <p role="status" className="text-sm text-[#576B60]">
+          Đang tải cảm biến…
         </p>
       )}
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {devices.data
-          ?.filter((d) => d.active)
-          .map((device) => {
+      {!devices.isPending && !devices.error && !activeDevices.length && (
+        <div className="rounded-2xl border border-[#E4DFD5] bg-[#FBF9F5] p-5 text-center text-sm text-[#576B60]">
+          Chưa có cảm biến nào được đăng ký.
+        </div>
+      )}
+
+      {activeDevices.length > 0 && (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {activeDevices.map((device) => {
             const reading = latest.data?.find((r) => r.deviceId === device.id);
             const incident = alerts.data?.some(
               (a) => a.deviceId === device.id && a.status !== "RESOLVED"
@@ -658,145 +730,212 @@ export function WarehouseMonitoringPanel({
                           ? reading.humidity < r.threshold
                           : false)
               );
+
+            const statusBadge = incident
+              ? {
+                  label: "Cảnh báo",
+                  cls: "border-rose-200 bg-rose-50 text-rose-800",
+                }
+              : !reading?.fresh
+                ? {
+                    label: "Mất tín hiệu",
+                    cls: "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]",
+                  }
+                : warning
+                  ? {
+                      label: "Vượt ngưỡng",
+                      cls: "border-amber-200 bg-amber-50 text-amber-900",
+                    }
+                  : {
+                      label: "Ổn định",
+                      cls: "border-emerald-200 bg-emerald-50 text-emerald-900",
+                    };
+
             return (
               <article
                 key={device.id}
                 className={
-                  "space-y-2 rounded-2xl border p-4 shadow-2xs " +
+                  "flex flex-col justify-between space-y-2.5 rounded-2xl border p-4 shadow-2xs " +
                   (incident
-                    ? "border-rose-200 bg-rose-50/80"
+                    ? "border-rose-200 bg-rose-50/45"
                     : !reading?.fresh
                       ? "border-[#E4DFD5] bg-[#FBF9F5]"
                       : warning
-                        ? "border-amber-200 bg-amber-50/80"
-                        : "border-emerald-200 bg-emerald-50/70")
+                        ? "border-amber-200 bg-amber-50/45"
+                        : "border-emerald-200/80 bg-white")
                 }
               >
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="min-w-0 font-semibold">{device.name}</h3>
-                  <span className="shrink-0 whitespace-nowrap rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-[#166534]">
-                    Thiết bị đăng ký
-                  </span>
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-semibold text-[#16261E]">
+                        {device.name}
+                      </h3>
+                      <p className="text-xs font-medium text-[#166534]">
+                        {scopeName(device.locationId, device.zoneId)}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusBadge.cls}`}
+                    >
+                      {statusBadge.label}
+                    </span>
+                  </div>
+                  <p
+                    className={
+                      reading
+                        ? "text-2xl font-bold tabular-nums text-[#16261E]"
+                        : "text-sm font-medium text-[#576B60]"
+                    }
+                  >
+                    {reading
+                      ? `${reading.temperature} °C · ${reading.humidity}%`
+                      : "Chưa có số đo"}
+                  </p>
+                  <p className="text-[11px] text-[#576B60]">
+                    Đo: {formatTime(reading?.recordedAt)} · Nhận:{" "}
+                    {formatTime(reading?.receivedAt)}
+                  </p>
                 </div>
-                <p className="text-sm font-medium text-[#166534]">
-                  {scopeName(device.locationId, device.zoneId)}
-                </p>
-                <p className="text-2xl font-semibold">
-                  {reading
-                    ? `${reading.temperature} °C · ${reading.humidity}%`
-                    : "Chưa có số đo"}
-                </p>
-                <p className="text-sm">
-                  {!reading?.fresh
-                    ? "Chưa có dữ liệu mới"
-                    : incident
-                      ? "Có cảnh báo cần xử lý"
-                      : warning
-                        ? "Đang vượt ngưỡng, theo dõi thời gian"
-                        : "Trong ngưỡng đã cấu hình"}
-                </p>
-                <p className="text-xs text-slate-500">
-                  Đo: {formatTime(reading?.recordedAt)}
-                  <br />
-                  Nhận: {formatTime(reading?.receivedAt)}
-                </p>
                 {canOperate && (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EFECE4] pt-2.5">
                     <Button
                       size="sm"
                       variant="secondary"
+                      className="h-7 px-2.5 text-xs"
                       onClick={() => setSample(device)}
                     >
-                      Ghi nhận số đo
+                      Ghi số đo
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
+                      className="h-7 px-2.5 text-xs text-[#576B60] hover:text-rose-700"
                       onClick={() => setDisable(device)}
                     >
-                      Ngừng thiết bị
+                      Ngừng
                     </Button>
                   </div>
                 )}
               </article>
             );
           })}
-      </div>
+        </div>
+      )}
+
       <section className="space-y-3">
-        <h3 className="font-semibold">Quy tắc đang cấu hình</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-[#16261E]">Quy tắc giám sát</h3>
+          {rules.data && (
+            <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#576B60]">
+              {rules.data.length} quy tắc
+            </span>
+          )}
+        </div>
         <ErrorNotice error={rules.error} />
         {!rules.data?.length && !rules.isPending && (
-          <p className="text-sm text-slate-500">
-            Chưa có quy tắc tùy chỉnh. Các ngưỡng tồn kho cơ bản vẫn được quản
-            lý trong tab Cảnh báo.
-          </p>
+          <div className="rounded-2xl border border-[#E4DFD5] bg-[#FBF9F5] p-4 text-center text-xs text-[#576B60]">
+            Chưa có quy tắc tùy chỉnh.
+          </div>
         )}
-        {rules.data?.map((rule) => (
-          <article
-            key={rule.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs"
-          >
-            <div>
-              <h4 className="font-medium">
-                {rule.name}{" "}
-                <span className="text-xs text-slate-500">
-                  · {rule.enabled ? "Đang bật" : "Đã tắt"}
-                </span>
-              </h4>
-              <p className="text-sm">
-                {kinds[rule.kind]} · {rule.threshold}
-                {rule.kind === "NEAR_EXPIRY_HIGH_STOCK"
-                  ? ` ngày và tồn > ${rule.minQuantityKg} kg`
-                  : rule.kind === "SHELF_LIFE_LOW_HIGH_STOCK"
-                    ? `% hạn dùng và tồn > ${rule.minQuantityKg} kg`
-                    : rule.kind.startsWith("TEMPERATURE")
-                      ? " °C"
-                      : " %"}{" "}
-                · {scopeName(rule.locationId, rule.zoneId)}
-              </p>
-              {rule.kind !== "NEAR_EXPIRY_HIGH_STOCK" &&
-                rule.kind !== "SHELF_LIFE_LOW_HIGH_STOCK" && (
-                  <p className="text-xs text-slate-500">
-                    Duy trì {rule.durationMinutes} phút · phục hồi{" "}
-                    {rule.recoveryMinutes} phút
-                  </p>
-                )}
-              <p className="text-xs text-slate-500">
-                Cập nhật: {rule.updatedBy} · {formatTime(rule.updatedAt)}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setRevisionPage(0);
-                  setHistoryRule(rule);
-                }}
+        <div className="space-y-2.5">
+          {rules.data?.map((rule) => {
+            const sev = SEVERITY_META[rule.severity];
+            return (
+              <article
+                key={rule.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs"
               >
-                Lịch sử
-              </Button>
-              {canOperate && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setEditingRule(rule);
-                    setModal("rule");
-                  }}
-                >
-                  Sửa quy tắc
-                </Button>
-              )}
-            </div>
-          </article>
-        ))}
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-semibold text-[#16261E]">
+                      {rule.name}
+                    </h4>
+                    <span
+                      className={
+                        "rounded-full border px-2 py-0.5 text-[11px] font-semibold " +
+                        (rule.enabled
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                          : "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]")
+                      }
+                    >
+                      {rule.enabled ? "Đang bật" : "Đã tắt"}
+                    </span>
+                    {sev && (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sev.cls}`}
+                      >
+                        {sev.label}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#16261E]">
+                    {kinds[rule.kind]} ·{" "}
+                    <strong className="font-semibold tabular-nums">
+                      {rule.threshold}
+                      {rule.kind === "NEAR_EXPIRY_HIGH_STOCK"
+                        ? ` ngày & tồn > ${rule.minQuantityKg} kg`
+                        : rule.kind === "SHELF_LIFE_LOW_HIGH_STOCK"
+                          ? `% hạn dùng & tồn > ${rule.minQuantityKg} kg`
+                          : rule.kind.startsWith("TEMPERATURE")
+                            ? " °C"
+                            : " %"}
+                    </strong>{" "}
+                    ·{" "}
+                    <span className="font-medium text-[#166534]">
+                      {scopeName(rule.locationId, rule.zoneId)}
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-[#576B60]">
+                    {rule.kind !== "NEAR_EXPIRY_HIGH_STOCK" &&
+                      rule.kind !== "SHELF_LIFE_LOW_HIGH_STOCK" && (
+                        <>
+                          Duy trì {rule.durationMinutes}p · ổn định{" "}
+                          {rule.recoveryMinutes}p ·{" "}
+                        </>
+                      )}
+                    {rule.updatedBy} · {formatTime(rule.updatedAt)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2.5 text-xs text-[#576B60] hover:text-[#16261E]"
+                    onClick={() => {
+                      setRevisionPage(0);
+                      setHistoryRule(rule);
+                    }}
+                  >
+                    Lịch sử
+                  </Button>
+                  {canOperate && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => {
+                        setEditingRule(rule);
+                        setModal("rule");
+                      }}
+                    >
+                      Sửa
+                    </Button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
       </section>
+
       <section className="space-y-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <h3 className="mr-auto font-semibold">Lịch sử số đo</h3>
-          <Field label="Thiết bị">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-3 shadow-2xs">
+          <h3 className="text-sm font-bold text-[#16261E]">Lịch sử số đo</h3>
+          <div className="flex flex-wrap items-center gap-2">
             <Select
+              aria-label="Chọn cảm biến"
+              className="h-8 min-w-[180px] text-xs"
               value={selectedDevice}
               onChange={(e) => setSelectedDevice(e.target.value)}
             >
@@ -808,9 +947,9 @@ export function WarehouseMonitoringPanel({
                 </option>
               ))}
             </Select>
-          </Field>
-          <Field label="Khoảng xem">
             <Select
+              aria-label="Khoảng thời gian"
+              className="h-8 w-28 text-xs"
               value={hours}
               onChange={(e) => setHours(Number(e.target.value))}
             >
@@ -819,11 +958,11 @@ export function WarehouseMonitoringPanel({
               <option value={6}>6 giờ</option>
               <option value={24}>24 giờ</option>
             </Select>
-          </Field>
+          </div>
         </div>
         <ErrorNotice error={history.error} />
         {history.isFetching && (
-          <p role="status" className="text-sm">
+          <p role="status" className="text-xs text-[#576B60]">
             Đang tải lịch sử…
           </p>
         )}
@@ -833,77 +972,131 @@ export function WarehouseMonitoringPanel({
             maxGap={settings.data?.maxGapSeconds ?? 120}
           />
         )}
-        {history.data?.slice(0, 5).map((r) => (
-          <p key={r.id} className="text-sm text-slate-600">
-            {formatTime(r.recordedAt)} · {r.temperature} °C · {r.humidity}%
-          </p>
-        ))}
-      </section>
-      <section className="space-y-3">
-        <h3 className="font-semibold">Lịch sử gửi Telegram</h3>
-        <ErrorNotice error={deliveries.error} />
-        <p className="text-sm text-slate-500">
-          {settings.data?.telegramEnabled
-            ? "Đã bật gửi đến nhóm cấu hình."
-            : "Telegram đang tắt. Cảnh báo trong hệ thống vẫn hoạt động."}{" "}
-          Yêu cầu gửi được lưu để thử lại khi có lỗi.
-        </p>
-        {deliveries.data?.map((d) => (
-          <div
-            key={d.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm"
-          >
-            <p>
-              Cảnh báo {d.alertId.slice(0, 8)} ·{" "}
-              {{
-                PENDING: "Chờ gửi",
-                RETRY: "Đang chờ thử lại",
-                SENT: "Đã gửi",
-                FAILED: "Gửi thất bại",
-                CANCELLED: "Đã hủy",
-              }[d.status] ?? d.status}{" "}
-              · {d.attempts} lần thử
-              {d.sentAt && <span> · {formatTime(d.sentAt)}</span>}
-            </p>
-            {["RETRY", "FAILED"].includes(d.status) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() =>
-                  run(
-                    () => service.retryDelivery(warehouseId, d.id),
-                    "Đã đưa vào hàng chờ gửi lại."
-                  )
-                }
-              >
-                Thử lại
-              </Button>
-            )}
+        {history.data && history.data.length > 0 && (
+          <div className="rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+            <div className="mb-2 text-xs font-semibold text-[#576B60]">
+              5 bản đo gần nhất
+            </div>
+            <div className="divide-y divide-[#EFECE4]">
+              {history.data.slice(0, 5).map((r) => (
+                <div
+                  key={r.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-xs"
+                >
+                  <span className="font-mono text-[#576B60]">
+                    {formatTime(r.recordedAt)}
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-[#16261E]">
+                    {r.temperature} °C · {r.humidity}%
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
-        ))}
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={deliveryPage === 0}
-            onClick={() => setDeliveryPage(deliveryPage - 1)}
-          >
-            Trước
-          </Button>
-          <span className="text-sm">Trang {deliveryPage + 1}</span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={deliveries.data?.length !== 100}
-            onClick={() => setDeliveryPage(deliveryPage + 1)}
-          >
-            Sau
-          </Button>
-        </div>
+        )}
       </section>
+
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#16261E]">
+              <Bell size={15} className="text-[#166534]" aria-hidden="true" />
+              Thông báo Telegram
+            </h3>
+            <span
+              className={
+                "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
+                (settings.data?.telegramEnabled
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                  : "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]")
+              }
+            >
+              {settings.data?.telegramEnabled ? "Đang bật" : "Đang tắt"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2.5 text-xs"
+              disabled={deliveryPage === 0}
+              onClick={() => setDeliveryPage(deliveryPage - 1)}
+            >
+              Trước
+            </Button>
+            <span className="text-xs font-medium tabular-nums text-[#576B60]">
+              Trang {deliveryPage + 1}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2.5 text-xs"
+              disabled={deliveries.data?.length !== 100}
+              onClick={() => setDeliveryPage(deliveryPage + 1)}
+            >
+              Sau
+            </Button>
+          </div>
+        </div>
+        <ErrorNotice error={deliveries.error} />
+        {!deliveries.data?.length && !deliveries.isPending ? (
+          <div className="rounded-2xl border border-[#E4DFD5] bg-[#FBF9F5] p-4 text-center text-xs text-[#576B60]">
+            Chưa có lượt gửi thông báo.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {deliveries.data?.map((d) => {
+              const st = DELIVERY_STATUS_META[d.status] ?? {
+                label: d.status,
+                cls: "border-[#E4DFD5] bg-[#F4F1EA] text-[#45564D]",
+              };
+              return (
+                <div
+                  key={d.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4DFD5] bg-white px-3.5 py-2.5 text-xs shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-semibold text-[#16261E]">
+                      #{d.alertId.slice(0, 8)}
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${st.cls}`}
+                    >
+                      {st.label}
+                    </span>
+                    <span className="text-[#576B60]">
+                      {d.attempts} lần thử
+                      {d.sentAt && ` · ${formatTime(d.sentAt)}`}
+                    </span>
+                  </div>
+                  {["RETRY", "FAILED"].includes(d.status) && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={busy}
+                      onClick={() =>
+                        run(
+                          () => service.retryDelivery(warehouseId, d.id),
+                          "Đã đưa vào hàng chờ gửi lại."
+                        )
+                      }
+                    >
+                      Thử lại
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {modal === "device" && (
-        <Modal title="Đăng ký cảm biến" onClose={() => !busy && setModal(null)}>
+        <Modal
+          title="Đăng ký cảm biến"
+          onClose={() => !busy && setModal(null)}
+        >
           <form
             className="space-y-3"
             onSubmit={async (event) => {
@@ -929,11 +1122,11 @@ export function WarehouseMonitoringPanel({
             <Field label="Tên cảm biến">
               <Input name="name" required maxLength={100} />
             </Field>
-            <Field label="Phạm vi đo (Cả kho / Khu vực / Kệ)">
+            <Field label="Phạm vi đo">
               <Select name="scope" defaultValue="">
-                <option value="">Đại diện cả kho</option>
+                <option value="">Toàn kho</option>
                 {zones.filter((z) => z.active).length > 0 && (
-                  <optgroup label="Theo Khu vực / Phòng lạnh (Zone)">
+                  <optgroup label="Theo khu vực">
                     {zones
                       .filter((z) => z.active)
                       .map((z) => (
@@ -944,7 +1137,7 @@ export function WarehouseMonitoringPanel({
                   </optgroup>
                 )}
                 {locations.filter((l) => l.active).length > 0 && (
-                  <optgroup label="Theo Kệ cụ thể">
+                  <optgroup label="Theo kệ">
                     {locations
                       .filter((l) => l.active)
                       .map((l) => (
@@ -956,29 +1149,25 @@ export function WarehouseMonitoringPanel({
                 )}
               </Select>
             </Field>
-            <p className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
-              Cảm biến gắn theo <strong>Khu vực (Zone)</strong> sẽ tự động bảo vệ mọi kệ trong khu và kích hoạt cảnh báo <strong>CRITICAL</strong> ngay khi nhiệt/ẩm vượt dải chuẩn của khu, kể cả khi chưa tạo quy tắc tay.
+            <p className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
+              Cảm biến theo khu vực tự động kiểm tra theo dải nhiệt/ẩm chuẩn của
+              khu.
             </p>
-            <p className="text-sm text-slate-500">
-              Mỗi phạm vi có một cảm biến đang hoạt động. Sau khi đăng ký, bạn
-              có thể nạp khóa vào thiết bị IoT (ESP32/Gateway) hoặc bấm{" "}
-              <strong>Ghi nhận số đo</strong> để nhập trực tiếp từ nhiệt kế cầm
-              tay.
-            </p>
-            <Button type="submit" disabled={busy}>
-              Đăng ký
-            </Button>
+            <div className="flex justify-end pt-1">
+              <Button type="submit" disabled={busy}>
+                Đăng ký
+              </Button>
+            </div>
           </form>
         </Modal>
       )}
+
       {secret && (
         <Modal title="Khóa thiết bị mới" onClose={() => setSecret(null)}>
           <div className="space-y-3">
-            <p className="text-sm">
-              Khóa chỉ hiển thị lần này. Sao chép vào thiết bị IoT (ESP32 /
-              Gateway) để đẩy số đo tự động; danh sách cảm biến không trả lại
-              khóa. Bạn cũng có thể ghi nhận số đo thủ công trực tiếp trên giao
-              diện kho mà không cần nhập lại khóa.
+            <p className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900">
+              Khóa chỉ hiển thị một lần. Sao chép và lưu vào thiết bị IoT trước
+              khi đóng.
             </p>
             <Field label="ID thiết bị">
               <Input readOnly value={secret.device.id} />
@@ -986,10 +1175,13 @@ export function WarehouseMonitoringPanel({
             <Field label="Khóa gửi dữ liệu">
               <Input readOnly value={secret.deviceKey} />
             </Field>
-            <Button onClick={() => setSecret(null)}>Đã lưu khóa</Button>
+            <div className="flex justify-end pt-1">
+              <Button onClick={() => setSecret(null)}>Đã lưu khóa</Button>
+            </div>
           </div>
         </Modal>
       )}
+
       {historyRule && (
         <Modal
           title={"Lịch sử quy tắc · " + historyRule.name}
@@ -997,43 +1189,53 @@ export function WarehouseMonitoringPanel({
         >
           <div className="space-y-3">
             <ErrorNotice error={revisions.error} />
-            {revisions.isPending && <p>Đang tải lịch sử…</p>}
+            {revisions.isPending && (
+              <p className="text-xs text-[#576B60]">Đang tải lịch sử…</p>
+            )}
             {revisions.data?.map((r) => (
-              <article key={r.id} className="rounded-xl border border-[#E4DFD5] bg-white p-3 text-sm">
-                <p className="font-medium">
+              <article
+                key={r.id}
+                className="space-y-1 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-3 text-xs"
+              >
+                <p className="font-semibold text-[#16261E]">
                   {r.definition.name} · {r.definition.enabled ? "Bật" : "Tắt"}
                 </p>
-                <p>
+                <p className="text-[#16261E]">
                   {kinds[r.definition.kind]}: {r.definition.threshold}
                   {r.definition.kind === "NEAR_EXPIRY_HIGH_STOCK"
-                    ? ` ngày; tồn trên ${r.definition.minQuantityKg} kg`
+                    ? ` ngày · tồn > ${r.definition.minQuantityKg} kg`
                     : r.definition.kind === "SHELF_LIFE_LOW_HIGH_STOCK"
-                      ? `% hạn dùng; tồn trên ${r.definition.minQuantityKg} kg`
+                      ? `% hạn dùng · tồn > ${r.definition.minQuantityKg} kg`
                       : r.definition.kind.startsWith("TEMPERATURE")
                         ? " °C"
                         : " %"}
                 </p>
-                <p>
+                <p className="text-[#45564D]">
                   {scopeName(r.definition.locationId, r.definition.zoneId)} ·{" "}
-                  {r.definition.severity} · Duy trì{" "}
-                  {r.definition.durationMinutes} phút · phục hồi{" "}
-                  {r.definition.recoveryMinutes} phút
+                  {SEVERITY_META[r.definition.severity]?.label ??
+                    r.definition.severity}{" "}
+                  · Duy trì {r.definition.durationMinutes}p · ổn định{" "}
+                  {r.definition.recoveryMinutes}p
                 </p>
-                <p className="text-xs text-slate-500">
+                <p className="text-[11px] text-[#576B60]">
                   {r.actor} · {formatTime(r.createdAt)}
                 </p>
               </article>
             ))}
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between pt-1">
               <Button
+                size="sm"
                 variant="secondary"
                 disabled={!revisionPage || revisions.isFetching}
                 onClick={() => setRevisionPage((p) => p - 1)}
               >
                 Trước
               </Button>
-              <span>Trang {revisionPage + 1}</span>
+              <span className="text-xs font-medium text-[#576B60]">
+                Trang {revisionPage + 1}
+              </span>
               <Button
+                size="sm"
                 variant="secondary"
                 disabled={
                   revisions.isFetching || (revisions.data?.length ?? 0) < 100
@@ -1046,6 +1248,7 @@ export function WarehouseMonitoringPanel({
           </div>
         </Modal>
       )}
+
       {modal === "rule" && (
         <Modal
           title={editingRule ? "Sửa quy tắc" : "Thêm quy tắc"}
@@ -1069,9 +1272,10 @@ export function WarehouseMonitoringPanel({
           />
         </Modal>
       )}
+
       {modal === "settings" && settings.data && (
         <Modal
-          title="Tín hiệu và thông báo"
+          title="Tín hiệu & thông báo"
           onClose={() => !busy && setModal(null)}
         >
           <form
@@ -1091,7 +1295,7 @@ export function WarehouseMonitoringPanel({
                 setModal(null);
             }}
           >
-            <Field label="Khoảng cách tối đa giữa hai bản đo (giây)">
+            <Field label="Ngưỡng mất tín hiệu (giây)">
               <Input
                 name="gap"
                 type="number"
@@ -1102,10 +1306,6 @@ export function WarehouseMonitoringPanel({
                 defaultValue={settings.data.maxGapSeconds}
               />
             </Field>
-            <p className="text-xs text-slate-500">
-              Quá khoảng này, hệ thống đánh dấu mất dữ liệu. Chuỗi vượt ngưỡng
-              có khoảng trống sẽ được tính lại.
-            </p>
             <Field label="Mã nhóm Telegram">
               <Input
                 name="chatId"
@@ -1114,26 +1314,30 @@ export function WarehouseMonitoringPanel({
                 placeholder="-100…"
               />
             </Field>
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex items-center gap-2 text-sm font-medium text-[#16261E]">
               <input
                 name="telegramEnabled"
                 type="checkbox"
+                className="accent-[#166534]"
                 disabled={!settings.data.telegramConfigured}
                 defaultChecked={settings.data.telegramEnabled}
               />
               Bật gửi Telegram
             </label>
             {!settings.data.telegramConfigured && (
-              <p className="text-sm text-slate-500">
-                Quản trị hệ thống chưa cấu hình bot Telegram.
+              <p className="text-xs text-[#576B60]">
+                Hệ thống chưa cấu hình bot Telegram.
               </p>
             )}
-            <Button type="submit" disabled={busy}>
-              Lưu cấu hình
-            </Button>
+            <div className="flex justify-end pt-1">
+              <Button type="submit" disabled={busy}>
+                Lưu cấu hình
+              </Button>
+            </div>
           </form>
         </Modal>
       )}
+
       {sample && (
         <Modal
           title="Ghi nhận số đo thủ công"
@@ -1152,14 +1356,17 @@ export function WarehouseMonitoringPanel({
                       temperature: number(data, "temperature"),
                       humidity: number(data, "humidity"),
                     }),
-                  "Đã ghi nhận số đo và cập nhật trạng thái chuỗi lạnh."
+                  "Đã ghi nhận số đo."
                 )
               )
                 setSample(null);
             }}
           >
-            <p className="text-sm font-medium text-[#16261E]">
-              {sample.name} · {scopeName(sample.locationId, sample.zoneId)}
+            <p className="rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] px-3 py-2 text-xs font-semibold text-[#16261E]">
+              {sample.name} ·{" "}
+              <span className="text-[#166534]">
+                {scopeName(sample.locationId, sample.zoneId)}
+              </span>
             </p>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Nhiệt độ (°C)">
@@ -1185,38 +1392,50 @@ export function WarehouseMonitoringPanel({
                 />
               </Field>
             </div>
-            <p className="text-xs text-slate-500">
-              Dùng khi kiểm tra kho bằng nhiệt kế/ẩm kế cầm tay hoặc khi chưa
-              lắp mạch ESP32. Số đo sẽ được lưu thật vào sổ giám sát, tự động
-              đánh giá ngưỡng cảnh báo Zone/Quy tắc và hiển thị trên truy xuất
-              QR.
-            </p>
-            <Button type="submit" disabled={busy}>
-              Lưu số đo
-            </Button>
+            <div className="flex justify-end pt-1">
+              <Button type="submit" disabled={busy}>
+                Lưu số đo
+              </Button>
+            </div>
           </form>
         </Modal>
       )}
+
       {disable && (
-        <Modal title="Ngừng cảm biến" onClose={() => !busy && setDisable(null)}>
-          <p className="mb-4 text-sm">
-            Ngừng nhận dữ liệu từ {disable.name}? Lịch sử đo vẫn được giữ lại.
+        <Modal
+          title="Ngừng cảm biến"
+          onClose={() => !busy && setDisable(null)}
+        >
+          <p className="mb-4 text-sm text-[#16261E]">
+            Ngừng nhận dữ liệu từ <strong>{disable.name}</strong>? Lịch sử đo
+            vẫn được giữ lại.
           </p>
-          <Button
-            variant="danger"
-            disabled={busy}
-            onClick={async () => {
-              if (
-                await run(
-                  () => service.disableDevice(warehouseId, disable.id),
-                  "Đã ngừng thiết bị."
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setDisable(null)}
+            >
+              Hủy
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await run(
+                    () => service.disableDevice(warehouseId, disable.id),
+                    "Đã ngừng thiết bị."
+                  )
                 )
-              )
-                setDisable(null);
-            }}
-          >
-            Ngừng thiết bị này
-          </Button>
+                  setDisable(null);
+              }}
+            >
+              Ngừng thiết bị
+            </Button>
+          </div>
         </Modal>
       )}
     </div>
