@@ -132,6 +132,7 @@ public class TraceabilityChainService {
                 lastReceipt = appendShipment(
                         shipment,
                         dispatch.quantityKg(),
+                        "WAREHOUSE_OUT",
                         dispatch.handedOverAt(),
                         "Bàn giao cho chuyến " + shipment.getShipmentCode(),
                         null,
@@ -149,12 +150,26 @@ public class TraceabilityChainService {
                 List<ShipmentTrackingEvent> raw = shipment.getId() == null
                         ? List.of()
                         : events.getOrDefault(shipment.getId(), List.of());
+                boolean fromWarehouse = shipment.getOriginWarehouseId() != null;
+                boolean toWarehouse = shipment.getDestinationWarehouseId() != null;
+                String stage = (fromWarehouse && toWarehouse)
+                        ? "TRANSFER"
+                        : fromWarehouse ? "WAREHOUSE_OUT" : "DISPATCH";
+                String title = (fromWarehouse && toWarehouse)
+                        ? "Chuyển kho chuyến " + shipment.getShipmentCode()
+                        : fromWarehouse
+                                ? "Xuất kho giao chuyến " + shipment.getShipmentCode()
+                                : "Khởi hành vận chuyển chuyến " + shipment.getShipmentCode();
+                String routeLocation = (shipment.getOrigin() != null && shipment.getDestination() != null && toWarehouse)
+                        ? shipment.getOrigin() + " → " + shipment.getDestination()
+                        : shipment.getOrigin();
                 lastReceipt = appendShipment(
                         shipment,
                         shipment.getPlannedQuantityKg(),
+                        stage,
                         shipment.getDispatchTime(),
-                        "Xuất vận chuyển chuyến " + shipment.getShipmentCode(),
-                        shipment.getOrigin(),
+                        title,
+                        routeLocation,
                         shipment.getTemperatureC(),
                         null,
                         raw,
@@ -181,6 +196,7 @@ public class TraceabilityChainService {
     private Instant appendShipment(
             Shipment shipment,
             BigDecimal quantityKg,
+            String outStage,
             Instant outTimestamp,
             String outTitle,
             String outLocation,
@@ -206,7 +222,7 @@ public class TraceabilityChainService {
             String qtyLabel = quantityKg != null
                     ? quantityKg.stripTrailingZeros().toPlainString() + " kg"
                     : shipment.getProductSummary();
-            timeline.add(new TimelineEvent("WAREHOUSE_OUT", outTitle, qtyLabel, outLocation, outTemperatureC, outTimestamp));
+            timeline.add(new TimelineEvent(outStage, outTitle, qtyLabel, outLocation, outTemperatureC, outTimestamp));
         }
         for (var e : tracking) {
             timeline.add(new TimelineEvent("SHIPPING", "Theo dõi chuyến " + shipment.getShipmentCode(),

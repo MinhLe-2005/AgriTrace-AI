@@ -166,6 +166,16 @@ const STAGE_META: Record<
     dotClass: "bg-sky-600",
     badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
   },
+  DISPATCH: {
+    label: "Khởi hành",
+    dotClass: "bg-sky-600",
+    badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
+  },
+  TRANSFER: {
+    label: "Chuyển kho",
+    dotClass: "bg-cyan-600",
+    badgeClass: "bg-cyan-50 text-cyan-800 border-cyan-200",
+  },
   SHIPPING: {
     label: "Vận chuyển",
     dotClass: "bg-indigo-600",
@@ -1359,10 +1369,15 @@ function TracePage() {
                           ? "Khởi hành"
                           : baseMeta.label;
                       const formattedDescription =
-                        !isOperator && e.stage === "WAREHOUSE_OUT"
-                          ? hasWarehouse
-                            ? "Đã xuất kho lạnh và bàn giao đội xe vận chuyển."
-                            : "Đã bàn giao đội xe lạnh vận chuyển."
+                        !isOperator &&
+                        (e.stage === "WAREHOUSE_OUT" ||
+                          e.stage === "DISPATCH" ||
+                          e.stage === "TRANSFER")
+                          ? e.stage === "TRANSFER"
+                            ? "Đang luân chuyển giữa các kho lạnh AgriTrace."
+                            : e.stage === "WAREHOUSE_OUT" && hasWarehouse
+                              ? "Đã xuất kho lạnh và bàn giao đội xe vận chuyển."
+                              : "Đã bàn giao đội xe lạnh tiếp nhận vận chuyển."
                           : e.stage === "SHIPPING" && e.description
                             ? SHIPMENT_STATUS_META[e.description]?.label ??
                               e.description
