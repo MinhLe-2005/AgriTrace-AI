@@ -516,11 +516,13 @@ public class DistributorShipmentService {
         validateStatusChange(shipment, status);
         if ("IN_TRANSIT".equals(status)) validateShipmentItemsReadyToStart(shipment);
         Instant now = Instant.now();
-        shipment.setStatus(status);
         // fix(PR-76 Bug1): synchronize item statuses BEFORE deriving order statuses so that
         // deriveOrderStatusFromItems reads the updated item states (e.g. DELIVERED, not IN_TRANSIT).
+        // Items are updated on a copy of the status first; shipment.setStatus is called after
+        // synchronizeOrderStatuses so that any validation failure there leaves shipment unchanged.
         synchronizeShipmentItemStatuses(shipment, status, null, now);
         synchronizeOrderStatuses(shipment, status, proofPhotoUrl);
+        shipment.setStatus(status);
         if ("IN_TRANSIT".equals(status) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
         if (request.temperatureC() != null) shipment.setTemperatureC(request.temperatureC());
         Instant actualArrival = parseInstant(request.actualArrival());
@@ -553,8 +555,7 @@ public class DistributorShipmentService {
                 // fix(PR-76 Bug1): sync item statuses before deriving order statuses
                 synchronizeShipmentItemStatuses(shipment, eventStatus, null, now);
                 synchronizeOrderStatuses(shipment, eventStatus, proofPhotoUrl);
-                shipment.setStatus(eventStatus);
-                lifecycleChanged = true;
+                shipment.setStatus(eventStatus);                lifecycleChanged = true;
                 if ("IN_TRANSIT".equals(eventStatus) && shipment.getDispatchTime() == null) shipment.setDispatchTime(now);
             } else if ("DELIVERED".equals(eventStatus) && proofPhotoUrl != null) {
                 synchronizeOrderStatuses(shipment, eventStatus, proofPhotoUrl);
@@ -950,10 +951,13 @@ public class DistributorShipmentService {
             // fix(PR-76 Bug2): ownership check applies in both itemScoped and legacy modes.
             // A distributor that only owns a warehouse reservation must not be able to
             // claim an order that already belongs to a different distributor.
-            if (order.getDistributorEmail() != null && !actorEmail.equalsIgnoreCase(order.getDistributorEmail())) {
-                throw new ConflictException("Đơn hàng đã được Distributor khác nhận: " + order.getOrderCode());
-            }
+            // Exception: itemScoped=true allows multiple distributors to share one order
+            // (each distributor handles a different warehouse). The check still prevents
+            // a distributor from replacing another's claim on a non-item-scoped shipment.
             if (!itemScoped) {
+                if (order.getDistributorEmail() != null && !actorEmail.equalsIgnoreCase(order.getDistributorEmail())) {
+                    throw new ConflictException("Đơn hàng đã được Distributor khác nhận: " + order.getOrderCode());
+                }
                 if (shipmentRepository.existsLegacyShipmentForOrderCode(order.getOrderCode())) {
                     int reservedWarehouses = order.getId() == null ? 0 : warehouseOrders.countReservedWarehouses(order.getId());
                     int activeShipments = shipmentRepository.countActiveShipmentsForOrderCode(order.getOrderCode());
