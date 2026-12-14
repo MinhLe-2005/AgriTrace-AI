@@ -168,9 +168,14 @@ export const useNotificationStore = create<NotificationStore>()(
             if (!dismissedIdsSet.has(notifId)) {
               const existing = currentList.find((n) => n.id === notifId);
               if (!existing) {
-                const roleTitle = verification.type === "FARMER" ? "Nông dân" : "Vận chuyển";
-                let title = `📋 Hồ sơ đối tác ${roleTitle}: Đang thẩm định`;
-                let message = `Hồ sơ ${roleTitle} (${verification.organizationName}) đang được Ban Quản Trị xem xét trong 24h.`;
+                const roleTitle =
+                  verification.type === "FARMER"
+                    ? "Nông dân"
+                    : verification.type === "WAREHOUSE"
+                    ? "Kho lạnh"
+                    : "Vận chuyển";
+                let title = `📋 Hồ sơ đối tác ${roleTitle}: Đang chờ duyệt`;
+                let message = `Hồ sơ ${roleTitle} (${verification.organizationName}) đang được Ban Quản Trị xem xét. Bấm để xem chi tiết.`;
                 let badge = "Chờ duyệt";
                 if (verification.status === "APPROVED") {
                   title = `🎉 Chúc mừng! Hồ sơ đối tác ${roleTitle} đã được phê duyệt!`;
@@ -180,6 +185,10 @@ export const useNotificationStore = create<NotificationStore>()(
                   title = `⚠️ Hồ sơ đối tác ${roleTitle}: Cần bổ sung tài liệu`;
                   message = `${verification.decisionReason || "Vui lòng cập nhật lại hồ sơ năng lực."} Bấm để hoàn thiện.`;
                   badge = "Cần bổ sung";
+                } else if (verification.status === "REJECTED") {
+                  title = `❌ Hồ sơ đối tác ${roleTitle}: Chưa đạt yêu cầu`;
+                  message = `${verification.decisionReason || "Hồ sơ chưa được phê duyệt. Bạn có thể chỉnh sửa và nộp lại."} Bấm để xem chi tiết.`;
+                  badge = "Chưa duyệt";
                 }
                 const isRead = readIdsSet.has(notifId);
                 newItems.push({

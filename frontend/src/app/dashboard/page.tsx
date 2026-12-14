@@ -19,6 +19,10 @@ import {
   Building2,
   ShoppingBag,
   ArrowRight,
+  ChevronRight,
+  PencilLine,
+  Image as ImageIcon,
+  Trash2,
 } from "lucide-react";
 
 import { useAuthStore } from "@/stores/auth-store";
@@ -252,36 +256,63 @@ export default function DashboardRedirectPage() {
   const latestRequest = requests[0] || null;
   const activeRoleCfg = ROLE_CONFIGS[latestRequest?.type || selectedType] || ROLE_CONFIGS.FARMER;
   const RoleIcon = activeRoleCfg.icon;
+  const docOptions = Array.from(
+    new Set([
+      ...ROLE_CONFIGS[selectedType].docOptions,
+      ...(documentType.trim() ? [documentType.trim()] : []),
+    ])
+  );
+  const isImageProof = documentUrl.startsWith("data:image/");
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      {/* Header Banner */}
-      <div className="rounded-3xl bg-gradient-to-r from-[#16261E] via-[#1B3326] to-[#16261E] border border-[#243B2E] p-6 sm:p-8 text-white shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 border border-amber-300/30 px-3 py-1 text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300">
-              <ShieldCheck size={14} /> CỔNG XÁC MINH & PHÂN QUYỀN VỊ TRÍ CHUỖI CUNG ỨNG
-            </div>
-            <h1 className="font-serif text-xl sm:text-2xl font-bold">
-              {latestRequest
-                ? `Hồ Sơ Vị Trí: ${ROLE_CONFIGS[latestRequest.type]?.label || latestRequest.type}`
-                : "Đăng Ký & Xét Duyệt Vị Trí Công Việc"}
-            </h1>
-            <p className="text-xs sm:text-sm text-emerald-100/85 max-w-2xl">
-              Để đảm bảo tính minh bạch của chuỗi truy xuất nguồn gốc QR, các vị trí{" "}
-              <strong>Nông dân, Nhân viên Kho lạnh, Nhà phân phối</strong> chỉ được mở khóa sau khi Ban Quản Trị thẩm định và phê duyệt hồ sơ năng lực.
-            </p>
+    <div className="max-w-5xl mx-auto space-y-6 pb-8">
+      {/* Breadcrumb & Storefront-Matched Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E4DFD5] pb-5">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-stone-500">
+            <Link href="/" className="hover:text-[#166534] transition-colors">
+              Trang chủ
+            </Link>
+            <ChevronRight size={13} className="text-stone-400" />
+            <Link href="/dashboard/customer" className="hover:text-[#166534] transition-colors">
+              Tài khoản của tôi
+            </Link>
+            <ChevronRight size={13} className="text-stone-400" />
+            <span className="text-[#16261E] font-semibold">Hồ sơ đăng ký đối tác</span>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#16261E] tracking-tight">
+              {latestRequest ? "Hồ Sơ Đăng Ký Đối Tác" : "Đăng Ký Trở Thành Đối Tác"}
+            </h1>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-[#166534]">
+              <ShieldCheck size={13} />
+              Xác minh chuỗi cung ứng
+            </span>
+          </div>
+          <p className="text-xs sm:text-sm text-stone-600 max-w-2xl leading-relaxed">
+            Theo dõi tiến độ thẩm định hoặc bổ sung thông tin hồ sơ{" "}
+            <span className="font-semibold text-[#16261E]">Nông trại, Kho lạnh & Đội xe vận chuyển</span>. Trong lúc chờ duyệt, tài khoản của bạn vẫn mua sắm bình thường.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link
+            href="/dashboard/customer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4DFD5] bg-white hover:bg-[#F6F3EC] px-3.5 py-2 text-xs font-semibold text-[#16261E] transition-colors"
+          >
+            <ShoppingBag size={14} className="text-[#166534]" />
+            <span>Đơn mua & Tài khoản</span>
+          </Link>
           {latestRequest && (
             <button
               type="button"
               disabled={refreshing}
               onClick={() => void syncStatus(true)}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-300 px-4 py-2.5 text-xs font-bold text-[#16261E] shadow-sm hover:bg-amber-200 transition-all shrink-0 cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#166534] hover:bg-[#14532d] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
             >
-              <RefreshCw size={15} className={refreshing ? "animate-spin text-[#16261E]" : "text-[#16261E]"} />
-              <span>{refreshing ? "Đang kiểm tra..." : "Kiểm tra kết quả duyệt"}</span>
+              <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+              <span>{refreshing ? "Đang kiểm tra..." : "Cập nhật kết quả duyệt"}</span>
             </button>
           )}
         </div>
@@ -289,36 +320,41 @@ export default function DashboardRedirectPage() {
 
       {/* Progress Stepper */}
       {latestRequest && (
-        <div className="bento-card p-5">
-          <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-stone-500 mb-4">
-            Tiến trình phê duyệt vào vị trí công việc
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+        <div className="rounded-2xl border border-[#E4DFD5] bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-stone-500">
+              Tiến trình xét duyệt hồ sơ
+            </h2>
+            <span className="text-[11px] text-stone-400">
+              Mã hồ sơ #{latestRequest.id}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5">
               <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
               <div>
                 <div className="text-[10px] font-bold uppercase text-emerald-700">Bước 1</div>
-                <div className="text-xs font-bold text-gray-900">Xác thực OTP</div>
+                <div className="text-xs font-bold text-[#16261E]">Xác thực tài khoản</div>
                 <div className="text-[11px] text-emerald-700">Đã hoàn tất</div>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+            <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5">
               <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
               <div>
                 <div className="text-[10px] font-bold uppercase text-emerald-700">Bước 2</div>
-                <div className="text-xs font-bold text-gray-900">Gửi hồ sơ vị trí</div>
+                <div className="text-xs font-bold text-[#16261E]">Gửi hồ sơ năng lực</div>
                 <div className="text-[11px] text-emerald-700">Đã tiếp nhận</div>
               </div>
             </div>
 
             <div
-              className={`flex items-center gap-3 rounded-xl border p-3 ${
+              className={`flex items-center gap-3 rounded-xl border p-3.5 ${
                 latestRequest.status === "APPROVED"
-                  ? "border-emerald-200 bg-emerald-50/60"
+                  ? "border-emerald-200 bg-emerald-50/50"
                   : latestRequest.status === "REJECTED" || latestRequest.status === "CHANGES_REQUESTED"
-                  ? "border-rose-300 bg-rose-50/70"
-                  : "border-amber-300 bg-amber-50/80 ring-2 ring-amber-400/20"
+                  ? "border-rose-200 bg-rose-50/60"
+                  : "border-amber-200 bg-amber-50/70"
               }`}
             >
               {latestRequest.status === "APPROVED" ? (
@@ -328,16 +364,16 @@ export default function DashboardRedirectPage() {
               ) : latestRequest.status === "CHANGES_REQUESTED" ? (
                 <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
               ) : (
-                <Clock className="h-5 w-5 text-amber-600 animate-pulse shrink-0" />
+                <Clock className="h-5 w-5 text-amber-600 shrink-0" />
               )}
               <div>
-                <div className="text-[10px] font-bold uppercase text-gray-500">Bước 3</div>
-                <div className="text-xs font-bold text-gray-900">Admin thẩm định</div>
-                <div className="text-[11px] font-semibold">
+                <div className="text-[10px] font-bold uppercase text-stone-500">Bước 3</div>
+                <div className="text-xs font-bold text-[#16261E]">Ban Quản Trị duyệt</div>
+                <div className="text-[11px] font-semibold text-stone-700">
                   {latestRequest.status === "APPROVED"
                     ? "Đã phê duyệt"
                     : latestRequest.status === "REJECTED"
-                    ? "Từ chối hồ sơ"
+                    ? "Chưa phê duyệt"
                     : latestRequest.status === "CHANGES_REQUESTED"
                     ? "Cần bổ sung hồ sơ"
                     : "Đang chờ xét duyệt"}
@@ -346,18 +382,22 @@ export default function DashboardRedirectPage() {
             </div>
 
             <div
-              className={`flex items-center gap-3 rounded-xl border p-3 ${
+              className={`flex items-center gap-3 rounded-xl border p-3.5 ${
                 latestRequest.status === "APPROVED"
                   ? "border-emerald-300 bg-emerald-50"
-                  : "border-gray-200 bg-gray-50 opacity-75"
+                  : "border-[#E4DFD5] bg-[#FBF9F5]"
               }`}
             >
-              <RoleIcon className="h-5 w-5 text-gray-500 shrink-0" />
+              <RoleIcon
+                className={`h-5 w-5 shrink-0 ${
+                  latestRequest.status === "APPROVED" ? "text-emerald-700" : "text-stone-400"
+                }`}
+              />
               <div>
-                <div className="text-[10px] font-bold uppercase text-gray-500">Bước 4</div>
-                <div className="text-xs font-bold text-gray-900">Vào vị trí làm việc</div>
-                <div className="text-[11px] text-gray-500">
-                  {latestRequest.status === "APPROVED" ? "Đã mở khóa" : "Chờ duyệt bước 3"}
+                <div className="text-[10px] font-bold uppercase text-stone-500">Bước 4</div>
+                <div className="text-xs font-bold text-[#16261E]">Mở cổng làm việc</div>
+                <div className="text-[11px] text-stone-500">
+                  {latestRequest.status === "APPROVED" ? "Đã kích hoạt" : "Chờ duyệt bước 3"}
                 </div>
               </div>
             </div>
@@ -367,36 +407,36 @@ export default function DashboardRedirectPage() {
 
       {/* Existing Dossier Details Card */}
       {latestRequest && !showEditForm ? (
-        <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-xs space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
-                <RoleIcon size={24} />
+        <div className="rounded-2xl border border-[#E4DFD5] bg-white p-6 shadow-xs space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E4DFD5]/70 pb-4">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 border border-emerald-200 text-[#166534]">
+                <RoleIcon size={22} />
               </div>
               <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-base font-extrabold text-gray-900">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h3 className="text-base sm:text-lg font-bold text-[#16261E]">
                     {ROLE_CONFIGS[latestRequest.type]?.label || latestRequest.type}
                   </h3>
                   <span
                     className={`rounded-full px-3 py-0.5 text-xs font-bold border ${
                       latestRequest.status === "PENDING" || latestRequest.status === "UNDER_REVIEW"
-                        ? "bg-amber-50 text-amber-800 border-amber-300"
+                        ? "bg-amber-50 text-amber-800 border-amber-200"
                         : latestRequest.status === "APPROVED"
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                        : "bg-rose-50 text-rose-700 border-rose-300"
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-rose-50 text-rose-700 border-rose-200"
                     }`}
                   >
                     {latestRequest.status === "PENDING" || latestRequest.status === "UNDER_REVIEW"
-                      ? "⏳ Đang chờ Ban Quản Trị phê duyệt"
+                      ? "Đang chờ phê duyệt"
                       : latestRequest.status === "APPROVED"
-                      ? "✅ Đã phê duyệt"
+                      ? "Đã phê duyệt"
                       : latestRequest.status === "CHANGES_REQUESTED"
-                      ? "⚠️ Yêu cầu bổ sung hồ sơ"
-                      : "❌ Đã từ chối"}
+                      ? "Yêu cầu bổ sung hồ sơ"
+                      : "Chưa được phê duyệt"}
                   </span>
                 </div>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-stone-500 mt-1">
                   Ngày gửi hồ sơ: {new Date(latestRequest.createdAt).toLocaleString("vi-VN")}
                 </p>
               </div>
@@ -405,11 +445,14 @@ export default function DashboardRedirectPage() {
             <button
               type="button"
               onClick={() => setShowEditForm(true)}
-              className="rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 px-3.5 py-2 text-xs font-semibold text-gray-700 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] hover:bg-[#F6F3EC] px-3.5 py-2 text-xs font-semibold text-[#16261E] transition-colors cursor-pointer"
             >
-              {latestRequest.status === "REJECTED" || latestRequest.status === "CHANGES_REQUESTED"
-                ? "Chỉnh sửa & Nộp lại hồ sơ"
-                : "Cập nhật thông tin hồ sơ"}
+              <PencilLine size={14} className="text-[#166534]" />
+              <span>
+                {latestRequest.status === "REJECTED" || latestRequest.status === "CHANGES_REQUESTED"
+                  ? "Chỉnh sửa & Nộp lại hồ sơ"
+                  : "Chỉnh sửa thông tin hồ sơ"}
+              </span>
             </button>
           </div>
 
@@ -423,51 +466,57 @@ export default function DashboardRedirectPage() {
               }`}
             >
               <div className="font-bold uppercase tracking-wider mb-1">
-                Phản hồi từ Ban Quản Trị AgriTrace:
+                Phản hồi từ Ban Quản Trị AgriTrace
               </div>
               <p className="text-sm font-medium">{latestRequest.decisionReason}</p>
             </div>
           )}
 
           {/* Dossier Fields Summary */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div className="rounded-xl bg-gray-50 p-3.5 border border-gray-100">
-              <div className="text-gray-400 font-semibold uppercase text-[10px]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="rounded-xl bg-[#FBF9F5] p-4 border border-[#E4DFD5]/80">
+              <div className="text-stone-500 font-semibold uppercase text-[10px] tracking-wide">
                 Đơn vị / Nông trại / Kho / Đội xe
               </div>
-              <div className="text-gray-900 font-bold text-sm mt-1">{latestRequest.organizationName}</div>
+              <div className="text-[#16261E] font-bold text-sm mt-1">
+                {latestRequest.organizationName}
+              </div>
             </div>
 
-            <div className="rounded-xl bg-gray-50 p-3.5 border border-gray-100">
-              <div className="text-gray-400 font-semibold uppercase text-[10px]">
+            <div className="rounded-xl bg-[#FBF9F5] p-4 border border-[#E4DFD5]/80">
+              <div className="text-stone-500 font-semibold uppercase text-[10px] tracking-wide">
                 Loại giấy tờ / Chứng chỉ xác minh
               </div>
-              <div className="text-gray-900 font-bold text-sm mt-1">{latestRequest.documentType}</div>
+              <div className="text-[#16261E] font-bold text-sm mt-1">
+                {latestRequest.documentType}
+              </div>
             </div>
 
-            <div className="rounded-xl bg-gray-50 p-3.5 border border-gray-100 sm:col-span-2">
-              <div className="text-gray-400 font-semibold uppercase text-[10px] mb-1.5">
+            <div className="rounded-xl bg-[#FBF9F5] p-4 border border-[#E4DFD5]/80 md:col-span-2">
+              <div className="text-stone-500 font-semibold uppercase text-[10px] tracking-wide mb-2">
                 Tài liệu / Hình ảnh minh chứng đã đính kèm
               </div>
               {latestRequest.documentUrl.startsWith("data:image/") ? (
-                <div className="mt-2">
+                <div className="inline-block rounded-xl border border-[#E4DFD5] bg-white p-2 shadow-xs">
                   <img
                     src={latestRequest.documentUrl}
                     alt="Chứng chỉ xác minh"
-                    className="max-h-56 rounded-xl border border-gray-200 object-contain bg-white p-1"
+                    className="max-h-64 w-auto max-w-full rounded-lg object-contain"
                   />
                 </div>
               ) : (
-                <div className="text-emerald-800 font-semibold break-all">{latestRequest.documentUrl}</div>
+                <div className="text-[#166534] font-semibold break-all bg-white rounded-lg border border-[#E4DFD5] px-3 py-2">
+                  {latestRequest.documentUrl}
+                </div>
               )}
             </div>
 
             {latestRequest.note && (
-              <div className="rounded-xl bg-gray-50 p-3.5 border border-gray-100 sm:col-span-2">
-                <div className="text-gray-400 font-semibold uppercase text-[10px]">
-                  Mô tả năng lực & Kinh nghiệm
+              <div className="rounded-xl bg-[#FBF9F5] p-4 border border-[#E4DFD5]/80 md:col-span-2">
+                <div className="text-stone-500 font-semibold uppercase text-[10px] tracking-wide">
+                  Mô tả năng lực & Khu vực hoạt động
                 </div>
-                <div className="text-gray-700 mt-1 whitespace-pre-line leading-relaxed">
+                <div className="text-stone-700 mt-1.5 whitespace-pre-line leading-relaxed text-xs sm:text-sm">
                   {latestRequest.note}
                 </div>
               </div>
@@ -475,118 +524,130 @@ export default function DashboardRedirectPage() {
           </div>
 
           {/* Action Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
-            <p className="text-xs text-gray-500">
-              Trong thời gian chờ Ban Quản Trị duyệt hồ sơ, bạn vẫn có thể mua sắm nông sản và tra cứu QR như Khách hàng.
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E4DFD5]/70">
+            <p className="text-xs text-stone-500">
+              Bạn có thể quay lại trang mua sắm nông sản hoặc kiểm tra lại trạng thái khi Admin đã duyệt.
             </p>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <Link
                 href="/products"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-[#166534] hover:bg-emerald-100 transition-colors"
               >
                 <ShoppingBag size={14} />
-                <span>Khám phá Cửa hàng</span>
+                <span>Tiếp tục mua sắm</span>
               </Link>
               <button
                 type="button"
                 disabled={refreshing}
                 onClick={() => void syncStatus(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#166534] hover:bg-[#14532d] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
               >
-                <span>Vào vị trí công việc (Nếu đã duyệt)</span>
+                <span>Vào cổng đối tác (Nếu đã duyệt)</span>
                 <ArrowRight size={14} />
               </button>
             </div>
           </div>
         </div>
       ) : (
-        /* Form gửi mới hoặc cập nhật hồ sơ vị trí */
+        /* Form gửi mới hoặc cập nhật hồ sơ đối tác */
         <form
           onSubmit={handleSubmitDossier}
-          className="rounded-2xl border border-gray-200 bg-white p-6 shadow-xs space-y-5"
+          className="rounded-2xl border border-[#E4DFD5] bg-white p-6 shadow-xs space-y-6"
         >
-          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-            <div className="flex items-center gap-2">
-              <FileText className="h-5 w-5 text-emerald-700" />
-              <h2 className="text-base font-extrabold text-gray-900">
-                {latestRequest ? "Cập Nhật & Gửi Lại Hồ Sơ Vị Trí" : "Chọn Vai Trò & Gửi Hồ Sơ Xét Duyệt"}
-              </h2>
+          <div className="flex items-center justify-between border-b border-[#E4DFD5]/70 pb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-[#166534] flex items-center justify-center">
+                <FileText className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-[#16261E]">
+                  {latestRequest ? "Cập Nhật Thông Tin Hồ Sơ Đối Tác" : "Chọn Vai Trò & Gửi Hồ Sơ Xét Duyệt"}
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Điền đầy đủ thông tin đơn vị và đính kèm chứng từ để Ban Quản Trị phê duyệt nhanh hơn.
+                </p>
+              </div>
             </div>
             {latestRequest && (
               <button
                 type="button"
                 onClick={() => setShowEditForm(false)}
-                className="text-xs font-semibold text-gray-500 hover:text-gray-800"
+                className="rounded-lg border border-[#E4DFD5] bg-[#FBF9F5] hover:bg-[#F6F3EC] px-3 py-1.5 text-xs font-semibold text-stone-600 hover:text-[#16261E] transition-colors cursor-pointer"
               >
-                Hủy chỉnh sửa
+                Quay lại xem hồ sơ
               </button>
             )}
           </div>
 
           {/* Chọn vai trò muốn ứng tuyển */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {(["FARMER", "WAREHOUSE", "DISTRIBUTOR"] as VerificationType[]).map((typeKey) => {
-              const cfg = ROLE_CONFIGS[typeKey];
-              const Icon = cfg.icon;
-              const active = selectedType === typeKey;
-              return (
-                <button
-                  key={typeKey}
-                  type="button"
-                  onClick={() => {
-                    setSelectedType(typeKey);
-                    setDocumentType(cfg.docOptions[0]);
-                  }}
-                  className={`flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                    active
-                      ? "border-emerald-600 bg-emerald-50/80 ring-2 ring-emerald-500/20"
-                      : "border-gray-200 hover:border-emerald-300"
-                  }`}
-                >
-                  <div
-                    className={`p-2 rounded-lg ${
-                      active ? "bg-emerald-700 text-white" : "bg-gray-100 text-gray-600"
+          <div>
+            <label className="block text-xs font-bold text-[#16261E] mb-2">
+              Vai trò tham gia chuỗi cung ứng <span className="text-rose-500">*</span>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {(["FARMER", "WAREHOUSE", "DISTRIBUTOR"] as VerificationType[]).map((typeKey) => {
+                const cfg = ROLE_CONFIGS[typeKey];
+                const Icon = cfg.icon;
+                const active = selectedType === typeKey;
+                return (
+                  <button
+                    key={typeKey}
+                    type="button"
+                    onClick={() => {
+                      setSelectedType(typeKey);
+                      setDocumentType(cfg.docOptions[0]);
+                    }}
+                    className={`flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      active
+                        ? "border-[#166534] bg-emerald-50/70 ring-2 ring-[#166534]/15"
+                        : "border-[#E4DFD5] bg-[#FBF9F5]/50 hover:border-emerald-300"
                     }`}
                   >
-                    <Icon size={18} />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-gray-900">{cfg.label}</div>
-                    <div className="text-[11px] text-gray-500 mt-0.5">Yêu cầu duyệt hồ sơ</div>
-                  </div>
-                </button>
-              );
-            })}
+                    <div
+                      className={`p-2 rounded-lg shrink-0 ${
+                        active ? "bg-[#166534] text-white" : "bg-stone-100 text-stone-600"
+                      }`}
+                    >
+                      <Icon size={18} />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-[#16261E]">{cfg.label}</div>
+                      <div className="text-[11px] text-stone-500 mt-0.5">Xét duyệt hồ sơ</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">
+              <label className="block text-xs font-bold text-[#16261E] mb-1.5">
                 {ROLE_CONFIGS[selectedType].orgLabel} <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
-                <Building2 className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Building2 className="h-4 w-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
                   value={organizationName}
                   onChange={(e) => setOrganizationName(e.target.value)}
                   placeholder={ROLE_CONFIGS[selectedType].orgPlaceholder}
-                  className="w-full h-10 pl-10 pr-3.5 rounded-xl border border-gray-200 text-xs sm:text-sm outline-none focus:border-emerald-600"
+                  className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5]/60 focus:bg-white text-xs sm:text-sm text-[#16261E] outline-none focus:border-[#166534] transition-colors"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">
+              <label className="block text-xs font-bold text-[#16261E] mb-1.5">
                 Loại chứng chỉ / Giấy tờ xác minh <span className="text-rose-500">*</span>
               </label>
               <select
                 value={documentType}
                 onChange={(e) => setDocumentType(e.target.value)}
-                className="w-full h-10 px-3.5 rounded-xl border border-gray-200 text-xs sm:text-sm bg-white outline-none focus:border-emerald-600"
+                className="w-full h-11 px-3.5 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5]/60 focus:bg-white text-xs sm:text-sm text-[#16261E] outline-none focus:border-[#166534] transition-colors"
               >
-                {ROLE_CONFIGS[selectedType].docOptions.map((opt) => (
+                {docOptions.map((opt) => (
                   <option key={opt} value={opt}>
                     {opt}
                   </option>
@@ -594,45 +655,85 @@ export default function DashboardRedirectPage() {
               </select>
             </div>
 
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-bold text-gray-700 mb-1">
+            <div className="sm:col-span-2 space-y-2.5">
+              <label className="block text-xs font-bold text-[#16261E]">
                 Mã số giấy phép / Link hồ sơ hoặc Ảnh chụp minh chứng <span className="text-rose-500">*</span>
               </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={
-                    documentUrl.startsWith("data:image/")
-                      ? `[Đã đính kèm ảnh: ${uploadedDocName || "Chứng chỉ xác minh"}]`
-                      : documentUrl
-                  }
-                  onChange={(e) => {
-                    setUploadedDocName(null);
-                    setDocumentUrl(e.target.value);
-                  }}
-                  placeholder="Nhập số hiệu chứng nhận VietGAP / Giấy phép hoặc bấm Tải ảnh..."
-                  className="flex-1 h-10 px-3.5 rounded-xl border border-gray-200 text-xs sm:text-sm outline-none focus:border-emerald-600"
-                />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-4 h-10 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <Upload size={14} />
-                  <span>Tải ảnh</span>
-                </button>
-              </div>
+
+              {isImageProof ? (
+                <div className="rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-3.5 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                  <div className="rounded-lg border border-[#E4DFD5] bg-white p-1.5 shrink-0">
+                    <img
+                      src={documentUrl}
+                      alt="Ảnh chứng minh đã đính kèm"
+                      className="h-24 w-24 object-contain rounded"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#166534]">
+                      <ImageIcon size={14} />
+                      <span>{uploadedDocName || "Đã đính kèm ảnh giấy tờ minh chứng"}</span>
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      Bạn có thể thay thế bằng ảnh khác hoặc xóa ảnh để nhập mã số chứng chỉ / đường dẫn tài liệu.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#166534] hover:bg-[#14532d] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer transition-colors"
+                      >
+                        <Upload size={13} />
+                        <span>Đổi ảnh khác</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDocumentUrl("");
+                          setUploadedDocName(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3 py-1.5 text-xs font-semibold text-rose-700 cursor-pointer transition-colors"
+                      >
+                        <Trash2 size={13} />
+                        <span>Xóa ảnh</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={documentUrl}
+                    onChange={(e) => {
+                      setUploadedDocName(null);
+                      setDocumentUrl(e.target.value);
+                    }}
+                    placeholder="Nhập số hiệu chứng nhận VietGAP / Link tài liệu hoặc bấm Tải ảnh..."
+                    className="flex-1 h-11 px-3.5 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5]/60 focus:bg-white text-xs sm:text-sm text-[#16261E] outline-none focus:border-[#166534] transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 h-11 rounded-xl bg-[#166534] hover:bg-[#14532d] text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                  >
+                    <Upload size={14} />
+                    <span>Tải ảnh minh chứng</span>
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-bold text-gray-700 mb-1">
+              <label className="block text-xs font-bold text-[#16261E] mb-1.5">
                 Mô tả năng lực / Kinh nghiệm / Khu vực hoạt động <span className="text-rose-500">*</span>
               </label>
               <textarea
@@ -641,19 +742,34 @@ export default function DashboardRedirectPage() {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder={ROLE_CONFIGS[selectedType].notePlaceholder}
-                className="w-full p-3 rounded-xl border border-gray-200 text-xs sm:text-sm outline-none focus:border-emerald-600"
+                className="w-full p-3.5 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5]/60 focus:bg-white text-xs sm:text-sm text-[#16261E] outline-none focus:border-[#166534] transition-colors"
               />
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-gray-100">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#E4DFD5]/70">
+            {latestRequest && (
+              <button
+                type="button"
+                onClick={() => setShowEditForm(false)}
+                className="rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] hover:bg-[#F6F3EC] px-4 py-2.5 text-xs font-semibold text-stone-700 cursor-pointer transition-colors"
+              >
+                Hủy chỉnh sửa
+              </button>
+            )}
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-all cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#166534] hover:bg-[#14532d] px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
             >
               <Send size={15} />
-              <span>{submitting ? "Đang gửi hồ sơ..." : "Gửi Hồ Sơ Xét Duyệt Vị Trí"}</span>
+              <span>
+                {submitting
+                  ? "Đang gửi hồ sơ..."
+                  : latestRequest
+                  ? "Lưu & Gửi Lại Hồ Sơ"
+                  : "Gửi Hồ Sơ Xét Duyệt"}
+              </span>
             </button>
           </div>
         </form>

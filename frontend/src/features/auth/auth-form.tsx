@@ -216,24 +216,8 @@ export function AuthForm({
         } else if (roles.includes("FARMER")) {
           router.replace("/dashboard/farmer");
         } else {
-          try {
-            const myReqs = await verificationsService.myRequests(session.user.email);
-            if (myReqs && myReqs.length > 0) {
-              const latest = myReqs[0];
-              if (latest.status === "PENDING" || latest.status === "UNDER_REVIEW") {
-                toast.info("Hồ sơ đăng ký vị trí của bạn đang chờ Ban Quản Trị phê duyệt.");
-                router.replace("/dashboard");
-                return;
-              }
-              if (latest.status === "REJECTED" || latest.status === "CHANGES_REQUESTED") {
-                toast.info("Hồ sơ vị trí của bạn có phản hồi từ Ban Quản Trị. Vui lòng kiểm tra.");
-                router.replace("/dashboard");
-                return;
-              }
-            }
-          } catch {
-            // ignore and fallback to normal redirect
-          }
+          // Khách hàng (kể cả khi đang có hồ sơ đối tác chờ duyệt) luôn về trang mua sắm bình thường;
+          // Trạng thái hồ sơ được hiển thị gọn trong chuông Thông báo và menu tài khoản.
           let redirectUrl = "/";
           if (typeof window !== "undefined") {
             const savedRedirect = sessionStorage.getItem("agri_post_login_redirect");
