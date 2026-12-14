@@ -548,59 +548,45 @@ function TracePage() {
             </span>
           </div>
 
-          {visibleSuggestions.length > 0 && (
-            <div className="space-y-2 border-t border-border/60 pt-3.5">
-              <p className="text-xs font-semibold text-muted-foreground">
-                Lô gợi ý tra cứu nhanh
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {visibleSuggestions.map((r) => {
-                  const active =
-                    code.toLowerCase() === r.batchCode.toLowerCase();
-                  const thumb = findMatchingProduct(
-                    productsQuery.data,
-                    r.batchCode,
-                    r.productName
-                  )?.image;
-                  return (
-                    <button
-                      type="button"
-                      key={r.batchCode}
-                      onClick={() => lookup(r.batchCode)}
-                      className={
-                        "inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs transition-all " +
-                        (active
-                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                          : "border-border bg-surface/80 text-foreground hover:border-emerald-300 hover:bg-emerald-50")
-                      }
-                    >
-                      {thumb && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={thumb}
-                          alt={r.productName || r.batchCode}
-                          className="size-6 shrink-0 rounded-md object-cover bg-white"
-                        />
-                      )}
-                      <span className="font-bold tracking-wide tabular-nums">
-                        {r.batchCode}
-                      </span>
-                      {r.productName && (
-                        <span
-                          className={
-                            "max-w-[140px] truncate font-normal " +
-                            (active
-                              ? "text-emerald-100"
-                              : "text-muted-foreground")
-                          }
-                        >
-                          · {r.productName}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+          {Boolean(code) && visibleSuggestions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+              <span className="text-xs font-medium text-muted-foreground">
+                Đổi nhanh lô:
+              </span>
+              {visibleSuggestions.slice(0, 5).map((r) => {
+                const active =
+                  code.toLowerCase() === r.batchCode.toLowerCase();
+                const thumb = findMatchingProduct(
+                  productsQuery.data,
+                  r.batchCode,
+                  r.productName
+                )?.image;
+                return (
+                  <button
+                    type="button"
+                    key={r.batchCode}
+                    onClick={() => lookup(r.batchCode)}
+                    className={
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-all " +
+                      (active
+                        ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                        : "border-border bg-surface/80 text-foreground hover:border-emerald-300 hover:bg-emerald-50")
+                    }
+                  >
+                    {thumb && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={thumb}
+                        alt={r.productName || r.batchCode}
+                        className="size-5 shrink-0 rounded object-cover bg-white"
+                      />
+                    )}
+                    <span className="font-semibold tracking-wide tabular-nums">
+                      {r.batchCode}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
