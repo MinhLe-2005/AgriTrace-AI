@@ -6,7 +6,6 @@ import {
   Crosshair,
   ExternalLink,
   MapPinned,
-  Navigation,
   QrCode,
   Radio,
   Save,
@@ -212,12 +211,7 @@ export default function ShipmentDetailPage() {
   const [statusTemp, setStatusTemp] = useState("");
   const [statusNote, setStatusNote] = useState("");
   const [statusProofPhotoUrl, setStatusProofPhotoUrl] = useState<string | undefined>(undefined);
-  const [trackingLocation, setTrackingLocation] = useState("");
-  const [trackingTemp, setTrackingTemp] = useState("");
-  const [trackingHumidity, setTrackingHumidity] = useState("");
-  const [trackingNote, setTrackingNote] = useState("");
   const [savingStatus, setSavingStatus] = useState(false);
-  const [savingTracking, setSavingTracking] = useState(false);
   const [gpsTracking, setGpsTracking] = useState(false);
   const [gpsPosition, setGpsPosition] = useState<GpsPosition | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -477,7 +471,7 @@ export default function ShipmentDetailPage() {
     }
     if (!nextStatuses.includes(status)) {
       toast.error(
-        "Không thể lặp lại hoặc bỏ qua trạng thái. Hãy ghi nhận hành trình nếu chỉ cập nhật vị trí/cảm biến."
+        "Không thể lặp lại hoặc bỏ qua trạng thái chuyến hàng."
       );
       return;
     }
@@ -518,42 +512,6 @@ export default function ShipmentDetailPage() {
       setSavingStatus(false);
       setStatusNote("");
       setStatusProofPhotoUrl(undefined);
-    }
-  }
-
-  async function addTracking(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!shipment || !trackingLocation.trim()) {
-      toast.error("Vui lòng nhập vị trí hành trình.");
-      return;
-    }
-    setSavingTracking(true);
-    const now = new Date().toISOString();
-    const trackingEvent: TrackingEvent = {
-      id: `${shipment.shipmentCode}-tracking-${now}`,
-      location: trackingLocation.trim(),
-      temperatureC: trackingTemp ? Number(trackingTemp) : shipment.temperatureC,
-      humidityPercent: trackingHumidity ? Number(trackingHumidity) : undefined,
-      status: shipment.status,
-      note: trackingNote.trim() || undefined,
-      eventTime: now,
-    };
-    try {
-      const updated = await distributorService.addTrackingEvent(
-        shipment.shipmentCode,
-        trackingEvent
-      );
-      applyShipment(updated, "Đã ghi nhận điểm hành trình.");
-    } catch (error) {
-      toast.error(
-        `Không thể ghi nhận hành trình: ${getApiErrorMessage(error)}`
-      );
-    } finally {
-      setSavingTracking(false);
-      setTrackingLocation("");
-      setTrackingTemp("");
-      setTrackingHumidity("");
-      setTrackingNote("");
     }
   }
 
@@ -927,56 +885,6 @@ export default function ShipmentDetailPage() {
             </section>
           )}
 
-          {canMutateShipment && (
-            <section className="shadow-xs rounded-2xl border border-gray-200 bg-white p-4">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-gray-900">
-                <Navigation size={17} className="text-amber-700" /> Ghi nhận vị
-                trí & cảm biến
-              </h2>
-              <p className="mt-1 text-xs text-gray-500">
-                Không thay đổi trạng thái chuyến hàng.
-              </p>
-              <form
-                onSubmit={addTracking}
-                className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"
-              >
-                <Input
-                  label="Vị trí *"
-                  value={trackingLocation}
-                  onChange={setTrackingLocation}
-                  placeholder="Ví dụ: Trạm thu phí Long Thành"
-                />
-                <Input
-                  label="Nhiệt độ (°C)"
-                  type="number"
-                  value={trackingTemp}
-                  onChange={setTrackingTemp}
-                  placeholder={String(shipment.temperatureC)}
-                />
-                <Input
-                  label="Độ ẩm (%)"
-                  type="number"
-                  value={trackingHumidity}
-                  onChange={setTrackingHumidity}
-                  placeholder="Ví dụ: 85"
-                />
-                <Input
-                  label="Ghi chú"
-                  value={trackingNote}
-                  onChange={setTrackingNote}
-                  placeholder="Tình trạng xe / lô hàng"
-                />
-                <div className="flex justify-end sm:col-span-2">
-                  <button
-                    disabled={savingTracking}
-                    className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
-                  >
-                    {savingTracking ? "Đang lưu..." : "Ghi nhận hành trình"}
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
         </div>
 
         <div className="space-y-5">
@@ -1103,8 +1011,7 @@ export default function ShipmentDetailPage() {
                   </select>
                 </label>
                 <p className="-mt-1 text-[11px] leading-relaxed text-gray-500">
-                  Chỉ chọn trạng thái kế tiếp. Nếu chỉ có thay đổi về vị trí
-                  hoặc nhiệt độ, hãy dùng phần “Ghi nhận vị trí & cảm biến”.
+                  Chỉ chọn trạng thái kế tiếp theo đúng luồng vận chuyển.
                 </p>
                 <Input
                   label="Vị trí *"
