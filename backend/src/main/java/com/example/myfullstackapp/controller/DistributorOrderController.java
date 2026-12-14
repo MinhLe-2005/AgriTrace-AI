@@ -2,10 +2,13 @@ package com.example.myfullstackapp.controller;
 
 import com.example.myfullstackapp.dto.ApiResponse;
 import com.example.myfullstackapp.dto.distributor.DistributorOrderPageResponse;
+import com.example.myfullstackapp.dto.distributor.OrderFulfillmentResponse;
 import com.example.myfullstackapp.entity.Order;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.OrderRepository;
+import com.example.myfullstackapp.repository.ShipmentItemRepository;
 import com.example.myfullstackapp.repository.WarehouseOrderQuery;
+import com.example.myfullstackapp.service.DistributorShipmentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -24,9 +27,15 @@ import java.util.Locale;
 @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN')")
 @RequiredArgsConstructor
 public class DistributorOrderController {
-    private static final List<String> OPERATIONAL_STATUSES = List.of("CONFIRMED", "PENDING", "PAID", "PROCESSING", "SHIPPING", "DELIVERED", "COMPLETED");
+    private static final List<String> OPERATIONAL_STATUSES = List.of("CONFIRMED", "PENDING", "PAID", "PROCESSING", "SHIPPING", "PARTIAL", "DELIVERED", "COMPLETED");
     private final OrderRepository orderRepository;
     private final WarehouseOrderQuery warehouseOrders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ShipmentItemRepository shipmentItemRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DistributorShipmentService distributorShipmentService;
 
     @GetMapping
     public ApiResponse<DistributorOrderPageResponse> list(
@@ -51,11 +60,26 @@ public class DistributorOrderController {
     @GetMapping("/{orderId}")
     public ApiResponse<Order> detail(@PathVariable String orderId, Authentication authentication) {
         Order order = findOrder(orderId);
+        String actorEmail = actor(authentication);
+        boolean hasShipmentItem = shipmentItemRepository != null
+                && order.getId() != null
+                && shipmentItemRepository.existsByOrderIdAndDistributorEmail(order.getId(), actorEmail);
+        boolean assignedOrUnclaimed = order.getDistributorEmail() == null
+                || actorEmail.equalsIgnoreCase(order.getDistributorEmail());
         if (!isAdmin(authentication) && (!OPERATIONAL_STATUSES.contains(order.getStatus())
-                || (order.getDistributorEmail() != null && !actor(authentication).equalsIgnoreCase(order.getDistributorEmail())))) {
+                || (!assignedOrUnclaimed && !hasShipmentItem))) {
             throw new AccessDeniedException("Đơn hàng này chưa được gán cho bạn");
         }
         return ApiResponse.ok("Distributor order retrieved", order);
+    }
+
+    @GetMapping("/{orderCode}/fulfillment")
+    public ApiResponse<OrderFulfillmentResponse> fulfillment(@PathVariable String orderCode, Authentication authentication) {
+        if (distributorShipmentService == null) {
+            throw new ResourceNotFoundException("Dịch vụ fulfillment chưa sẵn sàng");
+        }
+        return ApiResponse.ok("Order fulfillment retrieved",
+                distributorShipmentService.orderFulfillment(orderCode, actor(authentication), isAdmin(authentication)));
     }
 
     private Order findOrder(String orderId) {

@@ -21,10 +21,11 @@ public record ShipmentItemResponse(
         BigDecimal returnedQuantity,
         String unit,
         String itemStatus,
+        String temperatureRequirement,
+        String traceabilityUrl,
         UUID outboundDocumentId,
         UUID outboundDocumentLineId,
         UUID reservationId,
         String handoverReference,
         Instant handedOverAt
 ) { }
-

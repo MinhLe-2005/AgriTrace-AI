@@ -59,7 +59,7 @@ public class OrderController {
         return orderCancellationService;
     }
 
-    private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
+    private static final Set<String> NON_CANCELLABLE_STATUSES = Set.of("SHIPPING", "PARTIAL", "DELIVERED", "CANCELLED", "REFUNDED");
 
 
     @GetMapping

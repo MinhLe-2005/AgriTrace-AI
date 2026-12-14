@@ -15,13 +15,14 @@ public final class OrderStatusRules {
     public static final long PAYMENT_HOLD_SECONDS = PAYMENT_HOLD_MINUTES * 60L;
 
     public static final Set<String> KNOWN_STATUSES = Set.of(
-            "PENDING_PAYMENT", "PAID", "CONFIRMED", "SHIPPING", "DELIVERED", "CANCELLED", "REFUNDED");
+            "PENDING_PAYMENT", "PAID", "CONFIRMED", "SHIPPING", "PARTIAL", "DELIVERED", "CANCELLED", "REFUNDED");
 
     private static final Map<String, List<String>> TRANSITIONS = Map.of(
             "PENDING_PAYMENT", List.of("PAID", "CONFIRMED", "CANCELLED"),
             "PAID", List.of("CONFIRMED", "SHIPPING", "CANCELLED", "REFUNDED"),
             "CONFIRMED", List.of("PAID", "SHIPPING", "CANCELLED"),
-            "SHIPPING", List.of("DELIVERED"),
+            "SHIPPING", List.of("PARTIAL", "DELIVERED"),
+            "PARTIAL", List.of("SHIPPING", "DELIVERED", "REFUNDED"),
             "DELIVERED", List.of("REFUNDED"),
             "CANCELLED", List.of(),
             "REFUNDED", List.of()

@@ -38,6 +38,10 @@ CREATE INDEX IF NOT EXISTS idx_shipment_items_lot_code ON agri_shipment_items(lo
 CREATE INDEX IF NOT EXISTS idx_shipment_items_qr_code ON agri_shipment_items(qr_code);
 CREATE INDEX IF NOT EXISTS idx_shipment_items_source_warehouse ON agri_shipment_items(source_warehouse_id);
 
+ALTER TABLE wh_document_lines
+    ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT REFERENCES agri_shipment_items(id);
+CREATE INDEX IF NOT EXISTS idx_wh_document_lines_shipment_item ON wh_document_lines(shipment_item_id);
+
 -- Also covers databases where Hibernate created the table before Flyway was
 -- enabled, so the business quantity invariants are never silently omitted.
 DO $$
