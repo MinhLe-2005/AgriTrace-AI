@@ -56,7 +56,7 @@ class DistributorP6MandatoryTest {
         chatService = mock(DistributorShipmentChatService.class);
 
         service = new DistributorShipmentService(
-                shipments, trackingEvents, receipts, orders, mock(HarvestLotRepository.class),
+                shipments, trackingEvents, chatService, receipts, orders, mock(HarvestLotRepository.class),
                 mock(ApplicationEventPublisher.class), notifications, mock(WarehouseOrderQuery.class),
                 mock(WarehouseDocumentRepository.class), warehouses, warehouseLots, mock(StockMovementRepository.class));
         qrService = new DistributorQrService(qrCodes, mock(HarvestLotRepository.class), service);
@@ -92,6 +92,15 @@ class DistributorP6MandatoryTest {
 
         when(shipments.findByCodeForUpdate("SHIP-1")).thenReturn(Optional.of(s1));
         when(shipments.findByCodeForUpdate("SHIP-2")).thenReturn(Optional.of(s2));
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-1")).thenReturn(Optional.of(s1));
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-2")).thenReturn(Optional.of(s2));
+        when(qrCodes.findByCode("QR-1")).thenReturn(Optional.of(DistributorQrCode.builder()
+                .code("QR-1").batchCode("LOT-1").shipmentCode("SHIP-1").shipmentItemId(1001L)
+                .generatedBy("dist@example.com").active(true).build()));
+        when(qrCodes.findByCode("QR-2")).thenReturn(Optional.of(DistributorQrCode.builder()
+                .code("QR-2").batchCode("LOT-2").shipmentCode("SHIP-2").shipmentItemId(1002L)
+                .generatedBy("dist@example.com").active(true).build()));
+        when(qrCodes.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(orders.findAllByOrderCodeInForUpdate(List.of("ORD-22"))).thenReturn(List.of(order));
         when(shipmentItems.findByShipmentIdOrderByIdAsc(1L)).thenReturn(List.of(si1));
         when(shipmentItems.findByShipmentIdOrderByIdAsc(2L)).thenReturn(List.of(si2));
@@ -178,6 +187,11 @@ class DistributorP6MandatoryTest {
                 .plannedQuantity(new BigDecimal("10.000")).unit("kg").itemStatus(ShipmentItemStatus.IN_TRANSIT).build();
 
         when(shipments.findByCodeForUpdate("SHIP-25")).thenReturn(Optional.of(s));
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-25")).thenReturn(Optional.of(s));
+        when(qrCodes.findByCode("QR-25")).thenReturn(Optional.of(DistributorQrCode.builder()
+                .code("QR-25").batchCode("LOT-25").shipmentCode("SHIP-25").shipmentItemId(1001L)
+                .generatedBy("dist@example.com").active(true).build()));
+        when(qrCodes.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(orders.findAllByOrderCodeInForUpdate(List.of("ORD-25"))).thenReturn(List.of(order));
         when(shipmentItems.findByShipmentIdOrderByIdAsc(1L)).thenReturn(List.of(si));
         when(shipmentItems.findByOrderItemIdOrderByCreatedAtAsc(101L)).thenReturn(List.of(si));
