@@ -57,7 +57,7 @@ export function WarehouseOrderReservation({
 
   return (
     <Modal
-      title="Giữ hàng cho đơn (FEFO)"
+      title="Chuẩn bị hàng cho đơn"
       onClose={() => {
         if (!busy) close();
       }}
@@ -261,7 +261,7 @@ function OrderLines({
           <div className="space-y-1 text-xs">
             <div className="flex items-center justify-between">
               <label htmlFor="reserve-kg" className="font-semibold text-[#16261E]">
-                Khối lượng giữ (kg)
+                Khối lượng chuẩn bị (kg)
               </label>
               <div className="flex gap-2.5 text-xs">
                 <button
@@ -280,7 +280,7 @@ function OrderLines({
                   onClick={() => setKgInput(String(maxKg))}
                   className="font-semibold text-[#166534] hover:underline"
                 >
-                  Tối đa ({maxKg.toLocaleString("vi-VN")} kg)
+                  Đủ đơn ({maxKg.toLocaleString("vi-VN")} kg)
                 </button>
               </div>
             </div>
@@ -296,22 +296,12 @@ function OrderLines({
               required
               disabled={busy}
             />
+            <input type="hidden" name="ttl" value={120} />
+            <p className="text-[11px] text-[#576B60]">
+              Kho tự động chọn lô gần hạn dùng nhất và chuyển đơn sang trạng thái{" "}
+              <strong className="text-[#166534]">Đang chuẩn bị hàng</strong>.
+            </p>
           </div>
-
-          <label className="block space-y-1 text-xs">
-            <span className="font-semibold text-[#16261E]">
-              Thời gian giữ (phút)
-            </span>
-            <Input
-              name="ttl"
-              type="number"
-              min={1}
-              max={1440}
-              defaultValue={30}
-              required
-              disabled={busy}
-            />
-          </label>
 
           <Button
             type="submit"
@@ -319,7 +309,7 @@ function OrderLines({
             className="w-full bg-[#166534] text-white hover:bg-[#14532D]"
           >
             <PackageCheck size={15} aria-hidden="true" />
-            Giữ hàng theo FEFO
+            Bắt đầu chuẩn bị hàng
           </Button>
         </>
       ) : (

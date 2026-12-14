@@ -51,6 +51,19 @@ public class TraceabilityChainService {
                 .toList();
     }
 
+    /**
+     * Chỉ giữ lại các lô hiện đang có hàng khả dụng trong kho và chưa hết hạn để hiển thị trên trang truy xuất QR.
+     */
+    @Transactional(readOnly = true)
+    public List<TraceabilityRecord> activeInStockRecords(List<TraceabilityRecord> records) {
+        if (records == null || records.isEmpty()) return List.of();
+        Set<String> activeCodes = ledger.activeInStockLotCodes();
+        return prioritizeRecords(records).stream()
+                .filter(r -> r.getBatchCode() != null
+                        && activeCodes.contains(r.getBatchCode().trim().toUpperCase(Locale.ROOT)))
+                .toList();
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TraceabilityChainResponse traceByBatchCode(String requestedCode) {
         if (requestedCode == null || requestedCode.isBlank())

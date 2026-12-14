@@ -67,6 +67,17 @@ public class StockReservationController {
                 "Stock reserved", reservations.create(warehouseId, input, actor.getName()));
     }
 
+    @PostMapping("/reservations/prepare-order/{orderId}")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<ReservationView> prepareOrder(
+            @PathVariable UUID warehouseId,
+            @PathVariable @Min(1) long orderId,
+            Principal actor) {
+        return ApiResponse.ok(
+                "Đã bắt đầu chuẩn bị hàng cho đơn",
+                reservations.startPreparingOrder(warehouseId, orderId, actor.getName()));
+    }
+
     @GetMapping("/reservations")
     public ApiResponse<List<ReservationView>> list(
             @PathVariable UUID warehouseId, @RequestParam(defaultValue = "0") @Min(0) int page) {

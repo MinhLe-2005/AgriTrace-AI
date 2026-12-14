@@ -210,6 +210,13 @@ export const warehouseService = {
       note?: string;
     }
   ) => post<WarehouseDocument>(path(id) + "/documents/OUTBOUND/quick-handover", input),
+  quickOutboundPack: (
+    id: string,
+    input: {
+      reservationId: string;
+      note?: string;
+    }
+  ) => post<WarehouseDocument>(path(id) + "/documents/OUTBOUND/quick-pack", input),
   fefo: (id: string, productId: string, quantityKg: number) =>
     post<Allocation[]>(path(id) + "/fefo", { productId, quantityKg }),
   reserve: (
@@ -225,6 +232,8 @@ export const warehouseService = {
       quantityKg,
       ttlMinutes,
     }),
+  prepareOrder: (id: string, orderId: number) =>
+    post<Reservation>(path(id) + "/reservations/prepare-order/" + orderId),
   reservations: (id: string, page = 0) =>
     get<Reservation[]>(path(id) + "/reservations", { page }),
   lookupOrder: (id: string, reference: string) =>

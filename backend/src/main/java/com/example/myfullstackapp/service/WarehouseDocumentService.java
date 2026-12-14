@@ -1067,6 +1067,39 @@ public class WarehouseDocumentService {
         return handover(warehouseId, drafted.id(), new HandoverInput(reference, input.shipmentCode()), actor);
     }
 
+    @Transactional
+    public DocumentView quickOutboundPack(
+            UUID warehouseId, QuickOutboundHandoverInput input, String actor) {
+        var reservation = reservationService.getView(warehouseId, input.reservationId());
+        if (!"ACTIVE".equals(reservation.status())) {
+            throw new ConflictException(
+                    "Đơn chưa ở trạng thái đang chuẩn bị hàng (hiện tại: " + reservation.status() + ").");
+        }
+        var lines = reservation.lines().stream()
+                .map(line -> {
+                    BigDecimal dispatched = line.dispatchedKg() == null ? BigDecimal.ZERO : line.dispatchedKg();
+                    BigDecimal remaining = line.quantityKg().subtract(dispatched);
+                    return new LineInput(line.lotId(), line.locationId(), null, remaining);
+                })
+                .filter(line -> line.quantityKg().signum() > 0)
+                .toList();
+        if (lines.isEmpty()) {
+            throw new ConflictException("Không còn số lượng chờ đóng hàng cho đơn này.");
+        }
+        String orderCode = reservation.orderCode() != null && !reservation.orderCode().isBlank()
+                ? reservation.orderCode().trim()
+                : String.valueOf(reservation.orderId());
+        String note = input.note() != null && !input.note().isBlank()
+                ? input.note().trim()
+                : "Đang đóng hàng cho đơn #" + orderCode;
+        var drafted = create(
+                warehouseId,
+                Type.OUTBOUND,
+                new DocumentInput(null, input.reservationId(), note, lines),
+                actor);
+        return confirm(warehouseId, drafted.id(), actor);
+    }
+
     private void publishHandover(WarehouseDocument saved, String actor) {
         if ((eventPublisher != null || saved.getHandoverShipment() != null) && !saved.getLines().isEmpty()) {
             String warehouseName = inventory.requireWarehouse(saved.getWarehouseId()).getName();

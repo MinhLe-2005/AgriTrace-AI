@@ -8,8 +8,10 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -141,5 +143,21 @@ public class BatchWarehouseTraceQuery {
                 """, (rs, row) -> Map.entry(rs.getString("batch_code"), rs.getInt("score")))
                 .stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Math::max));
+    }
+
+    /**
+     * Chỉ lấy các mã lô hiện đang có tồn kho thực tế > 0 trong Warehouse,
+     * không bị giữ kiểm dịch và còn hạn sử dụng (chưa hết hạn).
+     */
+    public Set<String> activeInStockLotCodes() {
+        return new HashSet<>(jdbc.queryForList("""
+                SELECT DISTINCT upper(trim(sb.lot_code))
+                FROM wh_stock_balances sb
+                WHERE sb.quantity_kg > 0
+                  AND coalesce(sb.held, false) = false
+                  AND (sb.expiry_date IS NULL OR sb.expiry_date >= CURRENT_DATE)
+                  AND sb.lot_code IS NOT NULL
+                  AND trim(sb.lot_code) <> ''
+                """, Map.of(), String.class));
     }
 }

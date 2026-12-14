@@ -27,6 +27,28 @@ function shipmentCodeFromQr(value: string) {
   return match?.[0] ?? value.trim().toUpperCase();
 }
 
+// Trích xuất mã lô từ URL QR (/qr/<CODE>, ?batch=<CODE>) hoặc chuỗi mã lô trực tiếp
+function extractLotCodeFromQr(value: string): string {
+  const trimmed = value.trim();
+  const qrPathMatch = trimmed.match(/\/qr\/([^/?#]+)/i);
+  if (qrPathMatch?.[1]) {
+    try {
+      return decodeURIComponent(qrPathMatch[1]).trim().toUpperCase();
+    } catch {
+      return qrPathMatch[1].trim().toUpperCase();
+    }
+  }
+  const batchParamMatch = trimmed.match(/[?&]batch=([^&#]+)/i);
+  if (batchParamMatch?.[1]) {
+    try {
+      return decodeURIComponent(batchParamMatch[1]).trim().toUpperCase();
+    } catch {
+      return batchParamMatch[1].trim().toUpperCase();
+    }
+  }
+  return trimmed.toUpperCase();
+}
+
 function recipientFromDestination(destination: string) {
   const parts = destination
     .split(/[·•|]/)
@@ -313,11 +335,14 @@ export default function DistributorReceivePage() {
   function applyQrValue(value: string) {
     const rawVal = value.trim();
     const shipmentCode = shipmentCodeFromQr(rawVal);
+    const extractedLotCode = extractLotCodeFromQr(rawVal);
     setQrValue(rawVal);
     const matchedItem = shipmentItems.find(
       (item) =>
-        (item.qrCode && item.qrCode.trim().toUpperCase() === rawVal.toUpperCase()) ||
-        (item.lotCode && item.lotCode.trim().toUpperCase() === rawVal.toUpperCase())
+        (item.qrCode &&
+          (item.qrCode.trim().toUpperCase() === rawVal.toUpperCase() ||
+            item.qrCode.trim().toUpperCase() === extractedLotCode)) ||
+        (item.lotCode && item.lotCode.trim().toUpperCase() === extractedLotCode)
     );
     if (matchedItem) {
       setItemChecks((prev) => ({
@@ -344,7 +369,9 @@ export default function DistributorReceivePage() {
       toast.success(`Đã nhận diện chuyến ${found.shipmentCode}.`);
       return;
     }
-    const foundBatch = farmerBatches.find((b) => b.code.toUpperCase() === rawVal.toUpperCase());
+    const foundBatch = farmerBatches.find(
+      (b) => b.code.toUpperCase() === extractedLotCode || b.code.toUpperCase() === rawVal.toUpperCase()
+    );
     if (foundBatch) {
       setSelectedBatchCode(foundBatch.code);
       toast.success(`Đã nhận diện mã QR lô nông sản ${foundBatch.code} (${foundBatch.product}).`);

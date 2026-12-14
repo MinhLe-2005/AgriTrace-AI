@@ -334,7 +334,7 @@ function TracePage() {
         seen.add(key);
         return true;
       })
-      .slice(0, 6);
+      .slice(0, 12);
   }, [records.data, isOperator]);
 
   const query = useQuery({

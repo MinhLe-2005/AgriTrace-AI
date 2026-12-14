@@ -81,7 +81,7 @@ const warehouseNavigation: NavItem[] = [
   { href: "/dashboard/warehouse?tab=overview", label: "Bàn Điều Hành Hôm Nay", icon: Warehouse, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=map", label: "Sơ Đồ Khu Vực & Kệ", icon: Layers, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=stock", label: "Tồn Kho & Kiểm Định", icon: PackageCheck, group: "Không gian kho đang chọn" },
-  { href: "/dashboard/warehouse?tab=documents", label: "Phiếu Kho & FEFO", icon: ClipboardList, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=documents", label: "Phiếu Kho & Đóng Hàng", icon: ClipboardList, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=monitoring", label: "Chuỗi Lạnh IoT & Cảnh Báo", icon: Activity, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=movements", label: "Nhật Ký Biến Động Tồn", icon: History, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?action=inbound", label: "Quét Mã Nhập Kho", icon: QrCode, group: "Thao tác nhanh" },
@@ -451,7 +451,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                   : primaryRole === "ADMIN"
                   ? "Trung Tâm Điều Hành Chuỗi Cung Ứng AgriTrace AI"
                   : primaryRole === "WAREHOUSE"
-                  ? "Trung Tâm Quản Lý Kho Lạnh & Điều Phối FEFO"
+                  ? "Trung Tâm Quản Lý Kho Lạnh & Xuất Hàng"
                   : primaryRole === "DISTRIBUTOR"
                   ? "Trung Tâm Điều Phối Vận Chuyển Chuỗi Lạnh"
                   : "Tài Khoản & Đơn Mua"}

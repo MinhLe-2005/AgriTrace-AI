@@ -810,7 +810,7 @@ export function WarehouseHeatmapPanel({
                     Danh sách kệ &amp; vị trí lưu kho
                   </h3>
                   <p className="mt-0.5 text-xs text-[#576B60]">
-                    Chọn một kệ để xem danh sách lô (FEFO), tồn kho, nhiệt độ và thao tác xuất/chuyển.
+                    Chọn một kệ để xem danh sách lô, tồn kho, nhiệt độ và thao tác xuất/chuyển.
                   </p>
                 </div>
                 <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#16261E]">
@@ -823,7 +823,7 @@ export function WarehouseHeatmapPanel({
                   <thead>
                     <tr className="border-b border-[#E4DFD5] bg-[#FBF9F5] text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
                       <th className="px-4 py-3">Mã kệ / Vị trí</th>
-                      <th className="px-4 py-3">Hàng hóa &amp; Lô (FEFO)</th>
+                      <th className="px-4 py-3">Hàng hóa &amp; Lô đang lưu</th>
                       <th className="px-4 py-3">Tồn / Sức chứa</th>
                       <th className="px-4 py-3">Nhiệt độ &amp; Độ ẩm</th>
                       <th className="px-4 py-3">Trạng thái</th>

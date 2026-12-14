@@ -1183,7 +1183,7 @@ export function WarehouseManager() {
                 }
               >
                 {tabIcons[t]}
-                <span>{t}</span>
+                <span>{t === "Chứng từ & FEFO" ? "Phiếu kho & Đóng hàng" : t}</span>
               </button>
             ))}
           </div>
@@ -1376,10 +1376,34 @@ export function WarehouseManager() {
                 onReceiveLot={(lotId) =>
                   openNewDocument("INBOUND", { lotId, locationId: "" })
                 }
-                onReserveOrder={(orderCode) => {
-                  setReservingOrderCode(orderCode);
-                  setReserving(true);
-                }}
+                onPrepareOrder={(orderId, orderCode) =>
+                  run(
+                    () => service.prepareOrder(id, orderId),
+                    `Đơn #${orderCode} đã chuyển sang trạng thái Đang chuẩn bị hàng.`
+                  )
+                }
+                onPackOrder={(reservationId, orderCode) =>
+                  run(
+                    () =>
+                      service.quickOutboundPack(id, {
+                        reservationId,
+                        note: `Đang đóng hàng cho đơn #${orderCode}`,
+                      }),
+                    `Đơn #${orderCode} đã chuyển sang trạng thái Đang đóng hàng.`
+                  )
+                }
+                onShipOrder={(documentId, orderCode, shipmentCode) =>
+                  run(
+                    () =>
+                      service.handover(
+                        id,
+                        documentId,
+                        `BB-${orderCode}`,
+                        shipmentCode || undefined
+                      ),
+                    `Đơn #${orderCode} đã bàn giao — chuyển sang trạng thái Đang chuyển đi.`
+                  )
+                }
                 onResolveDefectReport={(lotCode, note, evidenceUrl) =>
                   run(
                     () => service.resolveDefectReport(id, lotCode, note, evidenceUrl),
@@ -1450,47 +1474,7 @@ export function WarehouseManager() {
                   setDocView("documents");
                   setTab("Chứng từ & FEFO");
                 }}
-                onSuggestFefo={(f) => {
-                  setDocView("fefo");
-                  setTab("Chứng từ & FEFO");
-                  setAction({
-                    title: "Đề xuất FEFO · " + (f.productName || f.productId),
-                    fields: [
-                      {
-                        name: "productId",
-                        label: "Sản phẩm",
-                        value: f.productId,
-                        options: [
-                          {
-                            value: f.productId,
-                            label: f.productName || f.productId,
-                          },
-                        ],
-                      },
-                      {
-                        name: "quantityKg",
-                        label: "Số lượng (kg)",
-                        type: "number",
-                        min: 0.001,
-                        max: f.availableKg,
-                        step: 0.001,
-                        value: Math.min(
-                          f.availableKg,
-                          Math.max(1, roundKg(f.dailyOutboundKg || f.availableKg))
-                        ),
-                      },
-                    ],
-                    submit: async (data) => {
-                      setAllocation(
-                        await service.fefo(
-                          id,
-                          str(data, "productId"),
-                          num(data, "quantityKg")
-                        )
-                      );
-                    },
-                  });
-                }}
+                onSuggestFefo={() => openNewDocument("OUTBOUND")}
               />
             </div>
           )}
@@ -1682,7 +1666,7 @@ export function WarehouseManager() {
                     : "text-[#576B60] hover:text-[#16261E]")
                 }
               >
-                FEFO &amp; Giữ hàng
+                Chuẩn bị &amp; Đóng hàng
               </button>
             </div>
           )}
@@ -1861,34 +1845,12 @@ export function WarehouseManager() {
                   <Button
                     size="sm"
                     className="h-8 text-xs"
-                    onClick={() =>
-                      setAction({
-                        title: "Đề xuất FEFO",
-                        fields: productFields,
-                        submit: async (data) => {
-                          setAllocation(
-                            await service.fefo(
-                              id,
-                              str(data, "productId"),
-                              num(data, "quantityKg")
-                            )
-                          );
-                        },
-                      })
-                    }
-                  >
-                    Đề xuất FEFO
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-8 text-xs"
                     onClick={() => {
                       setReservingOrderCode("");
                       setReserving(true);
                     }}
                   >
-                    Giữ hàng cho đơn
+                    Chuẩn bị hàng cho đơn
                   </Button>
                 </div>
                 {!!expiredPaidOrders.data?.length && (
@@ -2313,7 +2275,7 @@ export function WarehouseManager() {
             setReservingOrderCode("");
           }}
           reserve={(orderId, product, kg, ttl) =>
-            run(() => service.reserve(id, orderId, product, kg, ttl), "Đã giữ hàng cho đơn.")
+            run(() => service.reserve(id, orderId, product, kg, ttl), "Đã chuyển đơn sang trạng thái Đang chuẩn bị hàng.")
           }
         />
       )}
