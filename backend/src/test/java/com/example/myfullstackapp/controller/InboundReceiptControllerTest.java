@@ -229,4 +229,71 @@ class InboundReceiptControllerTest {
                                 .content("{"))
                 .andExpect(status().isBadRequest());
     }
+
+    @Test
+    void warehouseStaffCanUpdateDraftDocumentAndInboundReceipt() throws Exception {
+        String warehouseBase = base.substring(0, base.lastIndexOf('/'));
+        UUID documentId = UUID.randomUUID();
+        String payload =
+                "{\"note\":\"Sửa nháp\",\"lines\":[{\"lotId\":\"12\",\"locationId\":\""
+                        + UUID.randomUUID()
+                        + "\",\"quantityKg\":5}]}";
+        mvc.perform(
+                        put(warehouseBase + "/documents/" + documentId)
+                                .with(user("staff").roles("WAREHOUSE"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload))
+                .andExpect(status().isOk());
+        verify(receipts).updateDraft(any(), eq(documentId), any());
+
+        mvc.perform(
+                        put(base + "/" + documentId)
+                                .with(user("staff").roles("WAREHOUSE"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload))
+                .andExpect(status().isOk());
+        verify(receipts).updateInboundDraft(any(), eq(documentId), any());
+
+        mvc.perform(
+                        put(warehouseBase + "/documents/" + documentId)
+                                .with(user("customer").roles("CUSTOMER"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void receiveTransferBindsOptionalTargetLocationIdAndPrincipal() throws Exception {
+        String warehouseBase = base.substring(0, base.lastIndexOf('/'));
+        UUID documentId = UUID.randomUUID();
+        UUID lineId = UUID.randomUUID();
+        UUID destLocationId = UUID.randomUUID();
+        String payload =
+                "{\"lines\":[{\"lineId\":\""
+                        + lineId
+                        + "\",\"receivedKg\":25.5,\"targetLocationId\":\""
+                        + destLocationId
+                        + "\"}],\"note\":\"Nhận tại kệ đích\"}";
+
+        mvc.perform(
+                        put(warehouseBase + "/documents/" + documentId + "/receive")
+                                .with(user("dest-staff").roles("WAREHOUSE"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload))
+                .andExpect(status().isOk());
+
+        verify(receipts)
+                .receiveTransfer(
+                        any(),
+                        eq(documentId),
+                        argThat(
+                                input ->
+                                        input.lines().size() == 1
+                                                && lineId.equals(input.lines().getFirst().lineId())
+                                                && destLocationId.equals(
+                                                        input.lines()
+                                                                .getFirst()
+                                                                .targetLocationId())),
+                        eq("dest-staff"));
+    }
 }

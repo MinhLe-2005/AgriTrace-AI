@@ -290,12 +290,14 @@ public class WarehouseLotQuery {
 
         Map<String, String> transportStatusByLotId = new HashMap<>();
         Map<String, String> transportDestByLotId = new HashMap<>();
+        Map<String, String> farmNameByLotId = new HashMap<>();
         Map<String, UUID> targetWarehouseByLotId = new HashMap<>();
         if (hasTable("agri_harvest_lots")) {
             for (int offset = 0; offset < lotIds.size(); offset += 500) {
                 var batch = lotIds.subList(offset, Math.min(lotIds.size(), offset + 500));
                 jdbc.query(
                         "select id::text as lot_id,"
+                                + " to_jsonb(l)->>'farm_name' as farm_name,"
                                 + " to_jsonb(l)->>'transport_status' as transport_status,"
                                 + " to_jsonb(l)->>'transport_destination' as transport_destination,"
                                 + " nullif(to_jsonb(l)->>'target_warehouse_id', '') as target_warehouse_id"
@@ -304,6 +306,10 @@ public class WarehouseLotQuery {
                                 + ")",
                         rs -> {
                             String id = rs.getString("lot_id");
+                            String fn = rs.getString("farm_name");
+                            if (fn != null && !fn.isBlank()) {
+                                farmNameByLotId.put(id, fn.trim());
+                            }
                             String ts = rs.getString("transport_status");
                             if (ts != null && !ts.isBlank()) {
                                 transportStatusByLotId.put(id, ts.trim());
@@ -348,7 +354,14 @@ public class WarehouseLotQuery {
             }
         }
 
-        record InboundShipment(String code, String status, BigDecimal remainingKg) {}
+        record InboundShipment(
+                String code,
+                String status,
+                BigDecimal remainingKg,
+                String driverName,
+                String vehicleNumber,
+                Double temperatureC,
+                String destination) {}
         Map<String, InboundShipment> shipmentByLotCode = new HashMap<>();
         Map<String, BigDecimal> outstandingByLot = new HashMap<>();
         Map<String, BigDecimal> receivableAtWarehouse = new HashMap<>();
@@ -368,6 +381,11 @@ public class WarehouseLotQuery {
                 params.addAll(batch);
                 jdbc.query(
                         "select lower(lot_code) as lot_key, shipment_code, status,"
+                                + " to_jsonb(s)->>'driver_name' as driver_name,"
+                                + " to_jsonb(s)->>'vehicle_number' as vehicle_number,"
+                                + " coalesce((to_jsonb(s)->>'temperature_c')::double precision,"
+                                + " (to_jsonb(s)->>'temperaturec')::double precision) as temperature_c,"
+                                + " s.destination as shipment_destination,"
                                 + " (to_jsonb(s)->>'planned_quantity_kg')::numeric"
                                 + " - coalesce((to_jsonb(s)->>'received_quantity_kg')::numeric, 0) as remaining_kg,"
                                 + " " + matchesWarehouse + " as matches_warehouse"
@@ -386,8 +404,16 @@ public class WarehouseLotQuery {
                             String status = rs.getString("status");
                             if (!rs.getBoolean("matches_warehouse") || "PREPARING".equalsIgnoreCase(status)) return;
                             if (remainingKg != null) receivableAtWarehouse.merge(key, remainingKg, BigDecimal::add);
+                            Double tempC = rs.getObject("temperature_c") == null ? null : rs.getDouble("temperature_c");
                             if (shipmentByLotCode.putIfAbsent(key,
-                                    new InboundShipment(rs.getString("shipment_code"), status, remainingKg)) != null)
+                                    new InboundShipment(
+                                            rs.getString("shipment_code"),
+                                            status,
+                                            remainingKg,
+                                            rs.getString("driver_name"),
+                                            rs.getString("vehicle_number"),
+                                            tempC,
+                                            rs.getString("shipment_destination"))) != null)
                                 ambiguous.add(key);
                         },
                         params.toArray());
@@ -452,7 +478,12 @@ public class WarehouseLotQuery {
                             lot.productName(),
                             damaged,
                             intendedWhId,
-                            intendedWhName);
+                            intendedWhName,
+                            farmNameByLotId.get(lot.id()),
+                            shipment == null ? null : shipment.driverName(),
+                            shipment == null ? null : shipment.vehicleNumber(),
+                            shipment == null ? null : shipment.temperatureC(),
+                            shipment == null ? null : shipment.destination());
                 })
                 .toList();
     }

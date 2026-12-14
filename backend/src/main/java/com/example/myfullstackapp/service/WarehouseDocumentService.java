@@ -9,8 +9,10 @@ import com.example.myfullstackapp.repository.*;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,13 +43,67 @@ public class WarehouseDocumentService {
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
 
+    @Value("${warehouse.security.maker-checker-enabled:true}")
+    private boolean makerCheckerEnabled = true;
+
+    void setMakerCheckerEnabled(boolean makerCheckerEnabled) {
+        this.makerCheckerEnabled = makerCheckerEnabled;
+    }
+
     @Transactional
     public DocumentView create(UUID warehouseId, Type type, DocumentInput input, String actor) {
         inventory.lock(warehouseId, input.targetWarehouseId());
+        var document = new WarehouseDocument();
+        document.setWarehouseId(warehouseId);
+        document.setType(type);
+        document.setCreatedBy(actor);
+        populateDraft(document, warehouseId, type, input);
+        return view(documents.saveAndFlush(document));
+    }
+
+    @Transactional
+    public DocumentView updateDraft(UUID warehouseId, UUID id, DocumentInput input) {
+        var initial =
+                documents
+                        .findLockScopeByIdAndWarehouseId(id, warehouseId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        if (!warehouseId.equals(initial.getWarehouseId()))
+            throw new ConflictException("Only the source warehouse can update this document");
+        inventory.lock(warehouseId, input.targetWarehouseId());
+        var document =
+                documents
+                        .findScopedForUpdate(id, warehouseId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        if (!warehouseId.equals(document.getWarehouseId()))
+            throw new ConflictException("Only the source warehouse can update this document");
+        if (document.getStatus() != Status.DRAFT)
+            throw new ConflictException(
+                    "Document is " + document.getStatus() + "; only DRAFT documents can be updated");
+        if (document.getReservationId() != null
+                && input.reservationId() != null
+                && !document.getReservationId().equals(input.reservationId())) {
+            throw new ConflictException("Cannot change reservation on an existing draft");
+        }
+        document.setInTransit(false);
+        document.setHandoverShipment(null);
+        document.getLines().clear();
+        documents.flush();
+        populateDraft(document, warehouseId, document.getType(), input);
+        return view(documents.saveAndFlush(document));
+    }
+
+    private void populateDraft(
+            WarehouseDocument document, UUID warehouseId, Type type, DocumentInput input) {
         if (type != Type.TRANSFER && input.targetWarehouseId() != null)
             throw new IllegalArgumentException("Destination is only used for transfers");
         if (type == Type.TRANSFER && input.targetWarehouseId() == null)
             throw new IllegalArgumentException("Transfer destination is required");
+        if (type == Type.TRANSFER) {
+            Warehouse targetWarehouse = inventory.requireWarehouse(input.targetWarehouseId());
+            if (!targetWarehouse.isActive()) {
+                throw new ConflictException("Target warehouse is inactive");
+            }
+        }
         if (type != Type.OUTBOUND && input.reservationId() != null)
             throw new IllegalArgumentException("Reservations are only used for outbound");
         if ((type == Type.COUNT
@@ -57,21 +113,20 @@ public class WarehouseDocumentService {
                 && (input.note() == null || input.note().isBlank()))
             throw new IllegalArgumentException(
                     "Count, adjustment, return-in and disposal require a reason");
-        var document = new WarehouseDocument();
-        document.setWarehouseId(warehouseId);
         document.setTargetWarehouseId(input.targetWarehouseId());
-        document.setType(type);
-        document.setReservationId(input.reservationId());
+        if (input.reservationId() != null || document.getReservationId() == null) {
+            document.setReservationId(input.reservationId());
+        }
         document.setNote(input.note());
-        document.setCreatedBy(actor);
-        if (type == Type.TRANSFER
-                && Boolean.TRUE.equals(input.inTransit())
-                && !warehouseId.equals(input.targetWarehouseId())) {
+        boolean interWarehouseInTransit =
+                type == Type.TRANSFER
+                        && !warehouseId.equals(input.targetWarehouseId())
+                        && Boolean.TRUE.equals(input.inTransit());
+        if (interWarehouseInTransit) {
             document.setInTransit(true);
         }
         if (input.shipmentCode() != null && !input.shipmentCode().isBlank()) {
-            if (type == Type.TRANSFER && Boolean.TRUE.equals(input.inTransit())
-                    && !warehouseId.equals(input.targetWarehouseId())) {
+            if (interWarehouseInTransit) {
                 document.setHandoverShipment(shipmentForHandover(document, input.shipmentCode()));
             } else if (type == Type.RETURN_IN) {
                 document.setHandoverShipment(requireShipment(input.shipmentCode().trim()));
@@ -112,13 +167,21 @@ public class WarehouseDocumentService {
                 throw new IllegalArgumentException("Duplicate lot/location line");
             if (!allowExpiredOrHeld) requireEligible(lot);
             if (type == Type.TRANSFER) {
-                if (inputLine.targetLocationId() == null)
-                    throw new IllegalArgumentException("Destination location is required");
-                inventory.location(input.targetWarehouseId(), inputLine.targetLocationId(), true);
-                if (warehouseId.equals(input.targetWarehouseId())
-                        && inputLine.locationId().equals(inputLine.targetLocationId()))
-                    throw new IllegalArgumentException(
-                            "Source and destination locations must differ");
+                if (interWarehouseInTransit) {
+                    if (inputLine.targetLocationId() != null) {
+                        inventory.location(
+                                input.targetWarehouseId(), inputLine.targetLocationId(), true);
+                    }
+                } else {
+                    if (inputLine.targetLocationId() == null)
+                        throw new IllegalArgumentException("Destination location is required");
+                    inventory.location(
+                            input.targetWarehouseId(), inputLine.targetLocationId(), true);
+                    if (warehouseId.equals(input.targetWarehouseId())
+                            && inputLine.locationId().equals(inputLine.targetLocationId()))
+                        throw new IllegalArgumentException(
+                                "Source and destination locations must differ");
+                }
             } else if (inputLine.targetLocationId() != null)
                 throw new IllegalArgumentException(
                         "Destination location is only used for transfers");
@@ -154,7 +217,6 @@ public class WarehouseDocumentService {
                     inventory.requireWarehouse(warehouseId));
             document.setHandoverShipment(shipment);
         }
-        return view(documents.saveAndFlush(document));
     }
 
     @Transactional
@@ -197,6 +259,17 @@ public class WarehouseDocumentService {
                             + document.getStatus()
                             + "; only DRAFT documents can be confirmed");
         Type type = document.getType();
+        if (makerCheckerEnabled
+                && (type == Type.DISPOSAL || type == Type.ADJUSTMENT)
+                && document.getCreatedBy() != null
+                && actor != null
+                && document.getCreatedBy().trim().equalsIgnoreCase(actor.trim())
+                && !isAdminActor()) {
+            throw new ConflictException(
+                    "Nguyên tắc 2 người duyệt (Maker-Checker): người lập phiếu Điều chỉnh / Xuất"
+                            + " hủy không thể tự xác nhận; cần Quản lý kho hoặc nhân sự khác xác"
+                            + " nhận.");
+        }
         if (type != Type.COUNT
                 && type != Type.ADJUSTMENT
                 && type != Type.DISPOSAL
@@ -784,9 +857,13 @@ public class WarehouseDocumentService {
         if (document.getStatus() != Status.IN_TRANSIT && document.getStatus() != Status.RECEIVED)
             throw new ConflictException("Transfer has not been dispatched");
         Map<UUID, BigDecimal> received = new HashMap<>();
+        Map<UUID, UUID> requestedTargetLocations = new HashMap<>();
         for (var line : input.lines()) {
             if (received.put(line.lineId(), line.receivedKg()) != null)
                 throw new IllegalArgumentException("Duplicate receipt line");
+            if (line.targetLocationId() != null) {
+                requestedTargetLocations.put(line.lineId(), line.targetLocationId());
+            }
         }
         var ids =
                 document.getLines().stream()
@@ -795,6 +872,7 @@ public class WarehouseDocumentService {
         if (!ids.equals(received.keySet()))
             throw new IllegalArgumentException("Receipt must describe every transfer line");
         Map<UUID, BigDecimal> deltas = new HashMap<>();
+        Map<UUID, UUID> resolvedLocations = new HashMap<>();
         Map<UUID, BigDecimal> capacity = new HashMap<>();
         boolean complete = true;
         for (var line : document.getLines()) {
@@ -805,7 +883,20 @@ public class WarehouseDocumentService {
                         "Cumulative receipt cannot decrease or exceed dispatched quantity");
             BigDecimal delta = value.subtract(line.getReceivedQuantityKg());
             deltas.put(line.getId(), delta);
-            capacity.merge(line.getTargetLocationId(), delta, BigDecimal::add);
+            UUID requestedTargetLocation = requestedTargetLocations.get(line.getId());
+            UUID destLocationId =
+                    requestedTargetLocation != null
+                            ? requestedTargetLocation
+                            : line.getTargetLocationId();
+            if (destLocationId == null) {
+                throw new IllegalArgumentException(
+                        "Vui lòng chọn vị trí kệ tiếp nhận tại kho đích");
+            }
+            resolvedLocations.put(line.getId(), destLocationId);
+            if (delta.signum() > 0) {
+                inventory.location(targetWarehouseId, destLocationId, true);
+                capacity.merge(destLocationId, delta, BigDecimal::add);
+            }
             complete &= value.compareTo(line.getQuantityKg()) == 0;
         }
         if (deltas.values().stream().allMatch(q -> q.signum() == 0)) {
@@ -821,6 +912,11 @@ public class WarehouseDocumentService {
         for (var line : document.getLines()) {
             BigDecimal delta = deltas.get(line.getId());
             if (delta.signum() == 0) continue;
+            UUID destLocationId = resolvedLocations.get(line.getId());
+            if (line.getTargetLocationId() == null
+                    || !line.getTargetLocationId().equals(destLocationId)) {
+                line.setTargetLocationId(destLocationId);
+            }
             var source =
                     inventory
                             .find(document.getWarehouseId(), line.getLocationId(), line.getLotId())
@@ -845,7 +941,7 @@ public class WarehouseDocumentService {
             var balance =
                     inventory.change(
                             targetWarehouseId,
-                            line.getTargetLocationId(),
+                            destLocationId,
                             snapshot,
                             delta,
                             id,
@@ -1081,6 +1177,15 @@ public class WarehouseDocumentService {
                         .orElseThrow(() -> new ResourceNotFoundException("Document not found")));
     }
 
+    private boolean isAdminActor() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getAuthorities() == null) {
+            return false;
+        }
+        return auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
+
     private static String key(UUID locationId, String lotId) {
         return locationId + ":" + lotId;
     }
@@ -1139,6 +1244,17 @@ public class WarehouseDocumentService {
         if (result.type() != Type.INBOUND)
             throw new ResourceNotFoundException("Inbound receipt not found");
         return result;
+    }
+
+    @Transactional
+    public DocumentView updateInboundDraft(UUID warehouseId, UUID id, DocumentInput input) {
+        var initial =
+                documents
+                        .findLockScopeByIdAndWarehouseId(id, warehouseId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        if (initial.getType() != Type.INBOUND)
+            throw new ResourceNotFoundException("Inbound receipt not found");
+        return updateDraft(warehouseId, id, input);
     }
 
     @Transactional

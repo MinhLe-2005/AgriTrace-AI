@@ -33,8 +33,10 @@ import type {
   MyWarehouseAccess,
   WarehouseStaffAssignment,
   WarehouseStaffAssignmentInput,
+  SecurityAuditLog,
   DefectReport,
   PickupShipment,
+  PendingWarehouseOrder,
   RejectOrderResult,
 } from "@/types/warehouse";
 
@@ -75,6 +77,8 @@ export const warehouseService = {
     put<WarehouseStaffAssignment>(path(id) + "/assignments", input),
   removeAssignment: (id: string, userId: string) =>
     del(path(id) + "/assignments/" + userId),
+  securityAudit: (id: string) =>
+    get<SecurityAuditLog[]>(path(id) + "/security-audit"),
   capacity: (id: string) => get<WarehouseCapacity>(path(id) + "/capacity"),
   uploadDefectEvidence: async (id: string, file: File) => {
     const formData = new FormData();
@@ -88,6 +92,7 @@ export const warehouseService = {
   },
   defectReports: (id: string) => get<DefectReport[]>(path(id) + "/defect-reports"),
   pickupShipments: (id: string) => get<PickupShipment[]>(path(id) + "/pickup-shipments"),
+  pendingOrders: (id: string) => get<PendingWarehouseOrder[]>(path(id) + "/pending-orders"),
   rejectOrder: (id: string, reservationId: string, reason: string) =>
     post<RejectOrderResult>(
       path(id) + "/reservations/" + reservationId + "/reject-order",
@@ -170,6 +175,8 @@ export const warehouseService = {
     get<WarehouseDocument[]>(path(id) + "/documents", { page }),
   createDocument: (id: string, type: DocumentType, input: DocumentInput) =>
     post<WarehouseDocument>(path(id) + "/documents/" + type, input),
+  updateDocument: (id: string, documentId: string, input: DocumentInput) =>
+    put<WarehouseDocument>(path(id) + "/documents/" + documentId, input),
   confirm: (id: string, documentId: string) =>
     put<WarehouseDocument>(path(id) + "/documents/" + documentId + "/confirm"),
   cancel: (id: string, documentId: string) =>
@@ -177,7 +184,7 @@ export const warehouseService = {
   receive: (
     id: string,
     documentId: string,
-    lines: { lineId: string; receivedKg: number }[],
+    lines: { lineId: string; receivedKg: number; targetLocationId?: string }[],
     note: string
   ) =>
     put<WarehouseDocument>(path(id) + "/documents/" + documentId + "/receive", {

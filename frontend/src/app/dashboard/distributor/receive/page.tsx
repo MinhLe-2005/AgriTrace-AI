@@ -103,21 +103,27 @@ export default function DistributorReceivePage() {
     setIsPickingUpBatch(true);
     try {
       const driverName = user?.name || "Tài xế Chuỗi Lạnh AgriTrace";
-      const updated = await farmerService.driverPickup(lot.code, { driverName });
+      const routedWh =
+        (lot.targetWarehouseId
+          ? warehouseDestinations.find((w) => w.id === lot.targetWarehouseId)
+          : undefined) ??
+        (lot.transportDestination
+          ? warehouseDestinations.find(
+              (w) => w.name.trim().toLowerCase() === lot.transportDestination!.trim().toLowerCase()
+            )
+          : undefined);
+      const matchedWh =
+        routedWh ??
+        warehouseDestinations.find((w) => w.id === pickupWarehouseId) ??
+        warehouseDestinations[0];
+      const destination = matchedWh?.name || lot.transportDestination || "Kho phân phối";
+
+      const updated = await farmerService.driverPickup(lot.code, { driverName, destination });
       setFarmerBatches((prev) => prev.map((b) => (b.code === updated.code ? updated : b)));
 
       const existingShipment = shipmentByLotCode.get(lot.code.toUpperCase());
       if (!existingShipment) {
         const origin = lot.farmName || lot.farmCode || "Nông trại nguồn gốc";
-        const matchedWh =
-          warehouseDestinations.find((w) => w.id === pickupWarehouseId) ??
-          warehouseDestinations.find(
-            (w) =>
-              lot.transportDestination &&
-              w.name.trim().toLowerCase() === lot.transportDestination.trim().toLowerCase()
-          ) ??
-          warehouseDestinations[0];
-        const destination = matchedWh?.name || lot.transportDestination || "Kho phân phối";
         const rawQty = Number(String(lot.qty ?? "").replace(",", "."));
         const rawUnit = (lot.unit || "kg").trim().toLowerCase();
         let effectiveQty = rawQty;
@@ -399,7 +405,14 @@ export default function DistributorReceivePage() {
                   <h4 className="font-bold text-gray-900 text-xs mt-2">{lot.product}</h4>
                   <div className="text-[11px] text-gray-500 mt-1 space-y-0.5">
                     <div>Sản lượng: <strong>{lot.qty} {lot.unit || "kg"}</strong></div>
-                    <div>Điểm đến: <strong>{lot.transportDestination || "Kho phân phối"}</strong></div>
+                    <div>
+                      Điểm đến: <strong>{lot.transportDestination || "Kho phân phối"}</strong>
+                      {lot.targetWarehouseId && (
+                        <span className="ml-1.5 inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          Đích danh
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">

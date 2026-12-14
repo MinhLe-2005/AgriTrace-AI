@@ -2,12 +2,12 @@ package com.example.myfullstackapp.security;
 
 import com.example.myfullstackapp.entity.WarehouseUserAssignment.AccessRole;
 import com.example.myfullstackapp.service.WarehouseAccessService;
+import com.example.myfullstackapp.service.WarehouseSecurityAuditService;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import lombok.RequiredArgsConstructor;
-
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -21,9 +21,20 @@ import java.util.UUID;
  * Enforces warehouse-scoped RBAC across all /api/v1/warehouses/** endpoints without requiring
  * duplicated security annotations across individual warehouse controllers.
  */
-@RequiredArgsConstructor
 public class WarehouseAccessInterceptor implements HandlerInterceptor {
     private final WarehouseAccessService accessService;
+    private final WarehouseSecurityAuditService securityAuditService;
+
+    public WarehouseAccessInterceptor(WarehouseAccessService accessService) {
+        this(accessService, null);
+    }
+
+    public WarehouseAccessInterceptor(
+            WarehouseAccessService accessService,
+            WarehouseSecurityAuditService securityAuditService) {
+        this.accessService = accessService;
+        this.securityAuditService = securityAuditService;
+    }
 
     @Override
     public boolean preHandle(
@@ -43,14 +54,32 @@ public class WarehouseAccessInterceptor implements HandlerInterceptor {
         if (warehouseId == null) {
             String normalized = uri.endsWith("/") ? uri.substring(0, uri.length() - 1) : uri;
             if ("POST".equalsIgnoreCase(method) && "/api/v1/warehouses".equals(normalized)) {
-                accessService.assertCanCreateWarehouse(auth);
+                try {
+                    accessService.assertCanCreateWarehouse(auth);
+                } catch (AccessDeniedException ex) {
+                    recordAccessDenied(null, auth, request, ex.getMessage());
+                    throw ex;
+                }
             }
             return true;
         }
 
         AccessRole required = resolveRequiredRole(method, uri, warehouseId);
-        accessService.assertWarehouseAccess(auth, warehouseId, required);
+        try {
+            accessService.assertWarehouseAccess(auth, warehouseId, required);
+        } catch (AccessDeniedException ex) {
+            recordAccessDenied(warehouseId, auth, request, ex.getMessage());
+            throw ex;
+        }
         return true;
+    }
+
+    private void recordAccessDenied(
+            UUID warehouseId, Authentication auth, HttpServletRequest request, String reason) {
+        if (securityAuditService == null) return;
+        String actor = auth != null ? auth.getName() : "anonymous";
+        securityAuditService.recordFromRequest(
+                warehouseId, actor, "ACCESS_DENIED", "DENY", request, reason);
     }
 
     @SuppressWarnings("unchecked")
@@ -89,8 +118,8 @@ public class WarehouseAccessInterceptor implements HandlerInterceptor {
             suffix = suffix.substring(0, suffix.length() - 1);
         }
 
-        // Staff assignment management and warehouse master mutations require MANAGER.
-        if (suffix.startsWith("/assignments")) {
+        // Staff assignment management, security audit logs, and warehouse master mutations require MANAGER.
+        if (suffix.startsWith("/assignments") || suffix.startsWith("/security-audit")) {
             return AccessRole.MANAGER;
         }
         if ((suffix.isEmpty() || "/status".equals(suffix))

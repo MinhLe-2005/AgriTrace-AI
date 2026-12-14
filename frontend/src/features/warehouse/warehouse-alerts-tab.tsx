@@ -27,6 +27,14 @@ interface Props {
   onViewHistory: (alertId: string) => void;
 }
 
+const FILTER_OPTIONS = [
+  ["ALL", "Tất cả"],
+  ["OPEN_ALL", "Chưa hoàn tất"],
+  ["OPEN", "Chưa xử lý"],
+  ["ACKNOWLEDGED", "Đang xử lý"],
+  ["RESOLVED", "Đã xử lý"],
+] as const;
+
 export function WarehouseAlertsTab({
   alerts,
   rules,
@@ -42,6 +50,24 @@ export function WarehouseAlertsTab({
   onActAlert,
   onViewHistory,
 }: Props) {
+  const counts = useMemo(() => {
+    let open = 0;
+    let ack = 0;
+    let resolved = 0;
+    for (const a of alerts) {
+      if (a.status === "OPEN") open += 1;
+      else if (a.status === "ACKNOWLEDGED") ack += 1;
+      else if (a.status === "RESOLVED") resolved += 1;
+    }
+    return {
+      ALL: alerts.length,
+      OPEN_ALL: alerts.length - resolved,
+      OPEN: open,
+      ACKNOWLEDGED: ack,
+      RESOLVED: resolved,
+    };
+  }, [alerts]);
+
   const filteredAlerts = useMemo(() => {
     return alerts.filter((a) => {
       if (statusFilter === "OPEN_ALL") return a.status !== "RESOLVED";
@@ -51,51 +77,67 @@ export function WarehouseAlertsTab({
   }, [alerts, statusFilter]);
 
   return (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={onRefreshAlerts}>
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-3 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={busy} onClick={onRefreshAlerts}>
             Quét cảnh báo
           </Button>
-          <Button variant="secondary" disabled={busy} onClick={onReconcileEndOfDay}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={onReconcileEndOfDay}
+          >
             Đối soát cuối ngày
           </Button>
-          <Button variant="secondary" disabled={!rules} onClick={onConfigureRules}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!rules}
+            onClick={onConfigureRules}
+          >
             Cấu hình ngưỡng
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ["ALL", "Tất cả"],
-              ["OPEN_ALL", "Chưa hoàn tất"],
-              ["OPEN", "Chưa xử lý"],
-              ["ACKNOWLEDGED", "Đang xử lý"],
-              ["RESOLVED", "Đã xử lý"],
-            ] as const
-          ).map(([statusKey, label]) => (
-            <button
-              key={statusKey}
-              type="button"
-              onClick={() => onStatusFilterChange(statusKey)}
-              className={
-                "rounded-full border px-3 py-1 text-xs font-semibold transition " +
-                (statusFilter === statusKey
-                  ? "border-[#166534] bg-[#166534] text-white shadow-2xs"
-                  : "border-[#E4DFD5] bg-[#FBF9F5] text-[#45564D] hover:bg-[#F4F1EA]")
-              }
-            >
-              {label}
-            </button>
-          ))}
+          {FILTER_OPTIONS.map(([statusKey, label]) => {
+            const active = statusFilter === statusKey;
+            const count = counts[statusKey];
+            return (
+              <button
+                key={statusKey}
+                type="button"
+                onClick={() => onStatusFilterChange(statusKey)}
+                className={
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition " +
+                  (active
+                    ? "border-[#166534] bg-[#166534] text-white shadow-2xs"
+                    : "border-[#E4DFD5] bg-[#FBF9F5] text-[#45564D] hover:bg-[#F4F1EA]")
+                }
+              >
+                <span>{label}</span>
+                {count > 0 && (
+                  <span
+                    className={
+                      "rounded-full px-1.5 py-px text-[10px] font-bold tabular-nums " +
+                      (active
+                        ? "bg-white/20 text-white"
+                        : "bg-[#EFECE4] text-[#45564D]")
+                    }
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
+
       <WarehouseErrorNotice error={alertsError} />
       <WarehouseErrorNotice error={rulesError} />
-      <p className="text-xs text-slate-500">
-        Nhấn Quét cảnh báo sau khi thay đổi tồn hoặc ngưỡng. Nếu điều kiện vẫn
-        tồn tại, cảnh báo đã hoàn tất sẽ mở lại ở lần quét sau.
-      </p>
+
       <WarehouseTable
         head={["Mức độ", "Loại", "Vị trí / Khu", "Nội dung", "Trạng thái", "Thao tác"]}
         empty={!filteredAlerts.length}
@@ -105,7 +147,7 @@ export function WarehouseAlertsTab({
             <td>
               <span
                 className={
-                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
+                  "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
                   (a.severity === "CRITICAL"
                     ? "border-rose-200 bg-rose-50 text-rose-800"
                     : a.severity === "HIGH"
@@ -113,7 +155,7 @@ export function WarehouseAlertsTab({
                       : "border-amber-200 bg-amber-50 text-amber-800")
                 }
               >
-                <ShieldAlert size={12} />
+                <ShieldAlert size={12} aria-hidden="true" />
                 {{
                   CRITICAL: "Khẩn cấp",
                   HIGH: "Cao",
@@ -121,22 +163,25 @@ export function WarehouseAlertsTab({
                 }[a.severity] ?? a.severity}
               </span>
             </td>
-            <td>{ALERT_TYPE_LABELS[a.type] ?? a.type}</td>
-            <td className="whitespace-nowrap text-xs font-medium text-slate-700">
+            <td className="whitespace-nowrap font-medium text-[#16261E]">
+              {ALERT_TYPE_LABELS[a.type] ?? a.type}
+            </td>
+            <td className="whitespace-nowrap text-xs font-medium text-[#45564D]">
               {a.locationId && locationLabel ? locationLabel(a.locationId) : "Toàn kho"}
             </td>
-            <td>{a.message}</td>
+            <td className="text-[#16261E]">{a.message}</td>
             <td>
               <WarehouseStatusBadge value={a.status} />
             </td>
             <td>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {a.status !== "RESOLVED" &&
                   (["ACKNOWLEDGED", "RESOLVED"] as const).map((status) => (
                     <Button
                       key={status}
                       size="sm"
                       variant="secondary"
+                      className="h-7 px-2.5 text-xs"
                       onClick={() => onActAlert(a, status)}
                     >
                       {status === "RESOLVED" ? "Hoàn tất" : "Tiếp nhận"}
@@ -145,6 +190,7 @@ export function WarehouseAlertsTab({
                 <Button
                   size="sm"
                   variant="ghost"
+                  className="h-7 px-2.5 text-xs text-[#576B60] hover:text-[#16261E]"
                   onClick={() => onViewHistory(a.id)}
                 >
                   Lịch sử
@@ -154,6 +200,6 @@ export function WarehouseAlertsTab({
           </tr>
         ))}
       </WarehouseTable>
-    </>
+    </div>
   );
 }

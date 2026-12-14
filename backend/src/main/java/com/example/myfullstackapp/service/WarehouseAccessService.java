@@ -14,6 +14,7 @@ import com.example.myfullstackapp.repository.WarehouseUserAssignmentRepository;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
@@ -29,6 +30,9 @@ public class WarehouseAccessService {
     private final WarehouseUserAssignmentRepository assignments;
     private final WarehouseRepository warehouses;
     private final UserRepository users;
+
+    @Autowired(required = false)
+    private WarehouseSecurityAuditService securityAuditService;
 
     @Value("${warehouse.rbac.strict-unassigned-deny:true}")
     private boolean strictUnassignedDeny = true;
@@ -69,27 +73,26 @@ public class WarehouseAccessService {
     @Transactional(readOnly = true)
     public void assertCanCreateWarehouse(Authentication auth) {
         if (isAdmin(auth)) return;
+        throw new AccessDeniedException(
+                "Chỉ quản trị hệ thống (ADMIN) mới được tạo kho mới.");
+    }
+
+    @Transactional(readOnly = true)
+    public void assertCanManageAnyWarehouse(Authentication auth) {
+        if (isAdmin(auth)) return;
+        String reason =
+                "Chỉ quản trị hệ thống hoặc quản lý kho (MANAGER) mới được xem danh sách quản lý kho.";
         User user = resolveUser(auth).orElse(null);
         if (user == null) {
-            if (strictUnassignedDeny) {
-                throw new AccessDeniedException(
-                        "Tài khoản chưa được phân quyền tạo kho mới.");
-            }
-            return;
+            recordDeniedIfAvailable(null, auth, reason);
+            throw new AccessDeniedException(reason);
         }
         Map<UUID, AccessRole> effective = effectiveGrants(user);
-        if (effective.isEmpty()) {
-            if (strictUnassignedDeny) {
-                throw new AccessDeniedException(
-                        "Tài khoản chưa được gán kho; liên hệ quản trị viên để phân quyền.");
-            }
-            return;
-        }
         boolean isAnyManager =
                 effective.values().stream().anyMatch(role -> role == AccessRole.MANAGER);
         if (!isAnyManager) {
-            throw new AccessDeniedException(
-                    "Chỉ quản trị hệ thống hoặc quản lý kho (MANAGER) mới được tạo kho mới.");
+            recordDeniedIfAvailable(null, auth, reason);
+            throw new AccessDeniedException(reason);
         }
     }
 
@@ -166,9 +169,7 @@ public class WarehouseAccessService {
                                 })
                         .sorted(Comparator.comparing(WarehouseGrant::warehouseName))
                         .toList();
-        boolean canCreate =
-                effective.values().stream().anyMatch(role -> role == AccessRole.MANAGER);
-        return new MyWarehouseAccessResponse("SCOPED", canCreate, grants);
+        return new MyWarehouseAccessResponse("SCOPED", false, grants);
     }
 
     @Transactional(readOnly = true)
@@ -223,12 +224,23 @@ public class WarehouseAccessService {
     @Transactional
     public AssignmentView upsertAssignment(
             UUID warehouseId, AssignmentRequest request, String actor) {
-        warehouses
-                .findByIdForUpdate(warehouseId)
-                .orElseThrow(() -> new ResourceNotFoundException("Warehouse not found"));
+        return upsertAssignment(warehouseId, request, actor, null);
+    }
+
+    @Transactional
+    public AssignmentView upsertAssignment(
+            UUID warehouseId, AssignmentRequest request, String actor, Authentication auth) {
+        Warehouse warehouse =
+                warehouses
+                        .findByIdForUpdate(warehouseId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Warehouse not found"));
         User target =
                 users.findById(request.userId())
                         .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (!isAdmin(auth) && isTargetAdmin(target)) {
+            throw new AccessDeniedException(
+                    "Quản lý kho không được phép thay đổi phân quyền của tài khoản ADMIN.");
+        }
         boolean eligible =
                 target.isActive()
                         && target.getRoles().stream()
@@ -241,18 +253,41 @@ public class WarehouseAccessService {
                     "Chỉ có thể phân quyền kho cho tài khoản đang hoạt động thuộc vai trò WAREHOUSE hoặc ADMIN");
         }
         AccessRole role = AccessRole.valueOf(request.accessRole().trim().toUpperCase(Locale.ROOT));
+        Optional<WarehouseUserAssignment> existing =
+                assignments.findByUserIdAndWarehouseId(target.getId(), warehouseId);
+        AccessRole previousRole =
+                existing.map(WarehouseUserAssignment::getAccessRole).orElse(null);
+
+        if (!isAdmin(auth) && role != AccessRole.MANAGER) {
+            Set<UUID> managerIds = currentManagerUserIds(warehouse);
+            if (previousRole == AccessRole.MANAGER) {
+                managerIds.add(target.getId());
+            }
+            if (managerIds.contains(target.getId()) && managerIds.size() <= 1) {
+                throw new ConflictException(
+                        "Không thể hạ quyền quản lý kho (MANAGER) cuối cùng của kho này.");
+            }
+        }
+
         var entity =
-                assignments
-                        .findByUserIdAndWarehouseId(target.getId(), warehouseId)
-                        .orElseGet(
-                                () ->
-                                        WarehouseUserAssignment.builder()
-                                                .userId(target.getId())
-                                                .warehouseId(warehouseId)
-                                                .build());
+                existing.orElseGet(
+                        () ->
+                                WarehouseUserAssignment.builder()
+                                        .userId(target.getId())
+                                        .warehouseId(warehouseId)
+                                        .build());
         entity.setAccessRole(role);
         entity.setAssignedBy(actor);
         var saved = assignments.saveAndFlush(entity);
+        if (securityAuditService != null) {
+            String prevLabel = previousRole != null ? previousRole.name() : "NONE";
+            securityAuditService.recordCurrentRequest(
+                    warehouseId,
+                    actor,
+                    "ASSIGNMENT_UPSERT",
+                    "ALLOW",
+                    target.getEmail() + ": " + prevLabel + " -> " + role.name());
+        }
         return new AssignmentView(
                 saved.getId(),
                 saved.getWarehouseId(),
@@ -266,15 +301,79 @@ public class WarehouseAccessService {
 
     @Transactional
     public void removeAssignment(UUID warehouseId, UUID userId) {
+        removeAssignment(warehouseId, userId, "system", null);
+    }
+
+    @Transactional
+    public void removeAssignment(
+            UUID warehouseId, UUID userId, String actor, Authentication auth) {
         Warehouse warehouse =
                 warehouses
                         .findByIdForUpdate(warehouseId)
                         .orElseThrow(() -> new ResourceNotFoundException("Warehouse not found"));
+        User target = users.findById(userId).orElse(null);
+        if (!isAdmin(auth) && isTargetAdmin(target)) {
+            throw new AccessDeniedException(
+                    "Quản lý kho không được phép gỡ phân quyền của tài khoản ADMIN.");
+        }
         if (warehouse.getManager() != null && warehouse.getManager().getId().equals(userId)) {
             throw new ConflictException(
                     "Không thể gỡ quyền người đang được gán làm quản lý chính của kho. Hãy đổi quản lý kho trước.");
         }
+        Optional<WarehouseUserAssignment> existing =
+                assignments.findByUserIdAndWarehouseId(userId, warehouseId);
+        AccessRole previousRole =
+                existing.map(WarehouseUserAssignment::getAccessRole).orElse(null);
+        if (!isAdmin(auth)) {
+            Set<UUID> managerIds = currentManagerUserIds(warehouse);
+            if (previousRole == AccessRole.MANAGER) {
+                managerIds.add(userId);
+            }
+            if (managerIds.contains(userId) && managerIds.size() <= 1) {
+                throw new ConflictException(
+                        "Không thể gỡ quyền quản lý kho (MANAGER) cuối cùng của kho này.");
+            }
+        }
         assignments.deleteByUserIdAndWarehouseId(userId, warehouseId);
+        if (securityAuditService != null) {
+            String targetLabel =
+                    target != null && target.getEmail() != null
+                            ? target.getEmail()
+                            : userId.toString();
+            String prevLabel = previousRole != null ? previousRole.name() : "UNKNOWN";
+            securityAuditService.recordCurrentRequest(
+                    warehouseId,
+                    actor,
+                    "ASSIGNMENT_REMOVE",
+                    "ALLOW",
+                    targetLabel + ": " + prevLabel + " -> NONE");
+        }
+    }
+
+    private Set<UUID> currentManagerUserIds(Warehouse warehouse) {
+        Set<UUID> managerIds = new HashSet<>();
+        for (var row : assignments.findByWarehouseIdOrderByCreatedAtAsc(warehouse.getId())) {
+            if (row.getAccessRole() == AccessRole.MANAGER) {
+                managerIds.add(row.getUserId());
+            }
+        }
+        if (warehouse.getManager() != null && warehouse.getManager().getId() != null) {
+            managerIds.add(warehouse.getManager().getId());
+        }
+        return managerIds;
+    }
+
+    private boolean isTargetAdmin(User user) {
+        return user != null
+                && user.getRoles() != null
+                && user.getRoles().stream().anyMatch(r -> r.getName() == RoleName.ADMIN);
+    }
+
+    private void recordDeniedIfAvailable(UUID warehouseId, Authentication auth, String reason) {
+        if (securityAuditService == null) return;
+        String actor = auth != null ? auth.getName() : "anonymous";
+        securityAuditService.recordCurrentRequest(
+                warehouseId, actor, "ACCESS_DENIED", "DENY", reason);
     }
 
     private MyWarehouseAccessResponse networkFallbackResponse() {
@@ -289,7 +388,7 @@ public class WarehouseAccessService {
                                                 w.getRegion(),
                                                 AccessRole.MANAGER.name()))
                         .toList();
-        return new MyWarehouseAccessResponse("NETWORK_FALLBACK", true, all);
+        return new MyWarehouseAccessResponse("NETWORK_FALLBACK", false, all);
     }
 
     private Map<UUID, AccessRole> effectiveGrants(User user) {

@@ -23,6 +23,7 @@ import type {
   DocumentLine,
   Allocation,
   LotSummary,
+  WarehouseDocument,
 } from "@/types/warehouse";
 
 type DraftLine = Omit<DocumentLine, "quantityKg"> & {
@@ -44,9 +45,12 @@ interface Props {
   balances: Balance[];
   busy: boolean;
   initialLine?: { lotId: string; locationId: string } | null;
+  initialTargetWarehouseId?: string;
+  editingDocument?: WarehouseDocument | null;
   run: (action: () => Promise<unknown>, message?: string) => Promise<boolean>;
   close: () => void;
   onOrderOutbound?: () => void;
+  onCompleted?: (doc: WarehouseDocument) => void;
 }
 const names: Record<DocumentType, string> = {
   INBOUND: "nhập kho",
@@ -80,20 +84,40 @@ export function WarehouseDocumentEditor({
   balances,
   busy,
   initialLine,
+  initialTargetWarehouseId,
+  editingDocument,
   run,
   close,
   onOrderOutbound,
+  onCompleted,
 }: Props) {
   const client = useQueryClient();
+  const [persistedDraftId, setPersistedDraftId] = useState<string | null>(
+    editingDocument?.id ?? null
+  );
   const [lines, setLines] = useState<DraftLine[]>(() =>
-    initialLine
-      ? [{ lotId: initialLine.lotId, locationId: initialLine.locationId, quantityKg: null }]
-      : [emptyLine()]
+    editingDocument?.lines.length
+      ? editingDocument.lines.map((l) => ({
+          lotId: l.lotId,
+          locationId: l.locationId,
+          targetLocationId: l.targetLocationId ?? undefined,
+          quantityKg: l.quantityKg,
+          damagedKg: l.damagedKg ?? 0,
+          defectReason: l.defectReason ?? "",
+          defectEvidenceUrl: l.defectEvidenceUrl ?? null,
+        }))
+      : initialLine
+        ? [{ lotId: initialLine.lotId, locationId: initialLine.locationId, quantityKg: null }]
+        : [emptyLine()]
   );
   const [scanned, setScanned] = useState<LotSummary[]>([]);
   const [readingLot, setReadingLot] = useState(false);
-  const [target, setTarget] = useState("");
-  const [shipmentCode, setShipmentCode] = useState("");
+  const [target, setTarget] = useState(
+    editingDocument?.targetWarehouseId ?? initialTargetWarehouseId ?? ""
+  );
+  const [shipmentCode, setShipmentCode] = useState(
+    editingDocument?.shipmentCode ?? ""
+  );
   const [lotSearch, setLotSearch] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [fefoSuggestion, setFefoSuggestion] = useState<Allocation[] | null>(
@@ -110,12 +134,49 @@ export function WarehouseDocumentEditor({
     retry: false,
   });
 
-  const destinations = useQuery({
-    queryKey: ["warehouse", target, "locations"],
-    queryFn: () => service.locations(target),
-    enabled: !!target,
+  const destinationsQuery = useQuery({
+    queryKey: ["warehouse", "destinations"],
+    queryFn: service.destinations,
+    enabled: type === "TRANSFER",
     retry: false,
   });
+
+  const transferTargets = (() => {
+    const byId = new Map<
+      string,
+      { id: string; code?: string | null; name: string; province?: string | null }
+    >();
+    const self = warehouses.find((w) => w.id === warehouseId && w.active);
+    if (self) {
+      byId.set(self.id, {
+        id: self.id,
+        code: self.code,
+        name: self.name,
+        province: self.province,
+      });
+    }
+    for (const w of warehouses) {
+      if (w.active && !byId.has(w.id)) {
+        byId.set(w.id, {
+          id: w.id,
+          code: w.code,
+          name: w.name,
+          province: w.province,
+        });
+      }
+    }
+    for (const d of destinationsQuery.data ?? []) {
+      if (!byId.has(d.id)) {
+        byId.set(d.id, {
+          id: d.id,
+          code: d.code,
+          name: d.name,
+          province: d.province,
+        });
+      }
+    }
+    return [...byId.values()];
+  })();
 
   const issue = type === "OUTBOUND" || type === "TRANSFER";
   const issueStock = warehouses.find(
@@ -364,251 +425,256 @@ export function WarehouseDocumentEditor({
       : undefined;
     const isSameWarehouseTransfer = type === "TRANSFER" && target === warehouseId;
     const shouldConfirmNow = confirmOnSubmit;
+    let completedDoc: WarehouseDocument | null = null;
+    const payload = {
+      note,
+      targetWarehouseId: type === "TRANSFER" ? target : null,
+      reservationId:
+        type === "OUTBOUND" ? editingDocument?.reservationId ?? undefined : undefined,
+      inTransit: type === "TRANSFER" && !isSameWarehouseTransfer,
+      shipmentCode:
+        type === "TRANSFER" && !isSameWarehouseTransfer
+          ? shipmentCode.trim() || undefined
+          : type === "RETURN_IN"
+            ? shipmentCode.trim() || undefined
+            : inboundShipmentCode,
+      lines: lines.map((l) => ({
+        ...l,
+        lotId: l.lotId.trim(),
+        targetLocationId:
+          type === "TRANSFER" && isSameWarehouseTransfer
+            ? l.targetLocationId || undefined
+            : undefined,
+        damagedKg: type === "INBOUND" ? (l.damagedKg ?? 0) : 0,
+        defectReason:
+          type === "INBOUND" && (l.damagedKg ?? 0) > 0
+            ? (l.defectReason ?? "").trim() || note || null
+            : null,
+        defectEvidenceUrl:
+          type === "INBOUND" && (l.damagedKg ?? 0) > 0
+            ? l.defectEvidenceUrl || null
+            : null,
+      })),
+    };
+    const activeDraftId = editingDocument?.id ?? persistedDraftId;
     if (
       await run(
         async () => {
-          const created = await service.createDocument(warehouseId, type, {
-            note,
-            targetWarehouseId: type === "TRANSFER" ? target : null,
-            inTransit: type === "TRANSFER" && !isSameWarehouseTransfer,
-            shipmentCode:
-              type === "TRANSFER" && !isSameWarehouseTransfer
-                ? shipmentCode.trim() || undefined
-                : type === "RETURN_IN"
-                  ? shipmentCode.trim() || undefined
-                  : inboundShipmentCode,
-            lines: lines.map((l) => ({
-              ...l,
-              lotId: l.lotId.trim(),
-              damagedKg: type === "INBOUND" ? (l.damagedKg ?? 0) : 0,
-              defectReason:
-                type === "INBOUND" && (l.damagedKg ?? 0) > 0
-                  ? (l.defectReason ?? "").trim() || note || null
-                  : null,
-              defectEvidenceUrl:
-                type === "INBOUND" && (l.damagedKg ?? 0) > 0
-                  ? l.defectEvidenceUrl || null
-                  : null,
-            })),
-          });
-          if (shouldConfirmNow) {
-            return service.confirm(warehouseId, created.id);
+          const savedDraft = activeDraftId
+            ? await service.updateDocument(warehouseId, activeDraftId, payload)
+            : await service.createDocument(warehouseId, type, payload);
+          if (!activeDraftId) {
+            setPersistedDraftId(savedDraft.id);
           }
-          return created;
+          if (shouldConfirmNow) {
+            completedDoc = await service.confirm(warehouseId, savedDraft.id);
+            return completedDoc;
+          }
+          completedDoc = savedDraft;
+          return savedDraft;
         },
         shouldConfirmNow
-          ? `Đã lập và xác nhận phiếu ${names[type]} — tồn kho đã cập nhật ngay!`
-          : "Đã lưu phiếu nháp. Bạn có thể xem lại và xác nhận sau tại tab Phiếu kho."
+          ? `Đã ${activeDraftId ? "cập nhật" : "lập"} và xác nhận phiếu ${names[type]} — tồn kho đã cập nhật ngay!`
+          : activeDraftId
+            ? "Đã cập nhật phiếu nháp."
+            : "Đã lưu phiếu nháp. Bạn có thể xem lại và xác nhận sau tại tab Phiếu kho."
       )
-    )
+    ) {
       close();
+      if (completedDoc) {
+        onCompleted?.(completedDoc);
+      }
+    }
   }
 
   return (
     <Modal
       size="wide"
-      title={"Lập phiếu " + names[type]}
+      title={
+        (editingDocument ? "Sửa phiếu nháp " : "Lập phiếu ") + names[type]
+      }
       onClose={() => {
         if (!busy && !checkingFefo) close();
       }}
     >
       <form
-        className="max-h-[78vh] space-y-4 overflow-y-auto overscroll-contain pr-1"
+        className="max-h-[78vh] space-y-3.5 overflow-y-auto overscroll-contain pr-1"
         onSubmit={submit}
       >
-        <div className="grid gap-3 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-3.5 sm:grid-cols-3">
-          <div>
-            <p className="text-xs text-muted-foreground">Kho thực hiện</p>
-            <p className="font-semibold text-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E4DFD5] bg-white px-4 py-2.5 text-xs shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[#16261E]">
               {currentWarehouse?.name ?? "Đang tải kho"}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Nghiệp vụ</p>
-            <p className="font-semibold capitalize text-foreground">
+            </span>
+            <span className="text-[#8B978E]">·</span>
+            <span className="rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2.5 py-0.5 font-semibold capitalize text-[#166534]">
               {names[type]}
-            </p>
+            </span>
           </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Chế độ lưu</p>
-            <p className="font-semibold text-emerald-700">
-              Xác nhận ngay hoặc Lưu nháp
-            </p>
-          </div>
+          <span className="text-[#576B60]">
+            {count ? "Đơn vị: kg · Nhập số lượng thực tế (gồm 0)" : "Đơn vị: kg"}
+          </span>
         </div>
 
-        <p className="text-sm text-muted-foreground">
-          {count
-            ? "Nhập số lượng thực tế, gồm cả 0. Hệ thống lưu mốc tồn và kiểm tra lại khi xác nhận."
-            : "Số lượng tính theo kg. Phiếu nháp chưa làm thay đổi tồn kho."}
-        </p>
-
         {type === "RETURN_IN" && (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5 text-sm text-amber-950">
-            <p className="font-semibold">
-              Hoàn nhập hàng giao thất bại / khách hoàn trả (Reverse Logistics)
-            </p>
-            <p className="mt-0.5 text-xs text-amber-900">
-              Hàng hoàn nhập sau khi xác nhận sẽ <strong>tự động chuyển sang trạng thái Giữ kiểm định (KCS)</strong> và ghi nhận phiếu kiểm tra, không lọt vào tồn bán FEFO cho đến khi KCS mở khóa.
-            </p>
-          </div>
+          <p className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+            Hàng hoàn nhập sẽ tự động chuyển sang <strong>Giữ kiểm định (KCS)</strong> cho đến khi mở khóa.
+          </p>
         )}
 
         {type === "DISPOSAL" && (
-          <div className="rounded-2xl border border-rose-200 bg-rose-50/90 p-3.5 text-sm text-rose-950">
-            <p className="font-semibold">
-              Xuất hủy hàng hết hạn / hư hỏng chuỗi lạnh (Spoilage Write-Off)
-            </p>
-            <p className="mt-0.5 text-xs text-rose-900">
-              Cho phép chọn cả lô <strong>đã hết hạn hoặc đang cách ly (held)</strong>. Hệ thống vẫn tự động chặn nếu số lượng đang bị giữ cho đơn hàng khách.
-            </p>
-          </div>
+          <p className="rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950">
+            Cho phép chọn lô hết hạn hoặc đang cách ly; không xuất phần đang giữ cho đơn hàng.
+          </p>
         )}
 
         {type === "OUTBOUND" && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/90 p-3.5 text-sm text-sky-950">
-            <div className="space-y-0.5">
-              <p className="font-medium">
-                Phiếu này xuất trực tiếp từ hàng khả dụng và cần ghi lý do.
-              </p>
-              <p className="text-xs text-sky-800">
-                Lô, vị trí và số lượng được đối chiếu FEFO trước khi lưu. Với đơn
-                hàng, hãy lập phiếu xuất từ lượt giữ hàng.
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
+            <span>Xuất trực tiếp đối chiếu FEFO trước khi lưu.</span>
             {onOrderOutbound && (
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
+                className="h-7 whitespace-nowrap px-2.5 text-xs"
                 disabled={busy || checkingFefo}
                 onClick={onOrderOutbound}
               >
-                Xuất cho đơn hàng → FEFO & giữ hàng
+                Xuất theo đơn (FEFO)
               </Button>
             )}
           </div>
         )}
 
-        {issue && (
-          <p className="text-xs text-slate-600">
-            Chỉ chọn được lô còn hạn, không cách ly và còn khả dụng tại vị trí
-            đang hoạt động. Hệ thống kiểm tra lại tồn khi xác nhận phiếu.
-          </p>
-        )}
-
         {issue && lots.length === 0 && (
           <p
             role="status"
-            className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
+            className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800"
           >
-            Chưa có lô đủ điều kiện xuất. Kiểm tra tồn kho, hàng đang giữ cho
-            đơn và tình trạng chất lượng.
+            Chưa có lô đủ điều kiện xuất (còn hạn, khả dụng, không cách ly).
           </p>
         )}
 
         {lotQuery.error && (
           <p
             role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            className="rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
           >
             {getApiErrorMessage(lotQuery.error)}
           </p>
         )}
 
-        {type === "TRANSFER" && (
-          <label className="block space-y-1 text-sm">
-            <span className="font-medium">Kho nhận</span>
-            <Select
-              value={target}
-              required
-              disabled={busy || checkingFefo}
-              onChange={(e) => {
-                setTarget(e.target.value);
-                setLines(lines.map((l) => ({ ...l, targetLocationId: "" })));
-                setFormError(null);
-              }}
-            >
-              <option value="">Chọn kho nhận (hoặc chọn cùng kho để đổi khu/kệ)</option>
-              {warehouses
-                .filter((w) => w.active)
-                .map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.id === warehouseId
-                      ? `${w.code ? `[${w.code}] ` : ""}${w.name} (Chuyển khu / đổi kệ nội bộ)`
-                      : `${w.code ? `[${w.code}] ` : ""}${w.name}`}
-                  </option>
-                ))}
-            </Select>
-          </label>
+        {(type === "TRANSFER" || type === "INBOUND" || type === "RETURN_IN") && (
+          <div className="grid gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs sm:grid-cols-2">
+            {type === "TRANSFER" && (
+              <label
+                className={
+                  "block space-y-1 text-xs" +
+                  (target === warehouseId ? " sm:col-span-2" : "")
+                }
+              >
+                <span className="font-semibold text-[#16261E]">
+                  Kho nhận <span className="text-rose-600">*</span>
+                </span>
+                <Select
+                  value={target}
+                  required
+                  disabled={busy || checkingFefo}
+                  onChange={(e) => {
+                    setTarget(e.target.value);
+                    setLines((previous) =>
+                      previous.map((l) => ({ ...l, targetLocationId: undefined }))
+                    );
+                    setFormError(null);
+                  }}
+                >
+                  <option value="">Chọn kho nhận / cùng kho để đổi kệ</option>
+                  {transferTargets.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.id === warehouseId
+                        ? `${w.code ? `[${w.code}] ` : ""}${w.name} (Đổi kệ nội bộ)`
+                        : `${w.code ? `[${w.code}] ` : ""}${w.name}${w.province ? ` · ${w.province}` : ""}`}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
+
+            {((type === "TRANSFER" && target !== warehouseId) ||
+              type === "INBOUND" ||
+              type === "RETURN_IN") && (
+              <label
+                className={
+                  "block space-y-1 text-xs" +
+                  (type !== "TRANSFER" ? " sm:col-span-2" : "")
+                }
+              >
+                <span className="font-semibold text-[#16261E]">
+                  {type === "TRANSFER"
+                    ? "Mã chuyến (tùy chọn)"
+                    : type === "RETURN_IN"
+                      ? "Mã chuyến hoàn trả (tùy chọn)"
+                      : "Mã chuyến nhập (nếu có)"}
+                </span>
+                <Input
+                  value={shipmentCode}
+                  maxLength={64}
+                  disabled={busy || checkingFefo}
+                  placeholder="Nhập mã chuyến…"
+                  onChange={(event) => setShipmentCode(event.target.value)}
+                />
+              </label>
+            )}
+
+            {type === "TRANSFER" && target && target !== warehouseId && (
+              <p className="rounded-xl border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs text-sky-950 sm:col-span-2">
+                Chuyển liên kho: thủ kho chi nhánh nhận sẽ chọn kệ khi tiếp nhận hàng.
+              </p>
+            )}
+          </div>
         )}
 
-        {((type === "TRANSFER" && target !== warehouseId) ||
-          type === "INBOUND" ||
-          type === "RETURN_IN") && (
-          <label className="block space-y-1 text-sm">
-            <span className="font-medium">
-              {type === "TRANSFER"
-                ? "Mã chuyến chuyển kho (nếu có)"
-                : type === "RETURN_IN"
-                  ? "Mã chuyến giao hoàn trả (nếu có)"
-                  : "Mã chuyến nhập (khi nhận theo chuyến)"}
-            </span>
-            <Input
-              value={shipmentCode}
-              maxLength={64}
-              disabled={busy || checkingFefo}
-              onChange={(event) => setShipmentCode(event.target.value)}
+        <div className="space-y-2 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+          <div className="relative">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#576B60]"
+              aria-hidden="true"
             />
-          </label>
-        )}
-
-        <div className="space-y-2 rounded-2xl border border-border/80 bg-white p-3.5">
-          <label className="block space-y-1 text-sm">
-            <span className="font-medium text-foreground">
-              Tìm nhanh lô theo tên nông sản hoặc mã lô
-            </span>
-            <div className="relative">
-              <Search
-                size={15}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                type="search"
-                className="pl-9"
-                placeholder="Ví dụ: xà lách, XL-131126-03"
-                value={lotSearch}
-                disabled={busy || checkingFefo}
-                onChange={(event) => setLotSearch(event.target.value)}
-              />
-            </div>
-          </label>
+            <Input
+              aria-label="Tìm nhanh lô theo tên nông sản hoặc mã lô"
+              type="search"
+              className="h-9 bg-[#FBF9F5] pl-8 text-xs"
+              placeholder="Tìm nhanh lô theo tên nông sản hoặc mã lô…"
+              value={lotSearch}
+              disabled={busy || checkingFefo}
+              onChange={(event) => setLotSearch(event.target.value)}
+            />
+          </div>
 
           {lotSearch.trim() && matchingLotIds.size === 0 && (
-            <p role="status" className="text-xs text-muted-foreground">
-              Không tìm thấy lô phù hợp trong danh sách tải sẵn. Các lô đã chọn
-              vẫn được giữ nguyên.
+            <p role="status" className="text-xs text-[#576B60]">
+              Không tìm thấy lô phù hợp trong danh sách.
             </p>
           )}
 
           {type === "INBOUND" && (
-            <div className="space-y-2 border-t border-border/60 pt-2.5">
+            <div className="space-y-2 border-t border-[#EFECE4] pt-2.5">
               <LotQrReader onCode={lookupLot} disabled={busy || readingLot} />
               {lotSearch.trim() && (
                 <Button
                   type="button"
                   size="sm"
                   variant="secondary"
+                  className="h-8 px-2.5 text-xs"
                   disabled={busy || readingLot}
                   onClick={() => lookupLot(lotSearch)}
                 >
-                  Tra đúng mã lô &ldquo;{lotSearch.trim()}&rdquo; và điền vào
-                  phiếu
+                  Tra mã &ldquo;{lotSearch.trim()}&rdquo; &amp; điền vào phiếu
                 </Button>
               )}
               {readingLot && (
-                <p role="status" className="text-xs text-primary">
+                <p role="status" className="text-xs text-[#166534]">
                   Đang tra mã lô…
                 </p>
               )}
@@ -677,12 +743,16 @@ export function WarehouseDocumentEditor({
             <fieldset
               key={index}
               disabled={busy || checkingFefo}
-              className="min-w-0 space-y-3 rounded-xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs"
+              className="min-w-0 space-y-3 rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
-                <legend className="text-sm font-semibold text-foreground">
-                  Dòng {index + 1}
-                  {selectedLot ? ` · ${selectedLot.lotCode}` : ""}
+              <div className="flex items-center justify-between gap-2 border-b border-[#EFECE4] pb-2">
+                <legend className="flex items-center gap-2 text-xs font-semibold text-[#16261E]">
+                  <span>Dòng {index + 1}</span>
+                  {selectedLot && (
+                    <span className="rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#166534]">
+                      {selectedLot.lotCode}
+                    </span>
+                  )}
                 </legend>
                 {lines.length > 1 && (
                   <Button
@@ -693,15 +763,19 @@ export function WarehouseDocumentEditor({
                     onClick={() => removeLine(index)}
                   >
                     <Trash2 size={13} aria-hidden="true" />
-                    Bỏ dòng
+                    Bỏ
                   </Button>
                 )}
               </div>
 
-              <div className="grid gap-4 lg:grid-cols-2">
-                <div className="min-w-0 space-y-2 text-sm">
-                  <label htmlFor={"lot-" + index} className="block font-medium">
-                    Lô nông sản
+              <div className="grid gap-3.5 lg:grid-cols-2">
+                <div className="min-w-0 space-y-2 text-xs">
+                  <label
+                    htmlFor={"lot-" + index}
+                    className="block font-semibold text-[#16261E]"
+                  >
+                    Lô nông sản{" "}
+                    {type !== "INBOUND" && <span className="text-rose-600">*</span>}
                   </label>
                   <Select
                     className="min-w-0"
@@ -713,7 +787,7 @@ export function WarehouseDocumentEditor({
                     <option value="">
                       {lotQuery.isLoading && type === "INBOUND"
                         ? "Đang tải lô nông sản…"
-                        : "Chọn nông sản và lô hàng"}
+                        : "Chọn lô hàng"}
                     </option>
                     {lots
                       .filter(
@@ -729,40 +803,36 @@ export function WarehouseDocumentEditor({
                   </Select>
 
                   {selectedLot && (
-                    <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
-                      <p className="font-semibold text-foreground">
+                    <div className="space-y-2 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-3">
+                      <p className="text-sm font-semibold text-[#16261E]">
                         {selectedLot.productName ?? selectedLot.productId}
                       </p>
-                      <dl className="grid grid-cols-2 gap-2 text-xs">
+                      <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
                         <div>
-                          <dt className="text-muted-foreground">Mã lô</dt>
-                          <dd className="font-mono-code font-semibold">
+                          <dt className="text-[#576B60]">Mã lô</dt>
+                          <dd className="font-mono font-semibold text-[#16261E]">
                             {selectedLot.lotCode}
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-muted-foreground">Hạn sử dụng</dt>
-                          <dd className="font-medium">
+                          <dt className="text-[#576B60]">Hạn sử dụng</dt>
+                          <dd className="font-medium text-[#16261E]">
                             {expiryLabel(selectedLot.expiryDate)}
                           </dd>
                         </div>
                         {sourceLot && (
-                          <div className="col-span-2">
-                            <dt className="text-muted-foreground">
-                              Khối lượng lô nông trại khai báo
-                            </dt>
-                            <dd className="font-medium">
+                          <div>
+                            <dt className="text-[#576B60]">Khai báo nông trại</dt>
+                            <dd className="font-medium tabular-nums text-[#16261E]">
                               {sourceLot.initialQuantity.toLocaleString("vi-VN")}{" "}
                               {sourceLot.unit.toLowerCase()}
                             </dd>
                           </div>
                         )}
                         {sourceLot?.targetWarehouseName && (
-                          <div className="col-span-2">
-                            <dt className="text-muted-foreground">
-                              Kho đích nông trại chỉ định
-                            </dt>
-                            <dd className="font-semibold text-emerald-800">
+                          <div>
+                            <dt className="text-[#576B60]">Kho đích</dt>
+                            <dd className="font-semibold text-[#166534]">
                               {sourceLot.targetWarehouseName}
                             </dd>
                           </div>
@@ -770,9 +840,9 @@ export function WarehouseDocumentEditor({
                         {sourceLot?.remainingReceivableKg != null && (
                           <>
                             <div>
-                              <dt className="text-muted-foreground">Đã nhập đạt / Lỗi</dt>
-                              <dd>
-                                {(sourceLot.receivedKg ?? 0).toLocaleString("vi-VN")} kg đạt
+                              <dt className="text-[#576B60]">Đã nhập đạt / Lỗi</dt>
+                              <dd className="tabular-nums text-[#16261E]">
+                                {(sourceLot.receivedKg ?? 0).toLocaleString("vi-VN")} kg
                                 {(sourceLot.damagedKg ?? 0) > 0 && (
                                   <span className="ml-1 font-semibold text-rose-700">
                                     · {(sourceLot.damagedKg ?? 0).toLocaleString("vi-VN")} kg lỗi
@@ -781,59 +851,43 @@ export function WarehouseDocumentEditor({
                               </dd>
                             </div>
                             <div>
-                              <dt className="text-muted-foreground">Còn có thể đối chiếu</dt>
-                              <dd className="font-semibold">{sourceLot.remainingReceivableKg.toLocaleString("vi-VN")} kg</dd>
+                              <dt className="text-[#576B60]">Còn lại</dt>
+                              <dd className="font-semibold tabular-nums text-[#166534]">
+                                {sourceLot.remainingReceivableKg.toLocaleString("vi-VN")} kg
+                              </dd>
                             </div>
                           </>
                         )}
                         {sourceLot?.shipmentCode && (
                           <div className="col-span-2">
-                            <dt className="text-muted-foreground">Chuyến vận chuyển</dt>
-                            <dd className="font-semibold">
-                              {sourceLot.shipmentCode} · {sourceLot.shipmentStatus === "DELIVERED" ? "Đã đến điểm giao" : "Đang vận chuyển"}
+                            <dt className="text-[#576B60]">Chuyến</dt>
+                            <dd className="font-semibold text-[#16261E]">
+                              <span className="font-mono">{sourceLot.shipmentCode}</span> ·{" "}
+                              {sourceLot.shipmentStatus === "DELIVERED"
+                                ? "Đã đến điểm giao"
+                                : "Đang vận chuyển"}
                             </dd>
                           </div>
                         )}
                       </dl>
-                      {sourceLot && (
-                        <p className="text-xs text-muted-foreground">
-                          Nhập số kg thực nhận trong đợt này ở bên dưới. Khối
-                          lượng lô khai báo có thể đã được nhận một phần.
-                        </p>
-                      )}
                       {issue && selectedBalance && (
-                        <dl className="grid grid-cols-3 gap-2 border-t border-emerald-200/60 pt-2 text-xs">
+                        <dl className="grid grid-cols-3 gap-2 border-t border-[#E4DFD5] pt-2 text-xs">
                           <div>
-                            <dt className="text-muted-foreground">
-                              Tồn tại vị trí
-                            </dt>
-                            <dd className="font-medium">
-                              {selectedBalance.quantityKg.toLocaleString(
-                                "vi-VN"
-                              )}{" "}
-                              kg
+                            <dt className="text-[#576B60]">Tồn kệ</dt>
+                            <dd className="font-medium tabular-nums text-[#16261E]">
+                              {selectedBalance.quantityKg.toLocaleString("vi-VN")} kg
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-muted-foreground">
-                              Giữ cho đơn
-                            </dt>
-                            <dd className="font-medium">
-                              {selectedBalance.reservedKg.toLocaleString(
-                                "vi-VN"
-                              )}{" "}
-                              kg
+                            <dt className="text-[#576B60]">Giữ đơn</dt>
+                            <dd className="font-medium tabular-nums text-[#16261E]">
+                              {selectedBalance.reservedKg.toLocaleString("vi-VN")} kg
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-muted-foreground">
-                              Có thể xuất
-                            </dt>
-                            <dd className="font-semibold text-emerald-800">
-                              {selectedBalance.availableKg.toLocaleString(
-                                "vi-VN"
-                              )}{" "}
-                              kg
+                            <dt className="text-[#576B60]">Khả dụng</dt>
+                            <dd className="font-semibold tabular-nums text-[#166534]">
+                              {selectedBalance.availableKg.toLocaleString("vi-VN")} kg
                             </dd>
                           </div>
                         </dl>
@@ -844,17 +898,15 @@ export function WarehouseDocumentEditor({
                   {earlierFefoBalance && (
                     <div
                       role="status"
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950"
                     >
                       <span>
-                        <strong>Nhắc FEFO:</strong> Còn lô{" "}
+                        <strong>FEFO:</strong> Lô{" "}
                         <span className="font-mono font-semibold">
                           {earlierFefoBalance.lotCode}
                         </span>{" "}
-                        (HSD {expiryLabel(earlierFefoBalance.expiryDate)} · khả
-                        dụng{" "}
-                        {earlierFefoBalance.availableKg.toLocaleString("vi-VN")}{" "}
-                        kg) hết hạn sớm hơn.
+                        (HSD {expiryLabel(earlierFefoBalance.expiryDate)} ·{" "}
+                        {earlierFefoBalance.availableKg.toLocaleString("vi-VN")} kg) hết hạn sớm hơn.
                       </span>
                       <Button
                         type="button"
@@ -875,40 +927,35 @@ export function WarehouseDocumentEditor({
                   )}
 
                   {type === "INBOUND" && (
-                    <details className="text-xs text-muted-foreground">
-                      <summary className="cursor-pointer py-1 font-medium hover:text-foreground">
-                        Không thấy lô trong danh sách? (Nhập ID thủ công)
+                    <details className="text-xs text-[#576B60]">
+                      <summary className="cursor-pointer py-1 font-medium hover:text-[#16261E]">
+                        Nhập ID lô thủ công
                       </summary>
-                      <p className="mb-2">
-                        Danh sách hiển thị tối đa 200 lô đã duyệt gần nhất còn
-                        hạn. Nếu đã có ID lô được duyệt, bạn có thể nhập bên
-                        dưới.
-                      </p>
-                      <label className="block space-y-1">
-                        <span>ID lô đã duyệt</span>
+                      <div className="mt-1.5 space-y-1.5">
                         <Input
                           aria-label={"ID lô dòng " + (index + 1)}
                           value={line.lotId}
                           inputMode="numeric"
-                          placeholder="Ví dụ: 12"
+                          placeholder="Nhập ID lô đã duyệt (VD: 12)"
                           onChange={(e) =>
                             update(index, { lotId: e.target.value })
                           }
                         />
-                      </label>
-                      {line.lotId && !selectedLot && !lotQuery.isLoading && (
-                        <p role="status" className="mt-2 text-amber-700">
-                          Chưa có thông tin nông sản của ID này trong danh sách.
-                          Hãy đối chiếu mã lô và tên nông sản trước khi lưu.
-                        </p>
-                      )}
+                        {line.lotId && !selectedLot && !lotQuery.isLoading && (
+                          <p role="status" className="text-amber-700">
+                            ID chưa có trong danh sách — kiểm tra lại trước khi lưu.
+                          </p>
+                        )}
+                      </div>
                     </details>
                   )}
                 </div>
 
                 <div className="min-w-0 space-y-3">
-                  <label className="block space-y-1 text-sm">
-                    <span className="font-medium">Gian (Khu vực) &amp; Vị trí kệ</span>
+                  <label className="block space-y-1 text-xs">
+                    <span className="font-semibold text-[#16261E]">
+                      Vị trí kệ <span className="text-rose-600">*</span>
+                    </span>
                     <Select
                       className="min-w-0 max-w-full"
                       required
@@ -921,13 +968,13 @@ export function WarehouseDocumentEditor({
                         })
                       }
                     >
-                      <option value="">Chọn gian &amp; vị trí kệ</option>
+                      <option value="">Chọn vị trí kệ</option>
                       {(() => {
                         const grouped = new Map<string, typeof lineLocations>();
                         for (const loc of lineLocations) {
                           const groupKey = loc.zoneCode
                             ? `Gian ${loc.zoneCode} · ${loc.zoneName ?? ""}`
-                            : "Kệ chưa gán gian (Zone)";
+                            : "Chưa phân khu";
                           const arr = grouped.get(groupKey) ?? [];
                           arr.push(loc);
                           grouped.set(groupKey, arr);
@@ -947,7 +994,7 @@ export function WarehouseDocumentEditor({
                                   {l.zoneCode ? `[${l.zoneCode}] ` : ""}
                                   {l.code} – {l.name}
                                   {issue && avail !== undefined
-                                    ? ` · Khả dụng ${avail.toLocaleString("vi-VN")} kg`
+                                    ? ` · ${avail.toLocaleString("vi-VN")} kg`
                                     : ""}
                                 </option>
                               );
@@ -958,19 +1005,40 @@ export function WarehouseDocumentEditor({
                     </Select>
                   </label>
 
-                  <div className="space-y-1 text-sm">
+                  <div className="space-y-1 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor={"qty-" + index} className="font-medium">
+                      <label
+                        htmlFor={"qty-" + index}
+                        className="font-semibold text-[#16261E]"
+                      >
                         {type === "OUTBOUND"
-                          ? "Số lượng cần xuất (kg)"
+                          ? "Số lượng xuất (kg)"
                           : type === "COUNT"
-                            ? "Số lượng thực đếm (kg)"
+                            ? "Thực đếm (kg)"
                             : type === "ADJUSTMENT"
-                              ? "Số dư sau điều chỉnh (kg)"
+                              ? "Số dư mới (kg)"
                               : type === "INBOUND"
                                 ? "Thực nhận đạt chuẩn (kg)"
-                                : "Số lượng chuyển (kg)"}
+                                : "Số lượng chuyển (kg)"}{" "}
+                        <span className="text-rose-600">*</span>
                       </label>
+                      {type === "INBOUND" &&
+                        sourceLot?.remainingReceivableKg != null &&
+                        sourceLot.remainingReceivableKg > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              update(index, {
+                                quantityKg: sourceLot.remainingReceivableKg,
+                              })
+                            }
+                            className="text-xs font-semibold text-[#166534] hover:underline"
+                          >
+                            Điền đủ còn lại (
+                            {sourceLot.remainingReceivableKg.toLocaleString("vi-VN")}{" "}
+                            kg)
+                          </button>
+                        )}
                       {issue && selectedBalance && (
                         <button
                           type="button"
@@ -979,7 +1047,7 @@ export function WarehouseDocumentEditor({
                               quantityKg: selectedBalance.availableKg,
                             })
                           }
-                          className="text-xs font-semibold text-primary hover:underline"
+                          className="text-xs font-semibold text-[#166534] hover:underline"
                         >
                           Dùng tối đa (
                           {selectedBalance.availableKg.toLocaleString("vi-VN")}{" "}
@@ -1001,7 +1069,7 @@ export function WarehouseDocumentEditor({
                           ? `Tối đa ${selectedBalance.availableKg.toLocaleString("vi-VN")} kg`
                           : type === "INBOUND" && sourceLot?.remainingReceivableKg != null
                             ? `VD: ${sourceLot.remainingReceivableKg.toLocaleString("vi-VN")} kg`
-                            : "Nhập số lượng thực tế"
+                            : "Nhập số kg"
                       }
                       onChange={(e) =>
                         update(index, {
@@ -1015,13 +1083,13 @@ export function WarehouseDocumentEditor({
                   </div>
 
                   {type === "INBOUND" && (
-                    <div className="space-y-2 rounded-xl border border-rose-200/80 bg-rose-50/40 p-3 text-sm">
+                    <div className="space-y-2 rounded-xl border border-rose-200/80 bg-rose-50/40 p-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label
                           htmlFor={"dmg-" + index}
-                          className="font-medium text-rose-950"
+                          className="font-semibold text-rose-950"
                         >
-                          Hư hỏng / lỗi loại bỏ (kg)
+                          Hư hỏng / lỗi (kg)
                         </label>
                         {sourceLot?.remainingReceivableKg != null &&
                           line.quantityKg !== null &&
@@ -1042,7 +1110,7 @@ export function WarehouseDocumentEditor({
                               }}
                               className="text-xs font-semibold text-rose-700 underline hover:text-rose-900"
                             >
-                              Điền phần thiếu là hàng lỗi (+
+                              Điền phần thiếu (+
                               {(
                                 Math.round(
                                   (sourceLot.remainingReceivableKg -
@@ -1073,12 +1141,12 @@ export function WarehouseDocumentEditor({
                         <div className="space-y-2">
                           <label className="block space-y-1 text-xs">
                             <span className="font-semibold text-rose-900">
-                              Lý do hư hỏng / báo lỗi về Nông trại *
+                              Lý do hư hỏng <span className="text-rose-600">*</span>
                             </span>
                             <Input
                               required
                               maxLength={500}
-                              placeholder="VD: Dập nát khi vận chuyển, rau bị úng/héo, quá nhiệt xe lạnh…"
+                              placeholder="VD: Dập nát khi vận chuyển, héo úng, quá nhiệt…"
                               value={line.defectReason ?? ""}
                               onChange={(e) =>
                                 update(index, { defectReason: e.target.value })
@@ -1087,42 +1155,35 @@ export function WarehouseDocumentEditor({
                           </label>
                           <div className="space-y-1.5 text-xs">
                             <span className="block font-medium text-rose-900">
-                              Ảnh bằng chứng hàng lỗi{" "}
-                              <span className="font-normal text-rose-700">
-                                (tùy chọn — đính kèm thẳng vào Gmail &amp; trang Nông trại)
-                              </span>
+                              Ảnh bằng chứng{" "}
+                              <span className="font-normal text-rose-700">(tùy chọn)</span>
                             </span>
                             {line.defectEvidenceUrl ? (
-                              <div className="flex items-center gap-3 rounded-lg border border-rose-200 bg-white p-2">
+                              <div className="flex items-center gap-2.5 rounded-xl border border-rose-200 bg-white p-2">
                                 <img
                                   src={resolveBackendUrl(line.defectEvidenceUrl)}
                                   alt="Ảnh bằng chứng hàng lỗi"
-                                  className="h-14 w-20 rounded border border-rose-200 object-cover"
+                                  className="h-12 w-16 rounded border border-rose-200 object-cover"
                                 />
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-[11px] font-semibold text-emerald-800">
-                                    Đã tải ảnh bằng chứng
-                                  </p>
-                                  <p className="truncate text-[10px] text-slate-500">
-                                    Sẽ tự động nhúng ảnh vào email báo lỗi &amp; biên bản in
-                                  </p>
-                                </div>
+                                <span className="min-w-0 flex-1 text-xs font-semibold text-[#166534]">
+                                  Đã đính kèm ảnh
+                                </span>
                                 <button
                                   type="button"
                                   onClick={() =>
                                     update(index, { defectEvidenceUrl: null })
                                   }
-                                  className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
                                 >
-                                  <X size={12} /> Gỡ ảnh
+                                  <X size={12} /> Gỡ
                                 </button>
                               </div>
                             ) : (
-                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-50">
+                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-50">
                                 <Camera size={14} />
                                 {uploadingIndex === index
-                                  ? "Đang tải ảnh lên..."
-                                  : "Chọn ảnh chụp lô hàng lỗi (JPG/PNG)"}
+                                  ? "Đang tải ảnh…"
+                                  : "Tải ảnh lỗi (JPG/PNG)"}
                                 <input
                                   type="file"
                                   accept="image/jpeg,image/png,image/webp,image/gif"
@@ -1158,25 +1219,25 @@ export function WarehouseDocumentEditor({
                       {sourceLot &&
                         line.quantityKg !== null &&
                         Number.isFinite(line.quantityKg) && (
-                          <p className="text-xs text-slate-700">
-                            Đối chiếu lô{" "}
-                            <strong className="font-mono">{sourceLot.lotCode}</strong>:{" "}
-                            <strong className="text-emerald-800">
+                          <p className="text-xs text-[#576B60]">
+                            Đối chiếu{" "}
+                            <strong className="font-mono text-[#16261E]">{sourceLot.lotCode}</strong>:{" "}
+                            <strong className="tabular-nums text-[#166534]">
                               {((sourceLot.receivedKg ?? 0) + line.quantityKg).toLocaleString("vi-VN")}
                             </strong>{" "}
                             /{" "}
-                            <strong>
+                            <strong className="tabular-nums text-[#16261E]">
                               {sourceLot.initialQuantity.toLocaleString("vi-VN")} kg
                             </strong>{" "}
-                            đạt chuẩn
+                            đạt
                             {((sourceLot.damagedKg ?? 0) + (line.damagedKg ?? 0)) > 0 && (
-                              <span className="ml-1 font-semibold text-rose-700">
+                              <span className="ml-1 font-semibold tabular-nums text-rose-700">
                                 ·{" "}
                                 {(
                                   (sourceLot.damagedKg ?? 0) +
                                   (line.damagedKg ?? 0)
                                 ).toLocaleString("vi-VN")}{" "}
-                                kg bị lỗi (tự động gửi thông báo về Nông trại khi xác nhận)
+                                kg lỗi
                               </span>
                             )}
                           </p>
@@ -1188,76 +1249,66 @@ export function WarehouseDocumentEditor({
                     selectedLocation &&
                     line.quantityKg !== null &&
                     Number.isFinite(line.quantityKg) && (
-                      <div className="space-y-2 rounded-xl border border-border/80 bg-surface/60 p-3 text-xs">
-                        <p className="font-semibold text-foreground">
-                          Dự kiến khi xác nhận phiếu
-                        </p>
-                        <p>
-                          Tồn lô tại {selectedLocation.code}:{" "}
-                          <strong>
-                            {(selectedBalance?.quantityKg ?? 0).toLocaleString(
-                              "vi-VN"
-                            )}{" "}
-                            → {expectedStock.toLocaleString("vi-VN")} kg
-                          </strong>
-                        </p>
-                        {count && (
-                          <p>
-                            {type === "ADJUSTMENT"
-                              ? "Mức điều chỉnh"
-                              : "Chênh lệch kiểm đếm"}
-                            :{" "}
+                      <div className="space-y-1.5 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-3 text-xs text-[#16261E]">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span>
+                            Tồn {selectedLocation.code}:{" "}
+                            <strong className="tabular-nums">
+                              {(selectedBalance?.quantityKg ?? 0).toLocaleString("vi-VN")} →{" "}
+                              {expectedStock.toLocaleString("vi-VN")} kg
+                            </strong>
+                          </span>
+                          {count && (
                             <strong
                               className={
-                                delta < 0 ? "text-rose-700" : "text-emerald-700"
+                                "tabular-nums " +
+                                (delta < 0 ? "text-rose-700" : "text-[#166534]")
                               }
                             >
                               {delta > 0 ? "+" : ""}
                               {delta.toLocaleString("vi-VN")} kg
                             </strong>
-                          </p>
-                        )}
+                          )}
+                        </div>
                         {type === "INBOUND" && (
                           <div className="space-y-1">
                             <p
                               className={
                                 overCapacity
                                   ? "font-semibold text-rose-700"
-                                  : "text-muted-foreground"
+                                  : "text-[#576B60]"
                               }
                             >
-                              Sức chứa vị trí:{" "}
-                              {(
-                                locationStock + locationPlanned
-                              ).toLocaleString("vi-VN")}{" "}
-                              / {capacityKg.toLocaleString("vi-VN")} kg (
-                              {Math.round(occupancyRatio)}%)
+                              Sức chứa:{" "}
+                              <span className="tabular-nums">
+                                {(locationStock + locationPlanned).toLocaleString("vi-VN")} /{" "}
+                                {capacityKg.toLocaleString("vi-VN")} kg ({Math.round(occupancyRatio)}%)
+                              </span>
                             </p>
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E4DFD5]">
                               <div
-                                className={`h-full rounded-full transition-all ${overCapacity ? "bg-rose-600" : occupancyRatio > 80 ? "bg-amber-500" : "bg-emerald-600"}`}
+                                className={`h-full rounded-full transition-all ${overCapacity ? "bg-rose-600" : occupancyRatio > 80 ? "bg-amber-500" : "bg-[#166534]"}`}
                                 style={{ width: `${occupancyRatio}%` }}
                               />
                             </div>
                           </div>
                         )}
                         {type === "TRANSFER" && (
-                          <p className="text-muted-foreground">
+                          <p className="text-[#576B60]">
                             {target === warehouseId
-                              ? "Chuyển nội bộ cùng kho: tồn kho được chuyển giữa 2 khu/kệ ngay khi xác nhận."
-                              : "Kho đích chỉ cộng tồn khi xác nhận nhận hàng."}
+                              ? "Chuyển nội bộ: cập nhật ngay khi xác nhận."
+                              : "Kho đích cộng tồn khi xác nhận nhận hàng."}
                           </p>
                         )}
                       </div>
                     )}
                 </div>
 
-                {type === "TRANSFER" && (
-                  <label className="block space-y-1 text-sm lg:col-span-2">
-                    <span className="font-medium">
-                      {target === warehouseId
-                        ? "Vị trí / kệ đích trong cùng kho"
-                        : "Vị trí nhận tại kho đích"}
+                {type === "TRANSFER" && target === warehouseId && (
+                  <label className="block space-y-1 text-xs lg:col-span-2">
+                    <span className="font-semibold text-[#16261E]">
+                      Vị trí đích (nội bộ){" "}
+                      <span className="text-rose-600">*</span>
                     </span>
                     <Select
                       required
@@ -1267,12 +1318,8 @@ export function WarehouseDocumentEditor({
                       }
                     >
                       <option value="">Chọn vị trí nhận</option>
-                      {destinations.data
-                        ?.filter(
-                          (l) =>
-                            l.active &&
-                            !(target === warehouseId && l.id === line.locationId)
-                        )
+                      {locations
+                        .filter((l) => l.active && l.id !== line.locationId)
                         .map((l) => (
                           <option key={l.id} value={l.id}>
                             {l.zoneCode ? `[${l.zoneCode}] ` : ""}
@@ -1290,6 +1337,8 @@ export function WarehouseDocumentEditor({
         <Button
           type="button"
           variant="secondary"
+          size="sm"
+          className="h-8 px-3 text-xs"
           disabled={busy || checkingFefo || lines.length >= 100}
           onClick={() => setLines([...lines, emptyLine()])}
         >
@@ -1297,57 +1346,68 @@ export function WarehouseDocumentEditor({
           Thêm dòng
         </Button>
 
-        <label className="block space-y-1 text-sm">
-          <span className="font-medium">Ghi chú / lý do</span>
-          <Input
-            name="note"
-            maxLength={500}
-            disabled={busy || checkingFefo}
-            required={
-              count ||
-              type === "OUTBOUND" ||
-              type === "RETURN_IN" ||
-              type === "DISPOSAL"
-            }
-            placeholder={
-              type === "OUTBOUND"
-                ? "Ghi rõ lý do xuất trực tiếp"
-                : type === "RETURN_IN"
-                  ? "VD: Giao thất bại đơn #ORD-102, khách từ chối nhận"
-                  : type === "DISPOSAL"
-                    ? "VD: Biên bản BB-HUY-01 — rau quá hạn/hỏng lạnh"
-                    : undefined
-            }
-          />
-        </label>
+        <div className="rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+          <label className="block space-y-1 text-xs">
+            <span className="font-semibold text-[#16261E]">
+              Ghi chú / lý do
+              {(count ||
+                type === "OUTBOUND" ||
+                type === "RETURN_IN" ||
+                type === "DISPOSAL") && <span className="text-rose-600"> *</span>}
+            </span>
+            <Input
+              name="note"
+              maxLength={500}
+              defaultValue={editingDocument?.note ?? ""}
+              disabled={busy || checkingFefo}
+              required={
+                count ||
+                type === "OUTBOUND" ||
+                type === "RETURN_IN" ||
+                type === "DISPOSAL"
+              }
+              placeholder={
+                type === "OUTBOUND"
+                  ? "Lý do xuất trực tiếp…"
+                  : type === "RETURN_IN"
+                    ? "VD: Giao thất bại đơn #ORD-102…"
+                    : type === "DISPOSAL"
+                      ? "VD: Biên bản BB-HUY-01 — hết hạn/hỏng lạnh…"
+                      : "Ghi chú thêm (nếu có)…"
+              }
+            />
+          </label>
+        </div>
 
         {formError && (
           <p
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+            className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
           >
-            <AlertCircle size={16} className="mt-0.5 shrink-0" />
+            <AlertCircle size={15} className="mt-0.5 shrink-0" />
             <span>{formError}</span>
           </p>
         )}
 
         {fefoSuggestion && (
-          <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm">
-            <p className="flex items-center gap-1.5 font-semibold text-emerald-900">
-              <CheckCircle2 size={16} />
-              Lô và vị trí được FEFO đề xuất
+          <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs">
+            <p className="flex items-center gap-1.5 font-semibold text-[#166534]">
+              <CheckCircle2 size={15} />
+              Đề xuất phân bổ FEFO
             </p>
-            <ul className="space-y-1 text-xs text-emerald-950">
+            <ul className="space-y-1 text-[#16261E]">
               {fefoSuggestion.map((allocation) => (
                 <li key={allocation.balanceId} className="font-medium">
-                  <span className="font-mono-code">{allocation.lotCode}</span> ·{" "}
+                  <span className="font-mono">{allocation.lotCode}</span> ·{" "}
                   {
                     locations.find(
                       (location) => location.id === allocation.locationId
                     )?.code
                   }{" "}
                   · HSD {expiryLabel(allocation.expiryDate)} ·{" "}
-                  <strong>{allocation.quantityKg.toLocaleString("vi-VN")} kg</strong>
+                  <strong className="tabular-nums">
+                    {allocation.quantityKg.toLocaleString("vi-VN")} kg
+                  </strong>
                 </li>
               ))}
             </ul>
@@ -1355,6 +1415,7 @@ export function WarehouseDocumentEditor({
               type="button"
               size="sm"
               variant="secondary"
+              className="h-8 px-3 text-xs"
               onClick={() => {
                 setLines(
                   fefoSuggestion.map((allocation) => ({
@@ -1372,27 +1433,26 @@ export function WarehouseDocumentEditor({
           </div>
         )}
 
-        <div className="sticky -bottom-1 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white/95 p-4 shadow-lg backdrop-blur">
+        <div className="sticky -bottom-1 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4DFD5] bg-white/95 px-4 py-3 shadow-md backdrop-blur">
           <div>
-            <p className="text-xs text-muted-foreground">
-              {lines.length} dòng hàng ·{" "}
+            <p className="text-xs text-[#576B60]">
+              {lines.length} dòng ·{" "}
               {type === "ADJUSTMENT"
-                ? "Tổng số dư sau điều chỉnh"
+                ? "Tổng số dư mới"
                 : count
                   ? "Tổng thực đếm"
                   : "Tổng khối lượng"}
             </p>
-            <p className="text-xl font-bold text-primary">
+            <p className="text-lg font-bold tabular-nums text-[#166534]">
               {totalKg.toLocaleString("vi-VN")} kg
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Bấm <strong>Xác nhận ngay</strong> để cộng/trừ tồn luôn, hoặc chọn <strong>Lưu nháp</strong> để duyệt sau.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="secondary"
+              size="sm"
+              className="h-9 px-3.5 text-xs"
               disabled={busy || checkingFefo}
               onClick={close}
             >
@@ -1401,6 +1461,8 @@ export function WarehouseDocumentEditor({
             <Button
               type="submit"
               variant="secondary"
+              size="sm"
+              className="h-9 px-3.5 text-xs"
               disabled={
                 busy || readingLot || checkingFefo || (issue && !lots.length)
               }
@@ -1410,6 +1472,8 @@ export function WarehouseDocumentEditor({
             </Button>
             <Button
               type="submit"
+              size="sm"
+              className="h-9 bg-[#166534] px-4 text-xs text-white hover:bg-[#14532D]"
               disabled={
                 busy || readingLot || checkingFefo || (issue && !lots.length)
               }
@@ -1417,7 +1481,7 @@ export function WarehouseDocumentEditor({
             >
               {checkingFefo
                 ? "Đang kiểm tra FEFO…"
-                : `Xác nhận ${names[type]} ngay`}
+                : `Xác nhận ${names[type]}`}
             </Button>
           </div>
         </div>

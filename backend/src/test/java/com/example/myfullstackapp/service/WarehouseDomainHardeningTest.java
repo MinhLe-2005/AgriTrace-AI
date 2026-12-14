@@ -17,6 +17,9 @@ import org.junit.jupiter.api.Test;
 import org.mapstruct.factory.Mappers;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.*;
@@ -800,7 +803,7 @@ class WarehouseDomainHardeningTest {
         when(documents.findScopedForUpdate(disposalDoc.getId(), whId))
                 .thenReturn(Optional.of(disposalDoc));
 
-        var confirmedDisposal = docService.confirm(whId, disposalDoc.getId(), "staff");
+        var confirmedDisposal = docService.confirm(whId, disposalDoc.getId(), "manager");
         assertEquals(WarehouseDocument.Status.CONFIRMED, confirmedDisposal.status());
         verify(inventory)
                 .change(
@@ -810,7 +813,7 @@ class WarehouseDomainHardeningTest {
                         eq(new BigDecimal("-10")),
                         eq(disposalDoc.getId()),
                         eq("DISPOSAL"),
-                        eq("staff"),
+                        eq("manager"),
                         isNull());
     }
 
@@ -1034,5 +1037,325 @@ class WarehouseDomainHardeningTest {
         assertEquals(0, new BigDecimal("50").compareTo(sum.totalDamagedKg()));
         assertEquals("Dập nát do vận chuyển đường dài", sum.defectReason());
         assertTrue(sum.fullyAccounted());
+    }
+
+    @Test
+    void makerCheckerBlocksSameActorOnDisposalAndAdjustmentButAllowsSecondActorOrAdmin() {
+        var inventory = mock(InventoryService.class);
+        var reservations = mock(StockReservationService.class);
+        var documents = mock(WarehouseDocumentRepository.class);
+        var movements = mock(StockMovementRepository.class);
+        var lots = mock(WarehouseLotQuery.class);
+        var balances = mock(StockBalanceRepository.class);
+        var inspections = mock(QualityInspectionRepository.class);
+        var shipments = mock(ShipmentRepository.class);
+        var orders = mock(OrderRepository.class);
+        var farmer = mock(FarmerWarehouseInventoryService.class);
+        var distShipments = mock(DistributorShipmentService.class);
+
+        var docService =
+                new WarehouseDocumentService(
+                        inventory,
+                        new FefoAllocationService(),
+                        reservations,
+                        documents,
+                        movements,
+                        lots,
+                        balances,
+                        inspections,
+                        shipments,
+                        orders,
+                        farmer,
+                        distShipments);
+
+        UUID whId = UUID.randomUUID();
+        UUID locId = UUID.randomUUID();
+        Warehouse wh = Warehouse.builder().id(whId).name("Kho A").active(true).build();
+        when(inventory.requireWarehouse(whId)).thenReturn(wh);
+        when(documents.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        StockBalance bal = new StockBalance();
+        bal.setWarehouseId(whId);
+        bal.setLocationId(locId);
+        bal.setLotId("22");
+        bal.setProductId("SKU:xoai");
+        bal.setLotCode("LOT-22");
+        bal.setExpiryDate(InventoryService.today().plusDays(5));
+        bal.setQuantityKg(new BigDecimal("30"));
+        bal.setVersion(1L);
+        when(inventory.find(whId, locId, "22")).thenReturn(Optional.of(bal));
+
+        // 1. DISPOSAL created by "staff"
+        WarehouseDocument disposalDoc = new WarehouseDocument();
+        disposalDoc.setWarehouseId(whId);
+        disposalDoc.setType(WarehouseDocument.Type.DISPOSAL);
+        disposalDoc.setStatus(WarehouseDocument.Status.DRAFT);
+        disposalDoc.setNote("Hủy lô hư hỏng");
+        disposalDoc.setCreatedBy("staff");
+        WarehouseDocumentLine dLine = new WarehouseDocumentLine();
+        dLine.setDocument(disposalDoc);
+        dLine.setLotId("22");
+        dLine.setLocationId(locId);
+        dLine.setQuantityKg(new BigDecimal("5"));
+        disposalDoc.getLines().add(dLine);
+
+        var disposalScope = mock(WarehouseDocumentRepository.LockScope.class);
+        when(disposalScope.getWarehouseId()).thenReturn(whId);
+        when(documents.findLockScopeByIdAndWarehouseId(disposalDoc.getId(), whId))
+                .thenReturn(Optional.of(disposalScope));
+        when(documents.findScopedForUpdate(disposalDoc.getId(), whId))
+                .thenReturn(Optional.of(disposalDoc));
+
+        // 2. ADJUSTMENT created by "staff"
+        WarehouseDocument adjustmentDoc = new WarehouseDocument();
+        adjustmentDoc.setWarehouseId(whId);
+        adjustmentDoc.setType(WarehouseDocument.Type.ADJUSTMENT);
+        adjustmentDoc.setStatus(WarehouseDocument.Status.DRAFT);
+        adjustmentDoc.setNote("Điều chỉnh sai lệch kiểm kê");
+        adjustmentDoc.setCreatedBy("staff");
+        WarehouseDocumentLine aLine = new WarehouseDocumentLine();
+        aLine.setDocument(adjustmentDoc);
+        aLine.setLotId("22");
+        aLine.setLocationId(locId);
+        aLine.setQuantityKg(new BigDecimal("25"));
+        aLine.setExpectedKg(new BigDecimal("30"));
+        aLine.setExpectedVersion(1L);
+        adjustmentDoc.getLines().add(aLine);
+
+        var adjScope = mock(WarehouseDocumentRepository.LockScope.class);
+        when(adjScope.getWarehouseId()).thenReturn(whId);
+        when(documents.findLockScopeByIdAndWarehouseId(adjustmentDoc.getId(), whId))
+                .thenReturn(Optional.of(adjScope));
+        when(documents.findScopedForUpdate(adjustmentDoc.getId(), whId))
+                .thenReturn(Optional.of(adjustmentDoc));
+
+        try {
+            // Normal WAREHOUSE staff cannot self-confirm DISPOSAL or ADJUSTMENT
+            SecurityContextHolder.getContext()
+                    .setAuthentication(
+                            new UsernamePasswordAuthenticationToken(
+                                    "staff",
+                                    "N/A",
+                                    List.of(new SimpleGrantedAuthority("ROLE_WAREHOUSE"))));
+
+            ConflictException disposalEx =
+                    assertThrows(
+                            ConflictException.class,
+                            () -> docService.confirm(whId, disposalDoc.getId(), " STAFF "));
+            assertTrue(disposalEx.getMessage().contains("Maker-Checker"));
+
+            ConflictException adjEx =
+                    assertThrows(
+                            ConflictException.class,
+                            () -> docService.confirm(whId, adjustmentDoc.getId(), "staff"));
+            assertTrue(adjEx.getMessage().contains("Maker-Checker"));
+
+            // Second actor ("manager") can confirm DISPOSAL
+            SecurityContextHolder.getContext()
+                    .setAuthentication(
+                            new UsernamePasswordAuthenticationToken(
+                                    "manager",
+                                    "N/A",
+                                    List.of(new SimpleGrantedAuthority("ROLE_WAREHOUSE"))));
+            var confirmedDisposal = docService.confirm(whId, disposalDoc.getId(), "manager");
+            assertEquals(WarehouseDocument.Status.CONFIRMED, confirmedDisposal.status());
+            assertEquals("manager", confirmedDisposal.confirmedBy());
+
+            // ROLE_ADMIN override allows self-confirming ADJUSTMENT
+            SecurityContextHolder.getContext()
+                    .setAuthentication(
+                            new UsernamePasswordAuthenticationToken(
+                                    "staff",
+                                    "N/A",
+                                    List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+            var confirmedAdjustment = docService.confirm(whId, adjustmentDoc.getId(), "staff");
+            assertEquals(WarehouseDocument.Status.CONFIRMED, confirmedAdjustment.status());
+            assertEquals("staff", confirmedAdjustment.confirmedBy());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void interWarehouseInTransitTransferAllowsDeferredDestinationShelfAndReceivesWithChosenLocation() {
+        var inventory = mock(InventoryService.class);
+        var reservations = mock(StockReservationService.class);
+        var documents = mock(WarehouseDocumentRepository.class);
+        var movements = mock(StockMovementRepository.class);
+        var lots = mock(WarehouseLotQuery.class);
+        var balances = mock(StockBalanceRepository.class);
+        var inspections = mock(QualityInspectionRepository.class);
+        var shipments = mock(ShipmentRepository.class);
+        var orders = mock(OrderRepository.class);
+        var farmer = mock(FarmerWarehouseInventoryService.class);
+        var distShipments = mock(DistributorShipmentService.class);
+
+        var docService =
+                new WarehouseDocumentService(
+                        inventory,
+                        new FefoAllocationService(),
+                        reservations,
+                        documents,
+                        movements,
+                        lots,
+                        balances,
+                        inspections,
+                        shipments,
+                        orders,
+                        farmer,
+                        distShipments);
+
+        UUID sourceWhId = UUID.randomUUID();
+        UUID targetWhId = UUID.randomUUID();
+        UUID sourceLocId = UUID.randomUUID();
+        UUID destLocId = UUID.randomUUID();
+
+        Warehouse sourceWh = Warehouse.builder().id(sourceWhId).name("Kho HCM").active(true).build();
+        Warehouse targetWh = Warehouse.builder().id(targetWhId).name("Kho Hà Nội").active(true).build();
+        StorageLocation sourceRack =
+                StorageLocation.builder().id(sourceLocId).warehouse(sourceWh).code("HCM-A1").active(true).build();
+        StorageLocation destRack =
+                StorageLocation.builder().id(destLocId).warehouse(targetWh).code("HN-B2").active(true).build();
+
+        LotSummary lot =
+                new LotSummary(
+                        "88",
+                        "SKU:thanh_long",
+                        "LOT-TL-88",
+                        InventoryService.today().plusDays(14),
+                        new BigDecimal("500"),
+                        "KG",
+                        "APPROVED");
+
+        when(inventory.requireWarehouse(sourceWhId)).thenReturn(sourceWh);
+        when(inventory.requireWarehouse(targetWhId)).thenReturn(targetWh);
+        when(inventory.location(sourceWhId, sourceLocId, true)).thenReturn(sourceRack);
+        when(inventory.location(targetWhId, destLocId, true)).thenReturn(destRack);
+        when(lots.get("88")).thenReturn(lot);
+
+        // Non-transit transfer (direct) still requires targetLocationId
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        docService.create(
+                                sourceWhId,
+                                WarehouseDocument.Type.TRANSFER,
+                                new DocumentInput(
+                                        targetWhId,
+                                        null,
+                                        "Direct transfer without target shelf",
+                                        List.of(new LineInput("88", sourceLocId, null, new BigDecimal("40"))),
+                                        false),
+                                "hcm-staff"));
+
+        // Inter-warehouse inTransit=true allows targetLocationId = null (Least Privilege)
+        ArgumentCaptor<WarehouseDocument> savedCaptor = ArgumentCaptor.forClass(WarehouseDocument.class);
+        when(documents.saveAndFlush(savedCaptor.capture())).thenAnswer(inv -> inv.getArgument(0));
+
+        var draft =
+                docService.create(
+                        sourceWhId,
+                        WarehouseDocument.Type.TRANSFER,
+                        new DocumentInput(
+                                targetWhId,
+                                null,
+                                "Điều chuyển liên kho HCM -> HN",
+                                List.of(new LineInput("88", sourceLocId, null, new BigDecimal("40"))),
+                                true),
+                        "hcm-staff");
+
+        assertTrue(draft.inTransit());
+        assertNull(draft.lines().getFirst().targetLocationId());
+        verify(inventory, never()).location(eq(targetWhId), any(), anyBoolean());
+
+        WarehouseDocument transferDoc = savedCaptor.getValue();
+        UUID lineId = transferDoc.getLines().getFirst().getId();
+
+        var scope = mock(WarehouseDocumentRepository.LockScope.class);
+        when(scope.getWarehouseId()).thenReturn(sourceWhId);
+        when(scope.getTargetWarehouseId()).thenReturn(targetWhId);
+        when(documents.findLockScopeByIdAndWarehouseId(transferDoc.getId(), sourceWhId))
+                .thenReturn(Optional.of(scope));
+        when(documents.findScopedForUpdate(transferDoc.getId(), sourceWhId))
+                .thenReturn(Optional.of(transferDoc));
+
+        // Confirm at source warehouse transitions to IN_TRANSIT without requiring destination shelf
+        var inTransitDoc = docService.confirm(sourceWhId, transferDoc.getId(), "hcm-staff");
+        assertEquals(WarehouseDocument.Status.IN_TRANSIT, inTransitDoc.status());
+        assertNull(inTransitDoc.lines().getFirst().targetLocationId());
+
+        // Destination warehouse staff receives transfer
+        when(documents.findLockScopeByIdAndWarehouseId(transferDoc.getId(), targetWhId))
+                .thenReturn(Optional.of(scope));
+        when(documents.findScopedForUpdate(transferDoc.getId(), targetWhId))
+                .thenReturn(Optional.of(transferDoc));
+
+        // Missing destination shelf when receiving throws clear error
+        IllegalArgumentException missingLocEx =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () ->
+                                docService.receiveTransfer(
+                                        targetWhId,
+                                        transferDoc.getId(),
+                                        new TransferReceiveInput(
+                                                List.of(new TransferReceiveLine(lineId, new BigDecimal("40"))),
+                                                "Nhận đủ"),
+                                        "hn-staff"));
+        assertTrue(missingLocEx.getMessage().contains("vị trí kệ"));
+
+        // Providing targetLocationId at destination warehouse succeeds
+        StockBalance sourceSnapshot = new StockBalance();
+        sourceSnapshot.setWarehouseId(sourceWhId);
+        sourceSnapshot.setLocationId(sourceLocId);
+        sourceSnapshot.setLotId("88");
+        sourceSnapshot.setProductId("SKU:thanh_long");
+        sourceSnapshot.setLotCode("LOT-TL-88");
+        sourceSnapshot.setExpiryDate(lot.expiryDate());
+        sourceSnapshot.setQuantityKg(BigDecimal.ZERO);
+        sourceSnapshot.setHeld(false);
+        when(inventory.find(sourceWhId, sourceLocId, "88")).thenReturn(Optional.of(sourceSnapshot));
+
+        StockBalance targetBalance = new StockBalance();
+        targetBalance.setWarehouseId(targetWhId);
+        targetBalance.setLocationId(destLocId);
+        targetBalance.setLotId("88");
+        targetBalance.setQuantityKg(new BigDecimal("40"));
+        when(inventory.change(
+                        eq(targetWhId),
+                        eq(destLocId),
+                        any(),
+                        eq(new BigDecimal("40")),
+                        eq(transferDoc.getId()),
+                        eq("TRANSFER_IN"),
+                        eq("hn-staff"),
+                        isNull()))
+                .thenReturn(targetBalance);
+
+        var received =
+                docService.receiveTransfer(
+                        targetWhId,
+                        transferDoc.getId(),
+                        new TransferReceiveInput(
+                                List.of(
+                                        new TransferReceiveLine(
+                                                lineId, new BigDecimal("40"), destLocId)),
+                                "Đã nhập kệ HN-B2"),
+                        "hn-staff");
+
+        assertEquals(WarehouseDocument.Status.RECEIVED, received.status());
+        assertEquals(destLocId, received.lines().getFirst().targetLocationId());
+        verify(inventory).location(targetWhId, destLocId, true);
+        verify(inventory).checkCapacity(targetWhId, destLocId, new BigDecimal("40"));
+        verify(inventory)
+                .change(
+                        eq(targetWhId),
+                        eq(destLocId),
+                        any(),
+                        eq(new BigDecimal("40")),
+                        eq(transferDoc.getId()),
+                        eq("TRANSFER_IN"),
+                        eq("hn-staff"),
+                        isNull());
     }
 }

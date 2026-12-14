@@ -34,4 +34,16 @@ public final class WarehouseAccessDto {
 
     public record MyWarehouseAccessResponse(
             String scopeMode, boolean canCreateWarehouse, List<WarehouseGrant> grants) {}
+
+    public record SecurityAuditLogView(
+            UUID id,
+            UUID warehouseId,
+            String actor,
+            String action,
+            String outcome,
+            String httpMethod,
+            String requestUri,
+            String clientIp,
+            String detail,
+            Instant createdAt) {}
 }

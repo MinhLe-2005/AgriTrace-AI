@@ -52,6 +52,15 @@ public class InboundReceiptController {
         return ApiResponse.ok("Receipt retrieved", receipts.getInbound(warehouseId, id));
     }
 
+    @PutMapping("/{id}")
+    public ApiResponse<DocumentView> update(
+            @PathVariable UUID warehouseId,
+            @PathVariable UUID id,
+            @Valid @RequestBody DocumentInput input) {
+        return ApiResponse.ok(
+                "Receipt updated", receipts.updateInboundDraft(warehouseId, id, input));
+    }
+
     @PutMapping("/{id}/confirm")
     public ApiResponse<DocumentView> confirm(
             @PathVariable UUID warehouseId, @PathVariable UUID id, Principal actor) {

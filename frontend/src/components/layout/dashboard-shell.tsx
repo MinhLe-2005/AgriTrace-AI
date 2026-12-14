@@ -81,7 +81,7 @@ const warehouseNavigation: NavItem[] = [
   { href: "/dashboard/warehouse?tab=stock", label: "Tồn Kho & Kiểm Định", icon: PackageCheck, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=documents", label: "Phiếu Kho & FEFO", icon: ClipboardList, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?tab=monitoring", label: "Chuỗi Lạnh IoT & Cảnh Báo", icon: Activity, group: "Không gian kho đang chọn" },
-  { href: "/dashboard/warehouse?tab=movements", label: "Nhân Sự, Quyền & Nhật Ký", icon: History, group: "Không gian kho đang chọn" },
+  { href: "/dashboard/warehouse?tab=movements", label: "Nhật Ký Biến Động Tồn", icon: History, group: "Không gian kho đang chọn" },
   { href: "/dashboard/warehouse?action=inbound", label: "Quét Mã Nhập Kho", icon: QrCode, group: "Thao tác nhanh" },
 ];
 
@@ -104,7 +104,7 @@ const adminNavigation: NavItem[] = [
   { href: "/dashboard/admin?tab=batches", label: "Duyệt Lô Xuất Kho", icon: PackageCheck, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=certs", label: "Duyệt Chứng Nhận Nông Trại", icon: Award, group: "Tổng quan & Phê duyệt" },
   { href: "/dashboard/admin?tab=orders", label: "Quản Lý Đơn Hàng Hệ Thống", icon: ClipboardList, group: "Vận hành & Khách hàng" },
-  { href: "/dashboard/warehouse?tab=network", label: "Mạng Lưới Kho & Khu Vực", icon: Warehouse, group: "Vận hành & Khách hàng" },
+  { href: "/dashboard/admin?tab=warehouses", label: "Quản Trị Kho & Phân Quyền", icon: Warehouse, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=messages", label: "Hộp Thư & Khiếu Nại", icon: MessageSquare, group: "Vận hành & Khách hàng" },
   { href: "/dashboard/admin?tab=transport-messages", label: "Trao Đổi Vận Chuyển", icon: Truck, group: "Vận hành & Khách hàng", badge: "distributor-chat" },
   { href: "/dashboard/admin?tab=loyalty", label: "Quản Lý Hội Viên AgriClub", icon: Crown, group: "Vận hành & Khách hàng" },

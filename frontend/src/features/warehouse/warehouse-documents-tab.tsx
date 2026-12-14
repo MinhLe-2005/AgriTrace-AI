@@ -32,6 +32,7 @@ interface Props {
   onCreateDocument: (type: DocumentType) => void;
   onOpenDetail: (doc: WarehouseDocument) => void;
   onOpenPrint: (doc: WarehouseDocument) => void;
+  onEditDraft: (doc: WarehouseDocument) => void;
   onConfirmDocument: (doc: WarehouseDocument) => void;
   onRequestCancel: (doc: WarehouseDocument) => void;
   onReceiveTransfer: (doc: WarehouseDocument) => void;
@@ -55,6 +56,7 @@ export function WarehouseDocumentsTab({
   onCreateDocument,
   onOpenDetail,
   onOpenPrint,
+  onEditDraft,
   onConfirmDocument,
   onRequestCancel,
   onReceiveTransfer,
@@ -108,7 +110,7 @@ export function WarehouseDocumentsTab({
               size="sm"
               variant="secondary"
               disabled={!warehouseActive}
-              className="h-8 whitespace-nowrap px-3 text-xs"
+              className="h-8 whitespace-nowrap bg-[#FBF9F5] px-2.5 text-xs hover:bg-[#F4F1EA]"
               onClick={() => onCreateDocument(t)}
             >
               + {DOC_TYPE_LABELS[t]}
@@ -118,7 +120,7 @@ export function WarehouseDocumentsTab({
         <div className="flex flex-wrap items-center gap-1.5">
           <Select
             aria-label="Lọc loại chứng từ"
-            className="h-8 w-auto text-xs"
+            className="h-8 w-auto bg-[#FBF9F5] px-2.5 text-xs"
             value={typeFilter}
             onChange={(e) =>
               onTypeFilterChange(e.target.value as "ALL" | DocumentType)
@@ -133,7 +135,7 @@ export function WarehouseDocumentsTab({
           </Select>
           <Select
             aria-label="Lọc trạng thái chứng từ"
-            className="h-8 w-auto text-xs"
+            className="h-8 w-auto bg-[#FBF9F5] px-2.5 text-xs"
             value={statusFilter}
             onChange={(e) => onStatusFilterChange(e.target.value)}
           >
@@ -151,7 +153,7 @@ export function WarehouseDocumentsTab({
             variant="secondary"
             disabled={!filteredDocuments.length}
             onClick={handleExportCsv}
-            className="h-8 whitespace-nowrap text-xs"
+            className="h-8 whitespace-nowrap px-2.5 text-xs"
           >
             <Download size={13} />
             Xuất CSV
@@ -168,24 +170,27 @@ export function WarehouseDocumentsTab({
           <tr key={d.id}>
             <td>
               <button
-                className="font-mono text-emerald-700 underline"
+                type="button"
+                className="font-mono text-xs font-semibold text-[#166534] underline-offset-2 hover:underline"
                 onClick={() => onOpenDetail(d)}
               >
                 {d.id.slice(0, 8)}
               </button>
             </td>
             <td>
-              {DOC_TYPE_LABELS[d.type]}
+              <span className="font-semibold text-[#16261E]">
+                {DOC_TYPE_LABELS[d.type]}
+              </span>
               {d.type === "INBOUND" && (() => {
                 const goodTotal = d.lines.reduce((n, l) => n + l.quantityKg, 0);
                 const dmgTotal = d.lines.reduce((n, l) => n + (l.damagedKg ?? 0), 0);
                 const reason = d.lines.map((l) => l.defectReason).filter(Boolean).join("; ");
                 return (
-                  <div className="text-xs text-slate-500">
+                  <div className="mt-0.5 text-xs text-[#576B60]">
                     Đạt {quantity(goodTotal)} kg
                     {dmgTotal > 0 && (
                       <span
-                        className="ml-1.5 inline-flex rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-800"
+                        className="ml-1.5 inline-flex rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800"
                         title={reason || undefined}
                       >
                         Lỗi {quantity(dmgTotal)} kg
@@ -195,13 +200,13 @@ export function WarehouseDocumentsTab({
                 );
               })()}
               {d.type === "TRANSFER" && (
-                <div className="text-xs text-slate-500">
+                <div className="mt-0.5 text-xs text-[#576B60]">
                   {d.warehouseId === warehouseId && d.targetWarehouseId === warehouseId
-                    ? "Chuyển khu / đổi kệ nội bộ"
+                    ? "Đổi kệ nội bộ"
                     : d.targetWarehouseId === warehouseId
-                      ? `Chuyển đến từ ${warehouseNamesById?.get(d.warehouseId) ?? "kho khác"}`
-                      : `Chuyển đi → ${d.targetWarehouseId ? warehouseNamesById?.get(d.targetWarehouseId) ?? "kho khác" : "kho khác"}`}
-                  {" · Đã nhận "}
+                      ? `Từ ${warehouseNamesById?.get(d.warehouseId) ?? "kho khác"}`
+                      : `Đến ${d.targetWarehouseId ? warehouseNamesById?.get(d.targetWarehouseId) ?? "kho khác" : "kho khác"}`}
+                  {" · Nhận "}
                   {quantity(
                     d.lines.reduce((n, l) => n + (l.receivedKg ?? 0), 0)
                   )}
@@ -211,14 +216,16 @@ export function WarehouseDocumentsTab({
                 </div>
               )}
             </td>
-            <td>{formatTime(d.createdAt)}</td>
+            <td className="whitespace-nowrap text-xs tabular-nums text-[#576B60]">
+              {formatTime(d.createdAt)}
+            </td>
             <td>
               <div className="space-y-1">
                 <WarehouseStatusBadge value={d.status} />
                 {d.handoverReference && (
-                  <p className="text-[11px] text-slate-500">
-                    Biên bản:{" "}
-                    <strong className="text-slate-700">
+                  <p className="text-[11px] text-[#576B60]">
+                    BB:{" "}
+                    <strong className="font-medium text-[#16261E]">
                       {d.handoverReference}
                     </strong>
                   </p>
@@ -231,14 +238,30 @@ export function WarehouseDocumentsTab({
                 )}
               </div>
             </td>
-            <td>{d.note}</td>
+            <td className="max-w-[260px] text-xs text-[#576B60]">
+              {d.note || "—"}
+            </td>
             <td>
-              <div className="flex flex-nowrap items-center gap-1.5">
+              <div className="flex flex-nowrap items-center gap-1">
                 {d.status === "DRAFT" && d.warehouseId === warehouseId && (
                   <>
                     <Button
                       size="sm"
-                      className="whitespace-nowrap"
+                      variant="secondary"
+                      className="h-7 whitespace-nowrap px-2.5 text-xs"
+                      disabled={
+                        !warehouseActive ||
+                        busy ||
+                        actionLoadingId === `confirm-${d.id}` ||
+                        actionLoadingId === `cancel-${d.id}`
+                      }
+                      onClick={() => onEditDraft(d)}
+                    >
+                      Sửa
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="h-7 whitespace-nowrap bg-[#166534] px-2.5 text-xs text-white hover:bg-[#14532D]"
                       disabled={
                         actionLoadingId === `confirm-${d.id}` ||
                         actionLoadingId === `cancel-${d.id}`
@@ -250,7 +273,7 @@ export function WarehouseDocumentsTab({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="whitespace-nowrap text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                      className="h-7 whitespace-nowrap px-2 text-xs text-rose-700 hover:bg-rose-50 hover:text-rose-800"
                       disabled={
                         actionLoadingId === `confirm-${d.id}` ||
                         actionLoadingId === `cancel-${d.id}`
@@ -258,7 +281,7 @@ export function WarehouseDocumentsTab({
                       onClick={() => onRequestCancel(d)}
                     >
                       {actionLoadingId === `cancel-${d.id}`
-                        ? "Đang hủy..."
+                        ? "Đang hủy…"
                         : "Hủy"}
                     </Button>
                   </>
@@ -267,12 +290,12 @@ export function WarehouseDocumentsTab({
                   d.targetWarehouseId === warehouseId && (
                     <Button
                       size="sm"
-                      className="whitespace-nowrap"
+                      className="h-7 whitespace-nowrap bg-[#166534] px-2.5 text-xs text-white hover:bg-[#14532D]"
                       disabled={actionLoadingId === `receive-${d.id}`}
                       onClick={() => onReceiveTransfer(d)}
                     >
                       {actionLoadingId === `receive-${d.id}`
-                        ? "Đang nhận..."
+                        ? "Đang nhận…"
                         : "Nhận hàng"}
                     </Button>
                   )}
@@ -283,7 +306,7 @@ export function WarehouseDocumentsTab({
                     <Button
                       size="sm"
                       variant="secondary"
-                      className="whitespace-nowrap"
+                      className="h-7 whitespace-nowrap px-2.5 text-xs"
                       disabled={busy}
                       onClick={() => onHandover(d)}
                     >
@@ -298,7 +321,7 @@ export function WarehouseDocumentsTab({
                     <Button
                       size="sm"
                       variant="secondary"
-                      className="whitespace-nowrap"
+                      className="h-7 whitespace-nowrap px-2.5 text-xs"
                       disabled={busy}
                       onClick={() => onAttachShipment(d)}
                     >
@@ -308,7 +331,7 @@ export function WarehouseDocumentsTab({
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-7 whitespace-nowrap px-2 text-xs text-slate-700"
+                  className="h-7 whitespace-nowrap px-2 text-xs text-[#576B60] hover:text-[#16261E]"
                   title="Xem & in phiếu kho"
                   onClick={() => onOpenPrint(d)}
                 >
