@@ -197,4 +197,3 @@ public class ColdChainIncidentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự cố chuỗi lạnh #" + id));
     }
 }
-

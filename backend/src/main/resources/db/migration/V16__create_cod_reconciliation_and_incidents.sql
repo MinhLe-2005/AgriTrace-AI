@@ -43,4 +43,3 @@ CREATE INDEX IF NOT EXISTS idx_cod_rec_order ON agri_cod_reconciliations(order_i
 CREATE INDEX IF NOT EXISTS idx_cod_rec_shipment ON agri_cod_reconciliations(shipment_id);
 CREATE INDEX IF NOT EXISTS idx_incident_shipment_item ON agri_cold_chain_incidents(shipment_item_id);
 CREATE INDEX IF NOT EXISTS idx_incident_order ON agri_cold_chain_incidents(order_id);
-

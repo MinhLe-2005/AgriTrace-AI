@@ -6,4 +6,3 @@ public enum ColdChainIncidentDecision {
     CANCEL,
     REFUND
 }
-

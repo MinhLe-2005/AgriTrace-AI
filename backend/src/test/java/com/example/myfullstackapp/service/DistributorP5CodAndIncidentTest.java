@@ -123,4 +123,3 @@ class DistributorP5CodAndIncidentTest {
         assertEquals(ColdChainIncidentStatus.CLOSED, inc.getStatus());
     }
 }
-

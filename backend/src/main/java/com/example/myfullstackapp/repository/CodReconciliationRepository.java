@@ -13,4 +13,3 @@ public interface CodReconciliationRepository extends JpaRepository<CodReconcilia
 
     List<CodReconciliation> findByOrderIdOrderByCreatedAtDesc(Long orderId);
 }
-

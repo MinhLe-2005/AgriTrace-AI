@@ -66,7 +66,6 @@ class DistributorP6MandatoryTest {
         ReflectionTestUtils.setField(service, "stockReservationRepository", stockReservations);
         ReflectionTestUtils.setField(service, "stockBalanceRepository", stockBalances);
         ReflectionTestUtils.setField(service, "distributorQrService", qrService);
-        ReflectionTestUtils.setField(service, "distributorShipmentChatService", chatService);
 
         when(trackingEvents.findByShipmentIdOrderByEventTimeAsc(any())).thenReturn(List.of());
         when(receipts.findByShipmentId(any())).thenReturn(Optional.empty());
@@ -203,14 +202,14 @@ class DistributorP6MandatoryTest {
         service.receiveItems("SHIP-25", req, "dist@example.com", false);
         assertEquals(ShipmentItemStatus.DAMAGED, si.getItemStatus());
         assertEquals("PARTIAL", order.getStatus());
-        verify(notifications, times(1)).notifyAdmins(eq(DistributorNotificationType.INCIDENT_REPORTED), any(), any(), eq("SHIP-25"));
-        verify(chatService, times(1)).send(eq("SHIP-25"), any(), eq("dist@example.com"), eq(false));
+        verify(notifications, times(1)).notifyAdmins(eq(DistributorNotificationType.QR_RECEIVED), any(), any(), eq("SHIP-25"));
+        verify(chatService, times(1)).createReceiptIncident(eq(s), eq(si));
 
         // Task 27: Retry / double-click receive does not duplicate receipt, notification, or chat
         service.receiveItems("SHIP-25", req, "dist@example.com", false);
         verify(receipts, times(1)).save(any());
-        verify(notifications, times(1)).notifyAdmins(eq(DistributorNotificationType.INCIDENT_REPORTED), any(), any(), eq("SHIP-25"));
-        verify(chatService, times(1)).send(eq("SHIP-25"), any(), eq("dist@example.com"), eq(false));
+        verify(notifications, times(1)).notifyAdmins(eq(DistributorNotificationType.QR_RECEIVED), any(), any(), eq("SHIP-25"));
+        verify(chatService, times(1)).createReceiptIncident(eq(s), eq(si));
     }
 
     @Test

@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Banknote, CheckCircle2, RefreshCw, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Banknote, CheckCircle2, RefreshCw, ShieldAlert, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { DistributorPageHeader } from "@/components/distributor/distributor-ui";
 import { getApiErrorMessage } from "@/lib/api";
@@ -10,6 +10,25 @@ import {
   type ColdChainIncidentItem,
 } from "@/services/distributor.service";
 import { toast } from "@/stores/toast-store";
+
+const COD_STATUS_LABELS: Record<string, string> = {
+  PENDING_COLLECTION: "Chờ thu tiền",
+  COLLECTED: "Đã thu tiền",
+  HANDED_OVER: "Đã bàn giao",
+  VERIFIED: "Đã đối soát",
+  DISCREPANCY: "Chênh lệch",
+  CANCELLED: "Đã hủy",
+};
+
+const INCIDENT_STATUS_LABELS: Record<string, string> = {
+  OPEN: "Mở",
+  UNDER_REVIEW: "Đang xem xét",
+  DECISION_MADE: "Đã quyết định",
+  RETURN_SHIPMENT_CREATED: "Đã tạo chuyến hoàn",
+  INVENTORY_ADJUSTED: "Đã điều chỉnh kho",
+  COD_REFUND_ADJUSTED: "Đã điều chỉnh COD/Hoàn tiền",
+  CLOSED: "Đã đóng",
+};
 
 function vnd(value: number) {
   return new Intl.NumberFormat("vi-VN", {
@@ -24,6 +43,14 @@ export default function DistributorReconciliationPage() {
   const [incidents, setIncidents] = useState<ColdChainIncidentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [actionModal, setActionModal] = useState<{
+    mode: "collect" | "handOver";
+    item: CodReconciliationItem;
+  } | null>(null);
+  const [amountInput, setAmountInput] = useState("");
+  const [evidenceInput, setEvidenceInput] = useState("");
+  const [noteInput, setNoteInput] = useState("");
+  const [confirmChecked, setConfirmChecked] = useState(false);
 
   const loadAll = useCallback(() => {
     setLoading(true);
@@ -40,12 +67,49 @@ export default function DistributorReconciliationPage() {
     loadAll();
   }, [loadAll]);
 
-  async function handleCollect(item: CodReconciliationItem) {
+  function openActionModal(mode: "collect" | "handOver", item: CodReconciliationItem) {
+    const defaultAmount =
+      mode === "collect"
+        ? item.expectedAmount
+        : item.collectedAmount > 0
+          ? item.collectedAmount
+          : item.expectedAmount;
+    setActionModal({ mode, item });
+    setAmountInput(String(defaultAmount));
+    setEvidenceInput(item.evidence ?? "");
+    setNoteInput("");
+    setConfirmChecked(false);
+  }
+
+  async function submitActionModal(event: React.FormEvent) {
+    event.preventDefault();
+    if (!actionModal) return;
+    const parsedAmount = Number(amountInput);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      toast.error("Số tiền thực tế phải là số không âm.");
+      return;
+    }
+    if (!confirmChecked) {
+      toast.error("Vui lòng xác nhận thông tin trước khi gửi.");
+      return;
+    }
+
+    const { mode, item } = actionModal;
     setBusyId(item.id);
     try {
-      const updated = await distributorService.collectCod(item.id, item.expectedAmount, undefined, "Đã thu tiền COD");
+      const evidence = evidenceInput.trim() || undefined;
+      const note = noteInput.trim() || undefined;
+      const updated =
+        mode === "collect"
+          ? await distributorService.collectCod(item.id, Math.round(parsedAmount), evidence, note)
+          : await distributorService.handOverCod(item.id, Math.round(parsedAmount), evidence, note);
       setCods((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      toast.success(`Đã ghi nhận thu ${vnd(updated.collectedAmount)} cho phiếu COD #${item.id}.`);
+      toast.success(
+        mode === "collect"
+          ? `Đã ghi nhận thu ${vnd(updated.collectedAmount)} cho phiếu COD #${item.id}.`
+          : `Đã nộp bàn giao ${vnd(updated.handedOverAmount)} cho phiếu COD #${item.id}.`
+      );
+      setActionModal(null);
     } catch (error) {
       toast.error(getApiErrorMessage(error));
     } finally {
@@ -53,19 +117,10 @@ export default function DistributorReconciliationPage() {
     }
   }
 
-  async function handleHandOver(item: CodReconciliationItem) {
-    setBusyId(item.id);
-    try {
-      const amount = item.collectedAmount > 0 ? item.collectedAmount : item.expectedAmount;
-      const updated = await distributorService.handOverCod(item.id, amount, undefined, "Đã nộp tiền bàn giao");
-      setCods((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      toast.success(`Đã nộp bàn giao ${vnd(updated.handedOverAmount)} cho phiếu COD #${item.id}.`);
-    } catch (error) {
-      toast.error(getApiErrorMessage(error));
-    } finally {
-      setBusyId(null);
-    }
-  }
+  const parsedModalAmount = Number(amountInput);
+  const modalAmountValid = amountInput.trim() !== "" && Number.isFinite(parsedModalAmount) && parsedModalAmount >= 0;
+  const projectedDiscrepancy =
+    actionModal && modalAmountValid ? actionModal.item.expectedAmount - Math.round(parsedModalAmount) : 0;
 
   return (
     <div className="space-y-6">
@@ -101,8 +156,16 @@ export default function DistributorReconciliationPage() {
                   <span className="font-mono font-bold text-gray-900">
                     COD #{cod.id} · Đơn #{cod.orderId} · Chuyến #{cod.shipmentId}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-bold text-[10px]">
-                    {cod.status}
+                  <span
+                    className={`px-2 py-0.5 rounded-full border font-bold text-[10px] ${
+                      cod.status === "DISCREPANCY"
+                        ? "bg-rose-50 border-rose-200 text-rose-800"
+                        : cod.status === "VERIFIED"
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                          : "bg-amber-50 border-amber-200 text-amber-900"
+                    }`}
+                  >
+                    {COD_STATUS_LABELS[cod.status] ?? cod.status}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 rounded-xl bg-gray-50 p-2.5 text-[11px]">
@@ -126,20 +189,20 @@ export default function DistributorReconciliationPage() {
                     <button
                       type="button"
                       disabled={busyId === cod.id}
-                      onClick={() => handleCollect(cod)}
+                      onClick={() => openActionModal("collect", cod)}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-60"
                     >
-                      Xác nhận đã thu COD
+                      Thu tiền COD…
                     </button>
                   )}
                   {(cod.status === "PENDING_COLLECTION" || cod.status === "COLLECTED") && (
                     <button
                       type="button"
                       disabled={busyId === cod.id}
-                      onClick={() => handleHandOver(cod)}
+                      onClick={() => openActionModal("handOver", cod)}
                       className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold disabled:opacity-60"
                     >
-                      Nộp tiền bàn giao Admin
+                      Nộp tiền bàn giao…
                     </button>
                   )}
                   {cod.status === "VERIFIED" && (
@@ -170,7 +233,7 @@ export default function DistributorReconciliationPage() {
                     {inc.incidentCode} ({inc.incidentType})
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-800 font-bold text-[10px]">
-                    {inc.status}
+                    {INCIDENT_STATUS_LABELS[inc.status] ?? inc.status}
                   </span>
                 </div>
                 <p className="text-[11px] text-gray-600">
@@ -193,6 +256,118 @@ export default function DistributorReconciliationPage() {
           </div>
         </section>
       </div>
+
+      {actionModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={submitActionModal}
+            className="w-full max-w-md rounded-2xl bg-white border border-gray-200 shadow-xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div>
+                <h3 className="font-bold text-sm text-gray-900">
+                  {actionModal.mode === "collect" ? "Ghi nhận thu tiền COD" : "Nộp tiền bàn giao Admin"}
+                </h3>
+                <p className="text-[11px] text-gray-500">
+                  Phiếu COD #{actionModal.item.id} · Đơn #{actionModal.item.orderId} · Phải thu{" "}
+                  <strong>{vnd(actionModal.item.expectedAmount)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionModal(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
+                aria-label="Đóng"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="font-bold text-gray-700">
+                {actionModal.mode === "collect" ? "Số tiền thực thu (VND) *" : "Số tiền bàn giao (VND) *"}
+              </span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                required
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </label>
+
+            {modalAmountValid && (
+              <div
+                className={`rounded-xl border px-3 py-2 text-[11px] ${
+                  projectedDiscrepancy !== 0
+                    ? "bg-rose-50 border-rose-200 text-rose-800"
+                    : "bg-emerald-50 border-emerald-200 text-emerald-800"
+                }`}
+              >
+                Chênh lệch dự kiến: <strong>{vnd(projectedDiscrepancy)}</strong>
+                {actionModal.mode === "handOver" && projectedDiscrepancy !== 0 && (
+                  <span> · Phiếu sẽ chuyển trạng thái Chênh lệch (DISCREPANCY).</span>
+                )}
+              </div>
+            )}
+
+            <label className="block space-y-1">
+              <span className="font-bold text-gray-700">Minh chứng / Mã chứng từ (URL hoặc mã biên lai)</span>
+              <input
+                type="text"
+                value={evidenceInput}
+                onChange={(e) => setEvidenceInput(e.target.value)}
+                placeholder="Ví dụ: https://... hoặc BL-2026-001"
+                className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="font-bold text-gray-700">Ghi chú đối soát</span>
+              <textarea
+                rows={2}
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                placeholder="Ghi rõ lý do nếu thu thiếu hoặc chênh lệch..."
+                className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </label>
+
+            <label className="flex items-start gap-2 rounded-xl bg-gray-50 border border-gray-200 p-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmChecked}
+                onChange={(e) => setConfirmChecked(e.target.checked)}
+                className="mt-0.5 rounded border-gray-300"
+              />
+              <span className="text-[11px] text-gray-700">
+                Tôi xác nhận số tiền{" "}
+                <strong>{modalAmountValid ? vnd(Math.round(parsedModalAmount)) : "—"}</strong> và thông tin đối soát là
+                chính xác.
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setActionModal(null)}
+                className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === actionModal.item.id || !modalAmountValid || !confirmChecked}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-60"
+              >
+                {busyId === actionModal.item.id ? "Đang lưu..." : "Xác nhận gửi"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
