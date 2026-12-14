@@ -1404,10 +1404,24 @@ export function WarehouseManager() {
                     `Đơn #${orderCode} đã bàn giao — chuyển sang trạng thái Đang chuyển đi.`
                   )
                 }
-                onResolveDefectReport={(lotCode, note, evidenceUrl) =>
+                onResolveDefectReport={(
+                  lotCode,
+                  note,
+                  evidenceUrl,
+                  faultParty,
+                  resolutionAction
+                ) =>
                   run(
-                    () => service.resolveDefectReport(id, lotCode, note, evidenceUrl),
-                    `Đã phản hồi & chốt đối soát hàng lỗi cho lô ${lotCode}`
+                    () =>
+                      service.resolveDefectReport(
+                        id,
+                        lotCode,
+                        note,
+                        evidenceUrl,
+                        faultParty,
+                        resolutionAction
+                      ),
+                    `Đã gửi biên bản chốt đối soát hàng lỗi cho lô ${lotCode}`
                   )
                 }
                 onReceiveTransfer={(d) => {

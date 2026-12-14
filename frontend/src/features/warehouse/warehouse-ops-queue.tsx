@@ -70,7 +70,9 @@ interface Props {
   onResolveDefectReport?: (
     lotCode: string,
     note: string,
-    evidenceUrl?: string
+    evidenceUrl?: string,
+    faultParty?: string,
+    resolutionAction?: string
   ) => Promise<boolean>;
   onReceiveTransfer: (doc: WarehouseDocument) => void;
   onOpenDocument: (doc: WarehouseDocument) => void;
@@ -241,9 +243,16 @@ export function WarehouseOpsQueue({
 }: Props) {
   const [resolvingCode, setResolvingCode] = useState<string | null>(null);
   const [resolveNote, setResolveNote] = useState("");
+  const [resolveFaultParty, setResolveFaultParty] = useState("Lỗi vận chuyển đường dài");
+  const [resolveAction, setResolveAction] = useState("Khấu trừ phần hàng lỗi theo biên bản");
   const [resolveEvidenceUrl, setResolveEvidenceUrl] = useState("");
   const [uploadingEvidence, setUploadingEvidence] = useState(false);
   const [submittingResolve, setSubmittingResolve] = useState(false);
+  const [evidenceLightbox, setEvidenceLightbox] = useState<{
+    lotCode: string;
+    productName: string;
+    url: string;
+  } | null>(null);
   const [orderQuery, setOrderQuery] = useState("");
   const [orderFilter, setOrderFilter] = useState<
     "ALL" | "IN_STOCK" | "NOT_PREPARED" | "PREPARING" | "PACKING" | "SHIPPING_OUT"
@@ -989,204 +998,398 @@ export function WarehouseOpsQueue({
         </div>
       )}
 
-      {activeQueueTab === "defects" && defectReports.length > 0 && (
-        <div className="space-y-2.5 rounded-xl border border-rose-200 bg-rose-50/45 p-3.5">
-          <div className="flex items-center gap-2 text-xs font-bold text-rose-950">
-            <MessageSquareWarning size={15} className="text-rose-600" />
-            <span>Đối soát hàng lỗi ({defectReports.length} lô)</span>
-          </div>
-          <div className="space-y-2">
-            {defectReports.slice(0, 5).map((report) => {
-              const isDisputed = report.defectAckStatus === "DISPUTED";
-              const isConfirmed = report.defectAckStatus === "CONFIRMED";
-              const isResolved = report.defectAckStatus === "RESOLVED";
-              const badgeClass = isDisputed
-                ? "bg-rose-600 text-white"
-                : isConfirmed
-                  ? "bg-emerald-100 text-[#166534]"
-                  : isResolved
-                    ? "bg-sky-100 text-sky-900"
-                    : "bg-amber-100 text-amber-900";
-              const badgeLabel = isDisputed
-                ? "Khiếu nại"
-                : isConfirmed
-                  ? "Đã xác nhận"
-                  : isResolved
-                    ? "Đã chốt"
-                    : "Chờ xác nhận";
-              return (
-                <div
-                  key={report.lotCode}
-                  className={`rounded-xl border bg-white p-3 text-xs ${
-                    isDisputed ? "border-rose-300 shadow-2xs" : "border-rose-200/70"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      {report.defectEvidenceUrl && (
-                        <a
-                          href={resolveBackendUrl(report.defectEvidenceUrl)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="shrink-0"
-                          title="Xem ảnh bằng chứng"
-                        >
-                          <img
-                            src={resolveBackendUrl(report.defectEvidenceUrl)}
-                            alt={`Ảnh lỗi ${report.lotCode}`}
-                            className="h-12 w-16 rounded-lg border border-rose-200 object-cover"
-                          />
-                        </a>
-                      )}
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono font-bold text-[#16261E]">
+      {activeQueueTab === "defects" && defectReports.length > 0 && (() => {
+        const disputedCount = defectReports.filter((r) => r.defectAckStatus === "DISPUTED").length;
+        const totalDamagedKg = defectReports.reduce((sum, r) => sum + (r.damagedKg || 0), 0);
+        const totalDeclaredKg = defectReports.reduce((sum, r) => sum + (r.declaredKg || 0), 0);
+        const avgDefectPct =
+          totalDeclaredKg > 0 ? Math.round((totalDamagedKg / totalDeclaredKg) * 1000) / 10 : 0;
+
+        return (
+          <div className="overflow-hidden rounded-2xl border border-rose-200/90 bg-white shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-100 bg-rose-50/55 px-4 py-3">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-bold text-rose-950">
+                  <MessageSquareWarning size={15} className="text-rose-600" />
+                  <span>Biên bản đối soát hàng lỗi &amp; tranh chấp ({defectReports.length} lô)</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#576B60]">
+                  Theo dõi tỷ lệ hư hỏng KCS, đính kèm ảnh hiện trường, quy trách nhiệm và chốt phương án xử lý 2 chiều với Nông trại.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                {disputedCount > 0 && (
+                  <span className="rounded-full bg-rose-600 px-2.5 py-1 font-bold text-white">
+                    {disputedCount} lô đang khiếu nại
+                  </span>
+                )}
+                <span className="rounded-full border border-rose-200 bg-white px-2.5 py-1 font-mono font-semibold text-rose-800">
+                  Tổng lỗi: {quantity(totalDamagedKg)} kg ({avgDefectPct}%)
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3 p-4">
+              {defectReports.slice(0, 8).map((report) => {
+                const isDisputed = report.defectAckStatus === "DISPUTED";
+                const isConfirmed = report.defectAckStatus === "CONFIRMED";
+                const isResolved = report.defectAckStatus === "RESOLVED";
+                const isPending = !isDisputed && !isConfirmed && !isResolved;
+                const badgeClass = isDisputed
+                  ? "bg-rose-600 text-white"
+                  : isConfirmed
+                    ? "bg-emerald-100 text-[#166534]"
+                    : isResolved
+                      ? "bg-sky-100 text-sky-900"
+                      : "bg-amber-100 text-amber-900";
+                const badgeLabel = isDisputed
+                  ? "Nông trại khiếu nại"
+                  : isConfirmed
+                    ? "Nông trại đã xác nhận"
+                    : isResolved
+                      ? "Đã chốt đối soát"
+                      : "Chờ nông trại phản hồi";
+
+                const declared = Math.max(0.001, report.declaredKg || report.receivedGoodKg + report.damagedKg);
+                const goodPct = Math.min(100, Math.max(0, Math.round((report.receivedGoodKg / declared) * 100)));
+                const defectPct = Math.min(100, Math.max(0, Math.round((report.damagedKg / declared) * 1000) / 10));
+                const highDefect = defectPct >= 10;
+                const canOpenResolve = canOperate && onResolveDefectReport && (isDisputed || isPending);
+
+                return (
+                  <div
+                    key={report.lotCode}
+                    className={`rounded-2xl border bg-[#FBF9F5]/60 p-4 text-xs transition ${
+                      isDisputed ? "border-rose-300 ring-1 ring-rose-100" : "border-[#E4DFD5]"
+                    }`}
+                  >
+                    {/* Header Row */}
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/traceability?code=${encodeURIComponent(report.lotCode)}`}
+                            className="inline-flex items-center gap-1 font-mono text-sm font-bold text-[#166534] hover:underline"
+                            title="Mở lịch sử truy xuất QR lô này"
+                          >
                             {report.lotCode}
-                          </span>
-                          <span className="font-semibold text-[#16261E]">
-                            {report.productName}
-                          </span>
-                          <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeClass}`}>
+                            <ExternalLink size={12} />
+                          </Link>
+                          <span className="font-bold text-[#16261E]">{report.productName}</span>
+                          <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-bold ${badgeClass}`}>
                             {badgeLabel}
                           </span>
+                          {highDefect && (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                              <AlertTriangle size={11} />
+                              Hư hỏng cao ({defectPct}%)
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-[#576B60]">
-                          Đạt{" "}
-                          <strong className="text-[#166534]">
-                            {quantity(report.receivedGoodKg)} / {quantity(report.declaredKg)} kg
-                          </strong>{" "}
-                          · Lỗi{" "}
-                          <strong className="text-rose-700">
-                            {quantity(report.damagedKg)} kg
-                          </strong>
-                          {report.defectNote ? ` · ${report.defectNote}` : ""}
+                          Nguồn gốc: <strong className="text-[#16261E]">{report.farmName || "Nông trại liên kết"}</strong>
                         </p>
-                        {report.defectAckNote && (
-                          <p className="text-[11px] text-rose-900">
-                            <strong>Nông trại:</strong> {report.defectAckNote}
-                          </p>
-                        )}
-                        {report.defectResolutionNote && (
-                          <p className="text-[11px] text-sky-900">
-                            <strong>Chốt ({report.defectResolvedBy ?? "Thủ kho"}):</strong>{" "}
-                            {report.defectResolutionNote}
-                          </p>
-                        )}
                       </div>
-                    </div>
-                    {canOperate && onResolveDefectReport && isDisputed && resolvingCode !== report.lotCode && (
-                      <Button
-                        size="sm"
-                        className="h-7 shrink-0 whitespace-nowrap px-2.5 text-[11px]"
-                        onClick={() => {
-                          setResolvingCode(report.lotCode);
-                          setResolveNote("");
-                          setResolveEvidenceUrl("");
-                        }}
-                      >
-                        <CheckCircle2 size={13} />
-                        Phản hồi &amp; chốt
-                      </Button>
-                    )}
-                  </div>
-                  {resolvingCode === report.lotCode && onResolveDefectReport && (
-                    <div className="mt-2.5 space-y-2 border-t border-rose-100 pt-2.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Input
-                          value={resolveNote}
-                          onChange={(e) => setResolveNote(e.target.value)}
-                          placeholder="Nhập kết quả kiểm tra & chốt đối soát..."
-                          className="h-8 min-w-[220px] flex-1 text-xs"
-                        />
-                        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-100">
-                          <Camera size={13} />
-                          <span>
-                            {uploadingEvidence
-                              ? "Đang tải ảnh…"
-                              : resolveEvidenceUrl
-                                ? "Đổi ảnh bằng chứng"
-                                : "Đính kèm ảnh"}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp,image/gif"
-                            className="hidden"
-                            disabled={uploadingEvidence || submittingResolve}
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = "";
-                              if (!file) return;
-                              setUploadingEvidence(true);
-                              try {
-                                const uploaded = await warehouseService.uploadDefectEvidence(
-                                  warehouseId,
-                                  file
-                                );
-                                setResolveEvidenceUrl(uploaded.url);
-                                toast.success("Đã tải ảnh bằng chứng hàng lỗi.");
-                              } catch (err) {
-                                toast.error(getApiErrorMessage(err));
-                              } finally {
-                                setUploadingEvidence(false);
-                              }
-                            }}
-                          />
-                        </label>
+
+                      {canOpenResolve && resolvingCode !== report.lotCode && (
                         <Button
                           size="sm"
-                          disabled={submittingResolve || uploadingEvidence || !resolveNote.trim()}
-                          className="h-8 whitespace-nowrap text-xs"
-                          onClick={async () => {
-                            setSubmittingResolve(true);
-                            try {
-                              const ok = await onResolveDefectReport(
-                                report.lotCode,
-                                resolveNote.trim(),
-                                resolveEvidenceUrl || undefined
-                              );
-                              if (ok) {
-                                setResolvingCode(null);
-                                setResolveNote("");
-                                setResolveEvidenceUrl("");
-                              }
-                            } finally {
-                              setSubmittingResolve(false);
-                            }
-                          }}
-                        >
-                          {submittingResolve ? "Đang gửi..." : "Gửi chốt"}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="h-8 text-xs"
+                          className={`h-8 shrink-0 whitespace-nowrap px-3 text-xs ${
+                            isDisputed
+                              ? "bg-rose-600 text-white hover:bg-rose-700"
+                              : "bg-[#166534] text-white hover:bg-[#14532D]"
+                          }`}
                           onClick={() => {
-                            setResolvingCode(null);
+                            setResolvingCode(report.lotCode);
                             setResolveNote("");
-                            setResolveEvidenceUrl("");
+                            setResolveFaultParty("Lỗi vận chuyển đường dài");
+                            setResolveAction("Khấu trừ phần hàng lỗi theo biên bản");
+                            setResolveEvidenceUrl(report.defectEvidenceUrl || "");
                           }}
                         >
-                          Hủy
+                          <CheckCircle2 size={13} />
+                          {isDisputed ? "Gửi bằng chứng & chốt" : "Bổ sung ảnh / Chốt"}
                         </Button>
-                      </div>
-                      {resolveEvidenceUrl && (
-                        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/50 px-2.5 py-1.5 text-[11px] text-[#166534]">
-                          <img
-                            src={resolveBackendUrl(resolveEvidenceUrl)}
-                            alt="Ảnh bằng chứng mới"
-                            className="h-10 w-14 rounded border border-emerald-200 object-cover"
-                          />
-                          <span>Ảnh bằng chứng sẽ được gửi kèm cho Nông trại khi bấm Gửi chốt.</span>
-                        </div>
                       )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
+
+                    {/* Visual Yield Bar + Evidence Box */}
+                    <div className="mt-3 grid gap-3 lg:grid-cols-[1fr_210px]">
+                      <div className="space-y-3 rounded-xl border border-[#E4DFD5] bg-white p-3">
+                        {/* Dual bar */}
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-[#166534]">
+                              Đạt chuẩn: <strong className="font-mono">{quantity(report.receivedGoodKg)} kg</strong> ({goodPct}%)
+                            </span>
+                            <span className="font-semibold text-rose-700">
+                              Hàng lỗi: <strong className="font-mono">{quantity(report.damagedKg)} kg</strong> ({defectPct}%)
+                            </span>
+                            <span className="font-mono text-[#576B60]">
+                              Khai báo: <strong>{quantity(report.declaredKg)} kg</strong>
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex h-2.5 w-full overflow-hidden rounded-full bg-[#EFECE4]">
+                            <div
+                              className="h-full bg-[#166534] transition-all"
+                              style={{ width: `${goodPct}%` }}
+                            />
+                            <div
+                              className="h-full bg-rose-500 transition-all"
+                              style={{ width: `${Math.max(0, 100 - goodPct)}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* 3-Step Dispute Timeline */}
+                        <div className="space-y-2 border-t border-[#EFECE4] pt-2.5 text-[11px]">
+                          <div className="flex items-start gap-2">
+                            <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-amber-100 text-[9px] font-bold text-amber-900">
+                              1
+                            </span>
+                            <div className="min-w-0">
+                              <span className="font-semibold text-[#16261E]">Biên bản KCS cửa nhập kho: </span>
+                              <span className="text-[#576B60]">
+                                {report.defectNote || "Ghi nhận hàng không đạt chuẩn khi kiểm đếm."}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-start gap-2">
+                            <span
+                              className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${
+                                isDisputed
+                                  ? "bg-rose-600 text-white"
+                                  : report.defectAckNote
+                                    ? "bg-emerald-100 text-[#166534]"
+                                    : "bg-[#EFECE4] text-[#576B60]"
+                              }`}
+                            >
+                              2
+                            </span>
+                            <div className="min-w-0">
+                              <span className={`font-semibold ${isDisputed ? "text-rose-800" : "text-[#16261E]"}`}>
+                                Phản hồi từ Nông trại
+                                {report.defectAckAt ? ` (${formatDateTime(report.defectAckAt)})` : ""}:{" "}
+                              </span>
+                              <span className={isDisputed ? "font-medium text-rose-900" : "text-[#576B60]"}>
+                                {report.defectAckNote || "Chưa có phản hồi từ Nông trại."}
+                              </span>
+                            </div>
+                          </div>
+
+                          {report.defectResolutionNote && (
+                            <div className="flex items-start gap-2">
+                              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[9px] font-bold text-white">
+                                3
+                              </span>
+                              <div className="min-w-0">
+                                <span className="font-semibold text-sky-900">
+                                  Kết luận chốt ({report.defectResolvedBy ?? "Thủ kho"}
+                                  {report.defectResolvedAt ? ` · ${formatDateTime(report.defectResolvedAt)}` : ""}):{" "}
+                                </span>
+                                <span className="text-sky-950">{report.defectResolutionNote}</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Evidence Photo Card */}
+                      <div className="flex flex-col justify-between rounded-xl border border-[#E4DFD5] bg-white p-2.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
+                          Ảnh bằng chứng hiện trường
+                        </p>
+                        {report.defectEvidenceUrl ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEvidenceLightbox({
+                                lotCode: report.lotCode,
+                                productName: report.productName,
+                                url: resolveBackendUrl(report.defectEvidenceUrl!),
+                              })
+                            }
+                            className="group relative mt-1.5 overflow-hidden rounded-lg border border-rose-200"
+                            title="Bấm để phóng to ảnh bằng chứng"
+                          >
+                            <img
+                              src={resolveBackendUrl(report.defectEvidenceUrl)}
+                              alt={`Ảnh lỗi ${report.lotCode}`}
+                              className="h-24 w-full object-cover transition group-hover:scale-105"
+                            />
+                            <span className="absolute inset-x-0 bottom-0 bg-[#16261E]/75 py-1 text-center text-[10px] font-semibold text-white">
+                              Bấm phóng to ảnh
+                            </span>
+                          </button>
+                        ) : (
+                          <div
+                            className={`mt-1.5 flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed p-3 text-center ${
+                              isDisputed
+                                ? "border-rose-300 bg-rose-50/70 text-rose-800"
+                                : "border-[#D8D1C4] bg-[#FBF9F5] text-[#576B60]"
+                            }`}
+                          >
+                            <Camera size={18} className="mb-1 opacity-75" />
+                            <p className="text-[11px] font-semibold">
+                              {isDisputed ? "Thiếu ảnh — Nông trại đang đòi!" : "Chưa có ảnh KCS"}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Structured Resolve Drawer */}
+                    {resolvingCode === report.lotCode && onResolveDefectReport && (
+                      <div className="mt-3 space-y-3 rounded-xl border border-rose-200 bg-white p-3.5 shadow-2xs">
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <label className="space-y-1 text-[11px]">
+                            <span className="font-bold text-[#16261E]">Xác định nguyên nhân / trách nhiệm</span>
+                            <select
+                              value={resolveFaultParty}
+                              onChange={(e) => setResolveFaultParty(e.target.value)}
+                              className="h-8 w-full rounded-lg border border-[#D8D1C4] bg-[#FBF9F5] px-2.5 text-xs text-[#16261E] outline-none focus:border-[#166534] focus:bg-white"
+                            >
+                              <option value="Lỗi vận chuyển đường dài">Lỗi vận chuyển đường dài (xe lạnh)</option>
+                              <option value="Lỗi đóng gói / phân loại tại nông trại">Lỗi đóng gói / phân loại tại nông trại</option>
+                              <option value="Lỗi kiểm soát nhiệt độ bảo quản">Lỗi kiểm soát nhiệt độ bảo quản</option>
+                              <option value="Rủi ro bất khả kháng (chia sẻ 50/50)">Rủi ro bất khả kháng (chia sẻ 50/50)</option>
+                            </select>
+                          </label>
+                          <label className="space-y-1 text-[11px]">
+                            <span className="font-bold text-[#16261E]">Phương án xử lý &amp; đối soát</span>
+                            <select
+                              value={resolveAction}
+                              onChange={(e) => setResolveAction(e.target.value)}
+                              className="h-8 w-full rounded-lg border border-[#D8D1C4] bg-[#FBF9F5] px-2.5 text-xs text-[#16261E] outline-none focus:border-[#166534] focus:bg-white"
+                            >
+                              <option value="Khấu trừ phần hàng lỗi theo biên bản">Khấu trừ phần hàng lỗi theo biên bản</option>
+                              <option value="Giữ nguyên thanh toán nông trại (quy lỗi vận chuyển)">Giữ nguyên thanh toán nông trại (quy lỗi vận chuyển)</option>
+                              <option value="Nông trại bù hàng ở lô kế tiếp">Nông trại bù hàng ở lô kế tiếp</option>
+                              <option value="Hoàn trả hàng lỗi về nông trại">Hoàn trả hàng lỗi về nông trại</option>
+                            </select>
+                          </label>
+                        </div>
+
+                        {/* Quick response templates */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold uppercase text-[#576B60]">Mẫu nhanh:</span>
+                          {[
+                            `Đã đính kèm ảnh chụp thực tế ${quantity(report.damagedKg)} kg hàng dập nát tại cửa nhập kho để Nông trại đối chiếu.`,
+                            `Xác nhận dập nát phát sinh do khâu vận chuyển, giữ nguyên công nợ cho Nông trại và lập biên bản với đơn vị vận chuyển.`,
+                            `Đã kiểm đếm lại cùng thủ kho: nhận đủ ${quantity(report.receivedGoodKg)} kg đạt chuẩn, chốt khấu trừ ${quantity(report.damagedKg)} kg hỏng.`,
+                          ].map((tpl, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setResolveNote(tpl)}
+                              className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-0.5 text-[11px] font-medium text-[#16261E] transition hover:border-[#166534] hover:bg-emerald-50 hover:text-[#166534]"
+                            >
+                              {idx === 0 ? "Gửi ảnh đối chiếu" : idx === 1 ? "Quy lỗi vận chuyển" : "Chốt khấu trừ lỗi"}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Input
+                            value={resolveNote}
+                            onChange={(e) => setResolveNote(e.target.value)}
+                            placeholder="Nhập nội dung phản hồi chi tiết gửi Nông trại..."
+                            className="h-8 min-w-[240px] flex-1 text-xs"
+                          />
+                          <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/80 px-3 text-[11px] font-semibold text-rose-800 hover:bg-rose-100">
+                            <Camera size={13} />
+                            <span>
+                              {uploadingEvidence
+                                ? "Đang tải ảnh…"
+                                : resolveEvidenceUrl
+                                  ? "Đổi ảnh bằng chứng"
+                                  : "Tải ảnh bằng chứng"}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp,image/gif"
+                              className="hidden"
+                              disabled={uploadingEvidence || submittingResolve}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!file) return;
+                                setUploadingEvidence(true);
+                                try {
+                                  const uploaded = await warehouseService.uploadDefectEvidence(
+                                    warehouseId,
+                                    file
+                                  );
+                                  setResolveEvidenceUrl(uploaded.url);
+                                  toast.success("Đã tải ảnh bằng chứng hàng lỗi.");
+                                } catch (err) {
+                                  toast.error(getApiErrorMessage(err));
+                                } finally {
+                                  setUploadingEvidence(false);
+                                }
+                              }}
+                            />
+                          </label>
+                          <Button
+                            size="sm"
+                            disabled={submittingResolve || uploadingEvidence || !resolveNote.trim()}
+                            className="h-8 whitespace-nowrap bg-[#166534] text-xs text-white hover:bg-[#14532D]"
+                            onClick={async () => {
+                              setSubmittingResolve(true);
+                              try {
+                                const ok = await onResolveDefectReport(
+                                  report.lotCode,
+                                  resolveNote.trim(),
+                                  resolveEvidenceUrl || undefined,
+                                  resolveFaultParty,
+                                  resolveAction
+                                );
+                                if (ok) {
+                                  setResolvingCode(null);
+                                  setResolveNote("");
+                                  setResolveEvidenceUrl("");
+                                }
+                              } finally {
+                                setSubmittingResolve(false);
+                              }
+                            }}
+                          >
+                            {submittingResolve ? "Đang gửi..." : "Gửi biên bản chốt"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-8 text-xs"
+                            onClick={() => {
+                              setResolvingCode(null);
+                              setResolveNote("");
+                              setResolveEvidenceUrl("");
+                            }}
+                          >
+                            Hủy
+                          </Button>
+                        </div>
+
+                        {resolveEvidenceUrl && (
+                          <div className="flex items-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-[11px] text-[#166534]">
+                            <img
+                              src={resolveBackendUrl(resolveEvidenceUrl)}
+                              alt="Ảnh bằng chứng mới"
+                              className="h-12 w-16 rounded border border-emerald-200 object-cover"
+                            />
+                            <span>Ảnh bằng chứng đã sẵn sàng và sẽ hiển thị ngay bên trang Nông trại khi bạn bấm Gửi biên bản chốt.</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {/* 1. Orders awaiting pick/handover */}
@@ -1497,6 +1700,37 @@ export function WarehouseOpsQueue({
                 Hộp thư điều phối
               </Link>
               <Button size="sm" variant="secondary" onClick={() => setShipmentPreview(null)}>
+                Đóng
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {evidenceLightbox && (
+        <Modal
+          title={`Ảnh bằng chứng KCS · ${evidenceLightbox.lotCode}`}
+          onClose={() => setEvidenceLightbox(null)}
+        >
+          <div className="space-y-3 text-xs">
+            <p className="font-semibold text-[#16261E]">{evidenceLightbox.productName}</p>
+            <div className="overflow-hidden rounded-xl border border-[#E4DFD5] bg-[#FBF9F5]">
+              <img
+                src={evidenceLightbox.url}
+                alt={`Bằng chứng hàng lỗi ${evidenceLightbox.lotCode}`}
+                className="max-h-[60vh] w-full object-contain"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <a
+                href={evidenceLightbox.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#E4DFD5] bg-white px-3 py-1.5 text-xs font-semibold text-[#16261E] hover:bg-[#F4F1EA]"
+              >
+                <ExternalLink size={12} />
+                Mở tab gốc
+              </a>
+              <Button size="sm" variant="secondary" onClick={() => setEvidenceLightbox(null)}>
                 Đóng
               </Button>
             </div>

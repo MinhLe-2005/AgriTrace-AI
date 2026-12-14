@@ -142,9 +142,14 @@ public class WarehouseController {
             String defectResolvedBy,
             LocalDateTime defectResolvedAt) {}
 
-    public record ResolveDefectRequest(String note, String evidenceUrl) {
+    public record ResolveDefectRequest(
+            String note, String evidenceUrl, String faultParty, String resolutionAction) {
         public ResolveDefectRequest(String note) {
-            this(note, null);
+            this(note, null, null, null);
+        }
+
+        public ResolveDefectRequest(String note, String evidenceUrl) {
+            this(note, evidenceUrl, null, null);
         }
     }
 
@@ -762,11 +767,30 @@ public class WarehouseController {
             return ResponseEntity.badRequest()
                     .body(ApiResponse.error("Lô " + lot.getCode() + " không có ghi nhận hàng lỗi."));
         }
-        String note = req != null && req.note() != null ? req.note().trim() : "";
-        if (note.isBlank()) {
+        String rawNote = req != null && req.note() != null ? req.note().trim() : "";
+        if (rawNote.isBlank()) {
             return ResponseEntity.badRequest()
                     .body(ApiResponse.error("Vui lòng nhập nội dung phản hồi chốt đối soát cho Nông trại."));
         }
+        String faultLabel = req != null && req.faultParty() != null ? req.faultParty().trim() : "";
+        String actionLabel =
+                req != null && req.resolutionAction() != null ? req.resolutionAction().trim() : "";
+        StringBuilder composed = new StringBuilder();
+        if (!faultLabel.isBlank() || !actionLabel.isBlank()) {
+            composed.append("[");
+            if (!faultLabel.isBlank()) {
+                composed.append("Nguyên nhân: ").append(faultLabel);
+            }
+            if (!faultLabel.isBlank() && !actionLabel.isBlank()) {
+                composed.append(" · ");
+            }
+            if (!actionLabel.isBlank()) {
+                composed.append("Phương án: ").append(actionLabel);
+            }
+            composed.append("] ");
+        }
+        composed.append(rawNote);
+        String note = composed.toString();
         String actor = auth != null ? auth.getName() : "Thủ kho";
         lot.setDefectAckStatus("RESOLVED");
         lot.setDefectResolutionNote(note);
