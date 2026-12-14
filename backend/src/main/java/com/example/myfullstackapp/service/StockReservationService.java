@@ -345,6 +345,8 @@ public class StockReservationService {
         List<StockReservation.Allocation> lines = new ArrayList<>();
         Set<String> affectedLotIds = new LinkedHashSet<>();
         String firstConversionIssue = null;
+        boolean anyRemaining = false;
+        List<String> missingDetails = new ArrayList<>();
         for (String product : orderProducts) {
             BigDecimal demand;
             try {
@@ -375,20 +377,56 @@ public class StockReservationService {
             }
             BigDecimal remaining = demand.subtract(alreadyAllKeys);
             if (remaining.compareTo(new BigDecimal("0.001")) < 0) continue;
+            anyRemaining = true;
 
-            BigDecimal availableHere =
+            List<BalanceView> matchingBalances =
                     stockViews.stream()
+                            .filter(b -> keys.contains(b.productId()))
+                            .toList();
+            BigDecimal availableHere =
+                    matchingBalances.stream()
                             .filter(
                                     b ->
                                             !b.held()
                                                     && b.availableKg() != null
                                                     && b.availableKg().signum() > 0
                                                     && (b.expiryDate() == null
-                                                            || !b.expiryDate().isBefore(today))
-                                                    && keys.contains(b.productId()))
+                                                            || !b.expiryDate().isBefore(today)))
                             .map(BalanceView::availableKg)
                             .reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (availableHere.compareTo(new BigDecimal("0.001")) < 0) continue;
+            if (availableHere.compareTo(new BigDecimal("0.001")) < 0) {
+                String label =
+                        matchingBalances.stream()
+                                .map(BalanceView::productName)
+                                .filter(n -> n != null && !n.isBlank())
+                                .findFirst()
+                                .orElse(product);
+                boolean hasExpired =
+                        matchingBalances.stream()
+                                .anyMatch(
+                                        b ->
+                                                !b.held()
+                                                        && b.availableKg() != null
+                                                        && b.availableKg().signum() > 0
+                                                        && b.expiryDate() != null
+                                                        && b.expiryDate().isBefore(today));
+                boolean hasHeld =
+                        matchingBalances.stream()
+                                .anyMatch(
+                                        b ->
+                                                b.held()
+                                                        && b.quantityKg() != null
+                                                        && b.quantityKg().signum() > 0);
+                String kgText = remaining.stripTrailingZeros().toPlainString();
+                if (hasExpired) {
+                    missingDetails.add(label + " (cần " + kgText + " kg — lô tại kho đã quá hạn sử dụng)");
+                } else if (hasHeld) {
+                    missingDetails.add(label + " (cần " + kgText + " kg — lô tại kho đang bị cách ly KCS)");
+                } else {
+                    missingDetails.add(label + " (cần " + kgText + " kg — kho này đã hết tồn)");
+                }
+                continue;
+            }
 
             BigDecimal toPrepare = remaining.min(availableHere);
             var productAllocs = fefo.allocate(stockViews, keys, toPrepare, today);
@@ -398,8 +436,17 @@ public class StockReservationService {
             }
         }
         if (lines.isEmpty()) {
+            if (!anyRemaining && firstConversionIssue == null) {
+                throw new ConflictException("Đơn hàng này đã được giữ hoặc xuất đủ số lượng.");
+            }
             if (firstConversionIssue != null) {
                 throw new ConflictException(firstConversionIssue);
+            }
+            if (!missingDetails.isEmpty()) {
+                throw new ConflictException(
+                        "Không thể chuẩn bị tại kho này: "
+                                + String.join("; ", missingDetails)
+                                + ". Hãy nhập thêm lô mới hoặc chuyển sang kho khác có tồn.");
             }
             throw new ConflictException(
                     "Kho này chưa có tồn khả dụng cho các sản phẩm còn thiếu của đơn hàng.");
