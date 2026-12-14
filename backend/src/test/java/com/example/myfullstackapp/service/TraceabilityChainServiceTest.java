@@ -184,7 +184,37 @@ class TraceabilityChainServiceTest {
         assertEquals("SHIP-CX-2026-67", response.shipments().getFirst().shipmentCode());
         assertEquals(1, response.shipments().getFirst().trackingEvents().size());
         assertEquals(receipt.getReceivedAt(), response.delivery().receivedAt());
+        assertEquals("DISPATCH", response.timeline().get(1).stage());
         assertEquals("DELIVERED", response.timeline().getLast().stage());
+    }
+
+    @Test
+    void labelsInterWarehouseShipmentAsTransferInTimeline() {
+        var whA = java.util.UUID.randomUUID();
+        var whB = java.util.UUID.randomUUID();
+        Shipment transfer = Shipment.builder()
+                .id(30L)
+                .shipmentCode("SHIP-TRF-1")
+                .lotCode("LOT-TRF")
+                .originWarehouseId(whA)
+                .destinationWarehouseId(whB)
+                .origin("Kho Đà Lạt")
+                .destination("Kho TP.HCM")
+                .status("IN_TRANSIT")
+                .dispatchTime(Instant.parse("2026-12-10T03:00:00Z"))
+                .build();
+        when(lots.findByCodeIgnoreCase("LOT-TRF")).thenReturn(Optional.empty());
+        when(legacy.findByBatchCodeIgnoreCase("LOT-TRF")).thenReturn(Optional.empty());
+        when(ledger.warehouseStops("LOT-TRF")).thenReturn(List.of());
+        when(ledger.dispatches("LOT-TRF")).thenReturn(List.of());
+        when(shipments.findByLotCodeIgnoreCaseOrderByCreatedAtAsc("LOT-TRF")).thenReturn(List.of(transfer));
+        when(tracking.findByShipmentIdInOrderByEventTimeAsc(List.of(30L))).thenReturn(List.of());
+        when(receipts.findByShipmentIdIn(List.of(30L))).thenReturn(List.of());
+
+        TraceabilityChainResponse response = service.traceByBatchCode("LOT-TRF");
+
+        assertEquals("TRANSFER", response.timeline().getFirst().stage());
+        assertEquals("Kho Đà Lạt → Kho TP.HCM", response.timeline().getFirst().location());
     }
 
     @Test

@@ -23,6 +23,7 @@ import {
   PackageCheck,
   Printer,
   QrCode,
+  RefreshCw,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -165,6 +166,16 @@ const STAGE_META: Record<
     label: "Xuất kho",
     dotClass: "bg-sky-600",
     badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
+  },
+  DISPATCH: {
+    label: "Khởi hành",
+    dotClass: "bg-sky-600",
+    badgeClass: "bg-sky-50 text-sky-800 border-sky-200",
+  },
+  TRANSFER: {
+    label: "Chuyển kho",
+    dotClass: "bg-cyan-600",
+    badgeClass: "bg-cyan-50 text-cyan-800 border-cyan-200",
   },
   SHIPPING: {
     label: "Vận chuyển",
@@ -310,6 +321,9 @@ function TracePage() {
   const records = useQuery({
     queryKey: ["trace-records"],
     queryFn: catalogService.getAllTraceability,
+    retry: 2,
+    refetchInterval: 20_000,
+    refetchIntervalInBackground: false,
   });
 
   const productsQuery = useQuery({
@@ -334,13 +348,15 @@ function TracePage() {
         seen.add(key);
         return true;
       })
-      .slice(0, 12);
+      .slice(0, 6);
   }, [records.data, isOperator]);
 
   const query = useQuery({
     queryKey: ["public-chain", code],
     enabled: !!code,
     retry: false,
+    refetchInterval: 8_000,
+    refetchIntervalInBackground: false,
     queryFn: async ({ signal }) =>
       (
         await api.get<Chain>(
@@ -365,6 +381,8 @@ function TracePage() {
     enabled: !!data,
     queryFn: () => farmerService.getLogs({ batchCode: data!.batchCode }),
     retry: false,
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
   });
 
   const tab = params.get("tab");
@@ -530,59 +548,45 @@ function TracePage() {
             </span>
           </div>
 
-          {visibleSuggestions.length > 0 && (
-            <div className="space-y-2 border-t border-border/60 pt-3.5">
-              <p className="text-xs font-semibold text-muted-foreground">
-                Lô gợi ý tra cứu nhanh
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {visibleSuggestions.map((r) => {
-                  const active =
-                    code.toLowerCase() === r.batchCode.toLowerCase();
-                  const thumb = findMatchingProduct(
-                    productsQuery.data,
-                    r.batchCode,
-                    r.productName
-                  )?.image;
-                  return (
-                    <button
-                      type="button"
-                      key={r.batchCode}
-                      onClick={() => lookup(r.batchCode)}
-                      className={
-                        "inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs transition-all " +
-                        (active
-                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                          : "border-border bg-surface/80 text-foreground hover:border-emerald-300 hover:bg-emerald-50")
-                      }
-                    >
-                      {thumb && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={thumb}
-                          alt={r.productName || r.batchCode}
-                          className="size-6 shrink-0 rounded-md object-cover bg-white"
-                        />
-                      )}
-                      <span className="font-bold tracking-wide tabular-nums">
-                        {r.batchCode}
-                      </span>
-                      {r.productName && (
-                        <span
-                          className={
-                            "max-w-[140px] truncate font-normal " +
-                            (active
-                              ? "text-emerald-100"
-                              : "text-muted-foreground")
-                          }
-                        >
-                          · {r.productName}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+          {Boolean(code) && visibleSuggestions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+              <span className="text-xs font-medium text-muted-foreground">
+                Đổi nhanh lô:
+              </span>
+              {visibleSuggestions.slice(0, 5).map((r) => {
+                const active =
+                  code.toLowerCase() === r.batchCode.toLowerCase();
+                const thumb = findMatchingProduct(
+                  productsQuery.data,
+                  r.batchCode,
+                  r.productName
+                )?.image;
+                return (
+                  <button
+                    type="button"
+                    key={r.batchCode}
+                    onClick={() => lookup(r.batchCode)}
+                    className={
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-all " +
+                      (active
+                        ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                        : "border-border bg-surface/80 text-foreground hover:border-emerald-300 hover:bg-emerald-50")
+                    }
+                  >
+                    {thumb && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={thumb}
+                        alt={r.productName || r.batchCode}
+                        className="size-5 shrink-0 rounded object-cover bg-white"
+                      />
+                    )}
+                    <span className="font-semibold tracking-wide tabular-nums">
+                      {r.batchCode}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -635,7 +639,7 @@ function TracePage() {
         {/* Empty Initial State: Visual Product Batch Showcase + 3-Step Guide */}
         {!code && !invalid && (
           <div className="space-y-5">
-            {visibleSuggestions.length > 0 && (
+            {visibleSuggestions.length > 0 ? (
               <section className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base font-semibold text-foreground">
@@ -705,42 +709,42 @@ function TracePage() {
                   })}
                 </div>
               </section>
+            ) : (
+              <section className="bento-card grid gap-4 p-5 text-center sm:grid-cols-3 sm:text-left">
+                <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                  <Sprout className="text-primary" size={20} />
+                  <h2 className="text-sm font-semibold text-foreground">
+                    1. Nguồn gốc &amp; Canh tác
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Hiển thị nông trại sản xuất, chứng nhận VietGAP/GlobalGAP,
+                    ngày thu hoạch và nhật ký chăm sóc có minh chứng.
+                  </p>
+                </div>
+                <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                  <Thermometer className="text-teal-700" size={20} />
+                  <h2 className="text-sm font-semibold text-foreground">
+                    2. Bảo quản chuỗi lạnh
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {isOperator
+                      ? "Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ, độ ẩm kho trong suốt thời gian lưu lô."
+                      : "Xác thực nông sản được bảo quản đúng nhiệt độ tiêu chuẩn chuỗi lạnh để giữ độ tươi ngon và an toàn thực phẩm."}
+                  </p>
+                </div>
+                <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                  <Truck className="text-sky-700" size={20} />
+                  <h2 className="text-sm font-semibold text-foreground">
+                    3. Vận chuyển &amp; Giao nhận
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {isOperator
+                      ? "Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ hành trình và thời điểm giao hàng."
+                      : "Theo dõi hành trình xe lạnh giao hàng và xác nhận điểm bán tiếp nhận lô nông sản."}
+                  </p>
+                </div>
+              </section>
             )}
-
-            <section className="bento-card grid gap-4 p-5 text-center sm:grid-cols-3 sm:text-left">
-              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-                <Sprout className="text-primary" size={20} />
-                <h2 className="text-sm font-semibold text-foreground">
-                  1. Nguồn gốc &amp; Canh tác
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  Hiển thị nông trại sản xuất, chứng nhận VietGAP/GlobalGAP,
-                  ngày thu hoạch và nhật ký chăm sóc có minh chứng.
-                </p>
-              </div>
-              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-                <Thermometer className="text-teal-700" size={20} />
-                <h2 className="text-sm font-semibold text-foreground">
-                  2. Bảo quản chuỗi lạnh
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {isOperator
-                    ? "Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ, độ ẩm kho trong suốt thời gian lưu lô."
-                    : "Xác thực nông sản được bảo quản đúng nhiệt độ tiêu chuẩn chuỗi lạnh để giữ độ tươi ngon và an toàn thực phẩm."}
-                </p>
-              </div>
-              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-                <Truck className="text-sky-700" size={20} />
-                <h2 className="text-sm font-semibold text-foreground">
-                  3. Vận chuyển &amp; Giao nhận
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {isOperator
-                    ? "Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ hành trình và thời điểm giao hàng."
-                    : "Theo dõi hành trình xe lạnh giao hàng và xác nhận điểm bán tiếp nhận lô nông sản."}
-                </p>
-              </div>
-            </section>
           </div>
         )}
 
@@ -816,6 +820,23 @@ function TracePage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      query.refetch();
+                      logs.refetch();
+                    }}
+                    title="Tự động đồng bộ mỗi 8 giây hoặc bấm để làm mới ngay"
+                    className="rounded-xl border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  >
+                    <RefreshCw
+                      size={13}
+                      className={query.isFetching ? "animate-spin" : ""}
+                    />
+                    <span>Đồng bộ trực tiếp</span>
+                  </Button>
                   {!isOperator && matchedProduct && (
                     <Link
                       href={`/products?detail=${encodeURIComponent(matchedProduct.id)}`}
@@ -1359,10 +1380,15 @@ function TracePage() {
                           ? "Khởi hành"
                           : baseMeta.label;
                       const formattedDescription =
-                        !isOperator && e.stage === "WAREHOUSE_OUT"
-                          ? hasWarehouse
-                            ? "Đã xuất kho lạnh và bàn giao đội xe vận chuyển."
-                            : "Đã bàn giao đội xe lạnh vận chuyển."
+                        !isOperator &&
+                        (e.stage === "WAREHOUSE_OUT" ||
+                          e.stage === "DISPATCH" ||
+                          e.stage === "TRANSFER")
+                          ? e.stage === "TRANSFER"
+                            ? "Đang luân chuyển giữa các kho lạnh AgriTrace."
+                            : e.stage === "WAREHOUSE_OUT" && hasWarehouse
+                              ? "Đã xuất kho lạnh và bàn giao đội xe vận chuyển."
+                              : "Đã bàn giao đội xe lạnh tiếp nhận vận chuyển."
                           : e.stage === "SHIPPING" && e.description
                             ? SHIPMENT_STATUS_META[e.description]?.label ??
                               e.description
