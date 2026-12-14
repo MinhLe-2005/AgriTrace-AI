@@ -104,11 +104,26 @@ export default function DistributorSettingsPage() {
           </form>
         </section>
       </div>
-      <style jsx>{`.field { width: 100%; height: 2.5rem; border: 1px solid #e5e7eb; border-radius: .75rem; padding: 0 .75rem 0 2.25rem; font-size: .75rem; outline: none; background: #fff; } .field:focus { border-color: #d97706; box-shadow: 0 0 0 4px rgba(217, 119, 6, .1); } .field:disabled { background: #f9fafb; color: #6b7280; }`}</style>
     </div>
   );
 }
 
 function Input({ label, icon: Icon, value, onChange, placeholder, type = "text", disabled, autoComplete }: { label: string; icon: typeof UserRound; value: string; onChange: (value: string) => void; placeholder?: string; type?: string; disabled?: boolean; autoComplete?: string }) {
-  return <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">{label}</span><span className="relative block"><Icon size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} disabled={disabled} autoComplete={autoComplete} className="field" /></span></label>;
+  return (
+    <label className="block space-y-1">
+      <span className="block text-[11px] font-bold text-gray-600">{label}</span>
+      <span className="relative block">
+        <Icon size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+        <input
+          type={type}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          disabled={disabled}
+          autoComplete={autoComplete}
+          className="w-full h-10 rounded-xl border border-gray-200 bg-white pl-9 pr-3 text-xs text-gray-900 outline-none focus:border-amber-600 focus:ring-4 focus:ring-amber-600/10 disabled:bg-gray-50 disabled:text-gray-500"
+        />
+      </span>
+    </label>
+  );
 }

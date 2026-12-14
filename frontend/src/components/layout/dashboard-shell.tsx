@@ -445,10 +445,6 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               <Menu size={20} />
             </button>
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#16261E] text-amber-300 font-mono text-[10px] font-bold uppercase tracking-wider shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                LIVE OPS
-              </span>
               <h2 className="font-serif text-sm sm:text-lg font-bold text-[#16261E] truncate">
                 {primaryRole === "FARMER"
                   ? "Trung Tâm Quản Lý Nông Trại & Nhật Ký Mùa Vụ"
