@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { getApiErrorMessage } from "@/lib/api";
 import { warehouseService } from "@/services/warehouse.service";
 import { ORDER_STATUS_LABELS } from "./warehouse-utils";
-import type { EligibleWarehouseOrder, PendingWarehouseOrder } from "@/types/warehouse";
+import type { Allocation, EligibleWarehouseOrder, PendingWarehouseOrder } from "@/types/warehouse";
 
 interface ReservationProps {
   warehouseId: string;
@@ -206,6 +206,7 @@ export function WarehouseOrderReservation({
       {matched && order.data && !order.isFetching && !order.error && (
         <OrderLines
           key={order.data.id}
+          warehouseId={warehouseId}
           order={order.data}
           busy={busy}
           reserve={reserve}
@@ -220,12 +221,14 @@ export function WarehouseOrderReservation({
 }
 
 function OrderLines({
+  warehouseId,
   order,
   busy,
   reserve,
   onSuccess,
   onFailure,
 }: {
+  warehouseId: string;
   order: EligibleWarehouseOrder;
   busy: boolean;
   reserve: ReservationProps["reserve"];
@@ -240,6 +243,23 @@ function OrderLines({
   const [kgInput, setKgInput] = useState<string>(() =>
     maxKg > 0 ? String(maxKg) : ""
   );
+  const [previewRequest, setPreviewRequest] = useState<{
+    productId: string;
+    quantityKg: number;
+  } | null>(null);
+  const requestedKg = Number(kgInput);
+  const canPreview = !!selected && Number.isFinite(requestedKg)
+    && requestedKg > 0 && requestedKg <= maxKg;
+  const currentPreview = previewRequest?.productId === selected?.productId
+    && previewRequest?.quantityKg === requestedKg;
+  const fefoPreview = useQuery<Allocation[]>({
+    queryKey: ["warehouse", warehouseId, "fefo-preview", previewRequest?.productId, previewRequest?.quantityKg],
+    queryFn: () => previewRequest
+      ? warehouseService.fefo(warehouseId, previewRequest.productId, previewRequest.quantityKg)
+      : Promise.resolve([]),
+    enabled: previewRequest != null,
+    retry: false,
+  });
 
   function handleSelectProduct(nextProduct: string) {
     setProduct(nextProduct);
@@ -365,7 +385,65 @@ function OrderLines({
               Kho tự động chọn lô gần hạn dùng nhất và chuyển đơn sang trạng thái{" "}
               <strong className="text-[#166534]">Đang chuẩn bị hàng</strong>.
             </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="mt-2 h-8 text-xs"
+              disabled={busy || !canPreview}
+              onClick={() => selected && setPreviewRequest({
+                productId: selected.productId,
+                quantityKg: requestedKg,
+              })}
+            >
+              Xem lô theo FEFO
+            </Button>
           </div>
+
+          {currentPreview && fefoPreview.isFetching && (
+            <p role="status" className="rounded-lg bg-[#FBF9F5] p-2.5 text-xs text-[#576B60]">
+              Đang tìm lô còn hàng theo hạn dùng…
+            </p>
+          )}
+          {currentPreview && fefoPreview.error && (
+            <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+              {getApiErrorMessage(fefoPreview.error)}
+            </p>
+          )}
+          {currentPreview && fefoPreview.data && !fefoPreview.isFetching && !fefoPreview.error && (
+            <div className="overflow-hidden rounded-xl border border-[#D8E6D9]">
+              <div className="bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+                Lô đề xuất · hạn dùng gần nhất trước
+              </div>
+              {fefoPreview.data.length ? (
+                <div className="divide-y divide-[#EFECE4]">
+                  {[...fefoPreview.data]
+                    .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))
+                    .map((allocation) => (
+                      <div key={allocation.balanceId} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                        <div>
+                          <p className="font-mono font-semibold text-[#16261E]">{allocation.lotCode}</p>
+                          <p className="text-[11px] text-[#576B60]">HSD {allocation.expiryDate}</p>
+                        </div>
+                        <span className="shrink-0 font-mono font-semibold tabular-nums text-[#166534]">
+                          {allocation.quantityKg.toLocaleString("vi-VN")} kg
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                <p className="px-3 py-2 text-xs text-amber-800">Kho chưa có lô khả dụng cho số lượng này.</p>
+              )}
+              <p className="border-t border-[#EFECE4] px-3 py-2 text-[10px] text-[#576B60]">
+                Khi xác nhận, hệ thống kiểm tra tồn và áp dụng FEFO lại.
+              </p>
+            </div>
+          )}
+          {previewRequest && !currentPreview && (
+            <p className="text-[11px] text-[#8A5A16]">
+              Sản phẩm hoặc số lượng đã đổi; bấm “Xem lô theo FEFO” để cập nhật gợi ý.
+            </p>
+          )}
 
           <Button
             type="submit"
