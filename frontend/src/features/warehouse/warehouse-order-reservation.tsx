@@ -18,7 +18,8 @@ interface ReservationProps {
   initialOrderCode?: string;
   busy: boolean;
   close: () => void;
-  onQuickInbound?: () => void;
+  onQuickInbound?: (productName?: string) => void;
+  prepareAll?: (orderId: number, orderCode: string) => Promise<boolean>;
   reserve: (
     orderId: number,
     product: string,
@@ -34,6 +35,7 @@ export function WarehouseOrderReservation({
   busy,
   close,
   onQuickInbound,
+  prepareAll,
   reserve,
 }: ReservationProps) {
   const [reference, setReference] = useState(initialOrderCode);
@@ -227,6 +229,7 @@ export function WarehouseOrderReservation({
           order={order.data}
           busy={busy}
           reserve={reserve}
+          prepareAll={prepareAll}
           onQuickInbound={onQuickInbound}
           onSuccess={close}
           onFailure={() => {
@@ -243,6 +246,7 @@ function OrderLines({
   order,
   busy,
   reserve,
+  prepareAll,
   onQuickInbound,
   onSuccess,
   onFailure,
@@ -251,7 +255,8 @@ function OrderLines({
   order: EligibleWarehouseOrder;
   busy: boolean;
   reserve: ReservationProps["reserve"];
-  onQuickInbound?: () => void;
+  prepareAll?: ReservationProps["prepareAll"];
+  onQuickInbound?: (productName?: string) => void;
   onSuccess: () => void;
   onFailure: () => void;
 }) {
@@ -488,7 +493,7 @@ function OrderLines({
                   size="sm"
                   variant="secondary"
                   className="h-7 gap-1 border-rose-200 bg-white px-2.5 text-[11px] text-rose-800 hover:bg-rose-100"
-                  onClick={onQuickInbound}
+                  onClick={() => onQuickInbound(selected.productName || selected.productId)}
                 >
                   <Plus size={12} />
                   Nhập thêm hàng vào kho
@@ -526,7 +531,7 @@ function OrderLines({
                       size="sm"
                       variant="secondary"
                       className="h-7 gap-1 px-2.5 text-[11px]"
-                      onClick={onQuickInbound}
+                      onClick={() => onQuickInbound(selected.productName || selected.productId)}
                     >
                       <Plus size={12} />
                       Nhập thêm hàng vào kho
@@ -545,14 +550,37 @@ function OrderLines({
             </p>
           )}
 
-          <Button
-            type="submit"
-            loading={busy}
-            className="w-full bg-[#166534] text-white hover:bg-[#14532D]"
-          >
-            <PackageCheck size={15} aria-hidden="true" />
-            Bắt đầu chuẩn bị hàng
-          </Button>
+          <div className="flex flex-col gap-2">
+            {prepareAll && lines.length > 1 && (
+              <Button
+                type="button"
+                disabled={busy}
+                className="w-full bg-[#166534] text-white hover:bg-[#14532D]"
+                onClick={async () => {
+                  if (await prepareAll(order.id, order.orderCode)) onSuccess();
+                  else onFailure();
+                }}
+              >
+                <PackageCheck size={15} aria-hidden="true" />
+                Chuẩn bị đủ toàn bộ đơn ({lines.length} món)
+              </Button>
+            )}
+            <Button
+              type="submit"
+              loading={busy}
+              variant={prepareAll && lines.length > 1 ? "secondary" : "primary"}
+              className={
+                prepareAll && lines.length > 1
+                  ? "w-full"
+                  : "w-full bg-[#166534] text-white hover:bg-[#14532D]"
+              }
+            >
+              <PackageCheck size={15} aria-hidden="true" />
+              {lines.length > 1
+                ? `Chỉ chuẩn bị riêng "${selected.productName || selected.productId}"`
+                : "Bắt đầu chuẩn bị hàng"}
+            </Button>
+          </div>
         </>
       ) : (
         <p

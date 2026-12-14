@@ -169,6 +169,7 @@ export function WarehouseManager() {
   } | null>(null);
   const [preselectedTargetWarehouseId, setPreselectedTargetWarehouseId] =
     useState("");
+  const [preselectedLotSearch, setPreselectedLotSearch] = useState("");
   const [editingDocument, setEditingDocument] =
     useState<WarehouseDocument | null>(null);
   const [inboundCompletedDoc, setInboundCompletedDoc] =
@@ -664,11 +665,13 @@ export function WarehouseManager() {
   function openNewDocument(
     docType: DocumentType,
     line: { lotId: string; locationId: string } | null = null,
-    targetWarehouseId = ""
+    targetWarehouseId = "",
+    lotSearch = ""
   ) {
     setEditingDocument(null);
     setPreselectedLine(line);
     setPreselectedTargetWarehouseId(targetWarehouseId);
+    setPreselectedLotSearch(lotSearch);
     setDocumentType(docType);
   }
   const capacityFields = (w?: Warehouse | StorageLocation): Field[] => [
@@ -2171,11 +2174,17 @@ export function WarehouseManager() {
             setReserving(false);
             setReservingOrderCode("");
           }}
-          onQuickInbound={() => {
+          onQuickInbound={(productName) => {
             setReserving(false);
             setReservingOrderCode("");
-            openNewDocument("INBOUND");
+            openNewDocument("INBOUND", null, "", productName ?? "");
           }}
+          prepareAll={(orderId, orderCode) =>
+            run(
+              () => service.prepareOrder(id, orderId),
+              `Đơn #${orderCode} đã chuẩn bị đủ các món có tồn tại kho.`
+            )
+          }
           reserve={(orderId, product, kg, ttl) =>
             run(() => service.reserve(id, orderId, product, kg, ttl), "Đã chuyển đơn sang trạng thái Đang chuẩn bị hàng.")
           }
@@ -2272,7 +2281,8 @@ export function WarehouseManager() {
               : "") +
             (preselectedTargetWarehouseId
               ? ":" + preselectedTargetWarehouseId
-              : "")
+              : "") +
+            (preselectedLotSearch ? ":q:" + preselectedLotSearch : "")
           }
           warehouseId={id}
           type={documentType}
@@ -2282,12 +2292,14 @@ export function WarehouseManager() {
           busy={busy}
           initialLine={preselectedLine}
           initialTargetWarehouseId={preselectedTargetWarehouseId || undefined}
+          initialLotSearch={preselectedLotSearch || undefined}
           editingDocument={editingDocument}
           run={run}
           close={() => {
             setDocumentType(null);
             setPreselectedLine(null);
             setPreselectedTargetWarehouseId("");
+            setPreselectedLotSearch("");
             setEditingDocument(null);
           }}
           onOrderOutbound={() => {
@@ -2774,6 +2786,44 @@ export function WarehouseManager() {
                 </tbody>
               </table>
             </div>
+
+            {inboundCompletedDoc.status === "CONFIRMED" && (() => {
+              const readyOrders = (pendingOrders.data ?? []).filter(
+                (o) =>
+                  o.preparationStatus === "NOT_PREPARED" &&
+                  o.stockAvailabilityHere !== "NONE" &&
+                  (o.status || "").toUpperCase() !== "SHIPPING"
+              );
+              if (readyOrders.length === 0) return null;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
+                  <div>
+                    <p className="font-bold">
+                      Đã có hàng sẵn sàng cho {readyOrders.length} đơn đang chờ tại kho này!
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-sky-900">
+                      {readyOrders
+                        .slice(0, 3)
+                        .map((o) => `#${o.orderCode}`)
+                        .join(", ")}
+                      {readyOrders.length > 3 ? ` và +${readyOrders.length - 3} đơn khác` : ""}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 bg-sky-700 px-3 text-xs text-white hover:bg-sky-800"
+                    onClick={() => {
+                      setInboundCompletedDoc(null);
+                      setTab("Chứng từ & FEFO");
+                      setDocView("fefo");
+                    }}
+                  >
+                    Chuẩn bị đơn ngay →
+                  </Button>
+                </div>
+              );
+            })()}
 
             {inboundCompletedDoc.status === "CONFIRMED" &&
               inboundCompletedDoc.lines.length > 0 &&

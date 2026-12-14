@@ -46,6 +46,7 @@ interface Props {
   busy: boolean;
   initialLine?: { lotId: string; locationId: string } | null;
   initialTargetWarehouseId?: string;
+  initialLotSearch?: string;
   editingDocument?: WarehouseDocument | null;
   run: (action: () => Promise<unknown>, message?: string) => Promise<boolean>;
   close: () => void;
@@ -85,6 +86,7 @@ export function WarehouseDocumentEditor({
   busy,
   initialLine,
   initialTargetWarehouseId,
+  initialLotSearch = "",
   editingDocument,
   run,
   close,
@@ -118,7 +120,7 @@ export function WarehouseDocumentEditor({
   const [shipmentCode, setShipmentCode] = useState(
     editingDocument?.shipmentCode ?? ""
   );
-  const [lotSearch, setLotSearch] = useState("");
+  const [lotSearch, setLotSearch] = useState(initialLotSearch);
   const [formError, setFormError] = useState<string | null>(null);
   const [fefoSuggestion, setFefoSuggestion] = useState<Allocation[] | null>(
     null
