@@ -49,6 +49,14 @@ public interface WarehouseDocumentRepository extends JpaRepository<WarehouseDocu
     List<WarehouseDocument> findByReservationIdAndStatus(
             UUID reservationId, WarehouseDocument.Status status);
 
+    List<WarehouseDocument> findByReservationIdAndTypeAndHandoverShipmentIsNull(
+            UUID reservationId, WarehouseDocument.Type type);
+
+    List<WarehouseDocument> findByHandoverShipmentId(Long shipmentId);
+
+    Optional<WarehouseDocument> findFirstByHandoverShipmentIdAndTypeAndStatusNot(
+            Long shipmentId, WarehouseDocument.Type type, WarehouseDocument.Status status);
+
     boolean existsByHandoverShipmentIdAndTypeAndStatusNot(
             Long shipmentId, WarehouseDocument.Type type, WarehouseDocument.Status status);
 

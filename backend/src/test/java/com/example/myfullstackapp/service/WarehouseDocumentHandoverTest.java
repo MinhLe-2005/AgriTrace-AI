@@ -181,4 +181,39 @@ class WarehouseDocumentHandoverTest {
         verify(inventory).checkLocationCapacity(warehouseId, rackB, new java.math.BigDecimal("2000"));
         verify(inventory, never()).checkCapacity(any(), any(), any());
     }
+
+    @Test
+    void handoverWithoutExplicitCodePicksWarehouseMatchingShipmentInSplitOrder() {
+        UUID warehouseB = UUID.randomUUID();
+        UUID warehouseA = UUID.randomUUID();
+        UUID docId = UUID.randomUUID();
+        UUID resId = UUID.randomUUID();
+        WarehouseDocument doc = new WarehouseDocument();
+        doc.setId(docId);
+        doc.setWarehouseId(warehouseB);
+        doc.setReservationId(resId);
+        doc.setType(Type.OUTBOUND);
+        doc.setStatus(Status.CONFIRMED);
+        doc.setCreatedBy("staff");
+
+        var reservation = new com.example.myfullstackapp.entity.StockReservation();
+        reservation.setOrderId(20L);
+        var order = com.example.myfullstackapp.entity.Order.builder()
+                .id(20L).orderCode("ORD-SPLIT-2").shipmentCode("SHIP-A").status("SHIPPING").build();
+        Shipment shipA = Shipment.builder()
+                .id(1L).shipmentCode("SHIP-A").originWarehouseId(warehouseA).orderCodes("ORD-SPLIT-2").status("IN_TRANSIT").build();
+        Shipment shipB = Shipment.builder()
+                .id(2L).shipmentCode("SHIP-B").originWarehouseId(warehouseB).orderCodes("ORD-SPLIT-2").status("PREPARING").build();
+
+        when(documents.findScopedForUpdate(docId, warehouseB)).thenReturn(Optional.of(doc));
+        when(reservations.get(warehouseB, resId)).thenReturn(reservation);
+        when(orders.findById(20L)).thenReturn(Optional.of(order));
+        when(shipments.findActiveShipmentsForOrderCode("ORD-SPLIT-2")).thenReturn(java.util.List.of(shipA, shipB));
+        when(shipments.findByCodeForUpdate("SHIP-B")).thenReturn(Optional.of(shipB));
+        when(documents.saveAndFlush(any(WarehouseDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var view = service.handover(warehouseB, docId, new HandoverInput("BB-SPLIT-B", null), "staff");
+        assertEquals("SHIP-B", view.shipmentCode());
+        assertEquals(Status.HANDED_OVER, view.status());
+    }
 }

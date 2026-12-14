@@ -42,5 +42,7 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
 
     List<StockMovement> findByDocumentIdAndType(UUID documentId, String type);
 
+    boolean existsByLotId(String lotId);
+
     List<StockMovement> findTop50ByLotIdInOrderByOccurredAtDesc(Collection<String> lotIds);
 }

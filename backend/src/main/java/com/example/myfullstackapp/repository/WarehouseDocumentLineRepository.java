@@ -25,5 +25,7 @@ public interface WarehouseDocumentLineRepository extends JpaRepository<Warehouse
             """)
     List<WarehouseDocumentLine> findWithDocumentByShipmentItemIds(
             @Param("shipmentItemIds") Collection<Long> shipmentItemIds);
+
+    boolean existsByLotId(String lotId);
 }
 

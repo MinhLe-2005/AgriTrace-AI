@@ -87,6 +87,18 @@ public class FarmerController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.repository.WarehouseRepository warehouseRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.StockBalanceRepository stockBalanceRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.StockMovementRepository stockMovementRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.WarehouseDocumentLineRepository warehouseDocumentLineRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.ShipmentRepository shipmentRepository;
+
     @PostMapping(value = "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<FarmerMediaStorageService.StoredMediaResult>> uploadProofImage(
             @RequestParam("file") MultipartFile file,
@@ -745,7 +757,18 @@ public class FarmerController {
             req.setProductId(product.get().getId());
             req.setProduct(product.get().getName());
         } else {
-            req.setProductId(null);
+            String targetName = req.getProduct().trim();
+            var ownerMatches = products.findByOwnerIdIgnoreCaseAndActiveTrue(req.getOwnerId()).stream()
+                    .filter(p -> p.getName() != null && p.getName().trim().equalsIgnoreCase(targetName))
+                    .filter(p -> req.getFarmCode() == null || p.getFarmCode() == null
+                            || p.getFarmCode().isBlank() || p.getFarmCode().equalsIgnoreCase(req.getFarmCode()))
+                    .toList();
+            if (ownerMatches.size() == 1) {
+                req.setProductId(ownerMatches.getFirst().getId());
+                req.setProduct(ownerMatches.getFirst().getName());
+            } else {
+                req.setProductId(null);
+            }
         }
         req.setTransportStatus("Chưa vận chuyển");
         if (req.getTransportDestination() != null) {
@@ -905,6 +928,26 @@ public class FarmerController {
                     .body(ApiResponse.error("Bạn không có quyền xóa lô thu hoạch của chủ vườn khác!"));
         }
         String normalizedCode = code.trim();
+        String lotIdStr = existing.getId() != null ? Long.toString(existing.getId()) : null;
+        if ("Đã duyệt xuất kho".equalsIgnoreCase(existing.getStatus())
+                || isWarehouseReceiptStatus(existing.getTransportStatus())
+                || "Đang vận chuyển".equalsIgnoreCase(existing.getTransportStatus())
+                || (existing.getReceivedGoodKg() != null && existing.getReceivedGoodKg() > 0)
+                || (existing.getDamagedKg() != null && existing.getDamagedKg() > 0)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Không thể xóa lô đã duyệt xuất kho, đang vận chuyển hoặc đã nhập kho."));
+        }
+        if (lotIdStr != null && ((stockBalanceRepository != null
+                && !stockBalanceRepository.findByLotIdInOrderByExpiryDateAscReceivedAtAsc(List.of(lotIdStr)).isEmpty())
+                || (stockMovementRepository != null && stockMovementRepository.existsByLotId(lotIdStr))
+                || (warehouseDocumentLineRepository != null && warehouseDocumentLineRepository.existsByLotId(lotIdStr)))) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Không thể xóa lô đã phát sinh chứng từ hoặc tồn kho."));
+        }
+        if (shipmentRepository != null && shipmentRepository.existsByLotCodeIgnoreCaseAndStatusNot(normalizedCode, "CANCELLED")) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(ApiResponse.error("Không thể xóa lô đang được gắn với chuyến vận chuyển."));
+        }
         harvestLotRepository.deleteByCodeIgnoreCase(normalizedCode);
         traceabilityRecordRepository.findByBatchCodeIgnoreCase(normalizedCode)
                 .ifPresent(traceabilityRecordRepository::delete);
@@ -1001,7 +1044,9 @@ public class FarmerController {
                 && (isWarehouseReceiptStatus(oldTransport)
                     || !Set.of("Chưa vận chuyển", "Đang vận chuyển").contains(requestedTransport)))
                 || (isWarehouseReceiptStatus(oldTransport) && req.getTransportDestination() != null
-                && !req.getTransportDestination().trim().equalsIgnoreCase(lot.getTransportDestination()))) {
+                && !req.getTransportDestination().trim().equalsIgnoreCase(lot.getTransportDestination()))
+                || (isWarehouseReceiptStatus(oldTransport) && req.getTargetWarehouseId() != null
+                && !req.getTargetWarehouseId().equals(lot.getTargetWarehouseId()))) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
                     .body(ApiResponse.error("Trạng thái và kho tiếp nhận được ghi từ phiếu nhập kho."));
         }
@@ -1015,8 +1060,25 @@ public class FarmerController {
         if (req.getTransportStatus() != null && !req.getTransportStatus().isBlank()) {
             lot.setTransportStatus(req.getTransportStatus().trim());
         }
-        if (req.getTransportDestination() != null) {
-            lot.setTransportDestination(req.getTransportDestination().trim());
+        if (req.getTargetWarehouseId() != null && warehouseRepository != null) {
+            var targetWh = warehouseRepository.findById(req.getTargetWarehouseId()).orElse(null);
+            if (targetWh == null || !targetWh.isActive()) {
+                return ResponseEntity.badRequest()
+                        .body(ApiResponse.error("Kho nhận hàng đích không tồn tại hoặc đã ngừng hoạt động."));
+            }
+            lot.setTargetWarehouseId(targetWh.getId());
+            lot.setTransportDestination(targetWh.getName());
+        } else if (req.getTransportDestination() != null) {
+            String destName = req.getTransportDestination().trim();
+            lot.setTransportDestination(destName);
+            if (destName.isBlank() || destName.toLowerCase(Locale.ROOT).contains("lưu tại kho bảo quản nông trại")) {
+                lot.setTargetWarehouseId(null);
+            } else if (warehouseRepository != null) {
+                var matchedWh = warehouseRepository.findAll().stream()
+                        .filter(w -> w.isActive() && w.getName() != null && w.getName().trim().equalsIgnoreCase(destName))
+                        .findFirst();
+                lot.setTargetWarehouseId(matchedWh.map(com.example.myfullstackapp.entity.Warehouse::getId).orElse(null));
+            }
         }
 
         HarvestLot saved = harvestLotRepository.save(lot);
@@ -1492,6 +1554,7 @@ public class FarmerController {
         private String statusColor;
         private String transportStatus;
         private String transportDestination;
+        private UUID targetWarehouseId;
         private String adminNote;
         private String actorRole;
     }

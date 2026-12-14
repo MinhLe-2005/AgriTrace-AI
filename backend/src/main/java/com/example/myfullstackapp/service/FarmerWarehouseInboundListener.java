@@ -117,7 +117,13 @@ public class FarmerWarehouseInboundListener {
                         lot.setDamagedKg(summary.totalDamagedKg().doubleValue());
                     }
                     if (hasReceiptDefect && summary.defectReason() != null && !summary.defectReason().isBlank()) {
-                        lot.setDefectNote(summary.defectReason().trim());
+                        String newReason = summary.defectReason().trim();
+                        String prevNote = lot.getDefectNote() == null ? "" : lot.getDefectNote().trim();
+                        if (prevNote.isBlank()) {
+                            lot.setDefectNote(truncateNote(newReason));
+                        } else if (!prevNote.toLowerCase(Locale.ROOT).contains(newReason.toLowerCase(Locale.ROOT))) {
+                            lot.setDefectNote(truncateNote(prevNote + " | " + newReason));
+                        }
                     }
                     if (hasReceiptDefect && summary.defectEvidenceUrl() != null && !summary.defectEvidenceUrl().isBlank()) {
                         lot.setDefectEvidenceUrl(summary.defectEvidenceUrl().trim());
@@ -314,6 +320,11 @@ public class FarmerWarehouseInboundListener {
         return value.stripTrailingZeros().toPlainString();
     }
 
+    private static String truncateNote(String value) {
+        if (value == null) return null;
+        return value.length() <= 500 ? value : value.substring(0, 497) + "...";
+    }
+
     private void appendInboundTimeline(
             HarvestLot lot,
             String warehouseName,
@@ -358,8 +369,11 @@ public class FarmerWarehouseInboundListener {
             String rackPart = summary.rackSummary() != null && !summary.rackSummary().isBlank()
                     ? " (" + summary.rackSummary() + ")"
                     : "";
-            String reasonPart = summary.defectReason() != null && !summary.defectReason().isBlank()
-                    ? " Lý do: " + summary.defectReason() + "."
+            String combinedReason = (lot.getDefectNote() != null && !lot.getDefectNote().isBlank())
+                    ? lot.getDefectNote().trim()
+                    : summary.defectReason();
+            String reasonPart = combinedReason != null && !combinedReason.isBlank()
+                    ? " Lý do: " + combinedReason + "."
                     : "";
             entry.put(
                     "note",

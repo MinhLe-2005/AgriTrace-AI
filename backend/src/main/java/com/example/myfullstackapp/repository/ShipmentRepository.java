@@ -74,7 +74,17 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Long> {
     @Query(value = """
             select count(*) from agri_shipments s
             where coalesce(upper(s.status), '') <> 'CANCELLED'
-              and concat(',', coalesce(s.order_codes, ''), ',') like concat('%,', :orderCode, ',%')
+              and concat(',', replace(coalesce(s.order_codes, ''), ' ', ''), ',') like concat('%,', :orderCode, ',%')
             """, nativeQuery = true)
     int countActiveShipmentsForOrderCode(@Param("orderCode") String orderCode);
+
+    @Query(value = """
+            select * from agri_shipments s
+            where coalesce(upper(s.status), '') <> 'CANCELLED'
+              and concat(',', replace(coalesce(s.order_codes, ''), ' ', ''), ',') like concat('%,', :orderCode, ',%')
+            order by s.created_at asc, s.id asc
+            """, nativeQuery = true)
+    List<Shipment> findActiveShipmentsForOrderCode(@Param("orderCode") String orderCode);
+
+    boolean existsByLotCodeIgnoreCaseAndStatusNot(String lotCode, String status);
 }

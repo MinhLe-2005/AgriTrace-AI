@@ -1156,7 +1156,27 @@ public class WarehouseDocumentService {
             Long orderId = reservationService.get(document.getWarehouseId(), document.getReservationId()).getOrderId();
             order = orders.findById(orderId)
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn của phiếu xuất."));
-            if (code.isEmpty() && order.getShipmentCode() != null) code = order.getShipmentCode().trim();
+            if (code.isEmpty()) {
+                List<Shipment> active = shipments.findActiveShipmentsForOrderCode(order.getOrderCode());
+                if (active != null && !active.isEmpty()) {
+                    List<Shipment> matchedOrigin = active.stream()
+                            .filter(s -> s.getOriginWarehouseId() == null
+                                    || document.getWarehouseId().equals(s.getOriginWarehouseId()))
+                            .toList();
+                    if (matchedOrigin.size() == 1) {
+                        code = matchedOrigin.getFirst().getShipmentCode();
+                    }
+                }
+                if (code.isEmpty() && order.getShipmentCode() != null && !order.getShipmentCode().isBlank()) {
+                    String candidate = order.getShipmentCode().trim();
+                    Shipment candidateShipment = shipments.findByShipmentCodeIgnoreCase(candidate).orElse(null);
+                    if (candidateShipment == null
+                            || candidateShipment.getOriginWarehouseId() == null
+                            || document.getWarehouseId().equals(candidateShipment.getOriginWarehouseId())) {
+                        code = candidate;
+                    }
+                }
+            }
         }
         if (code.isEmpty()) return null;
         Shipment shipment = requireShipment(code);
@@ -1216,7 +1236,7 @@ public class WarehouseDocumentService {
             if (line == null)
                 throw new ConflictException("Chứng từ xuất thiếu lô " + item.getLotCode() + " của ShipmentItem " + item.getId());
             var lot = lots.get(line.getLotId());
-            if (!sameProduct(item.getProductId(), lot.productId()))
+            if (!sameProduct(item, lot.productId()))
                 throw new ConflictException("Lô " + lot.lotCode() + " không thuộc sản phẩm của OrderItem.");
             if (line.getQuantityKg().compareTo(item.getPlannedQuantity()) != 0)
                 throw new ConflictException("Số lượng dòng xuất phải khớp chính xác số đã phân bổ cho ShipmentItem " + item.getId());
@@ -1225,6 +1245,19 @@ public class WarehouseDocumentService {
         }
         if (!linesByLot.isEmpty())
             throw new ConflictException("Phiếu xuất có lô không thuộc ShipmentItem của chuyến.");
+    }
+
+    private boolean sameProduct(ShipmentItem item, String lotProductId) {
+        if (item == null) return false;
+        if (sameProduct(item.getProductId(), lotProductId)) return true;
+        if (lotProductId == null || lotProductId.isBlank() || item.getOrderItem() == null) return false;
+        String lot = lotProductId.trim();
+        if (lot.regionMatches(true, 0, "SKU:", 0, 4)) return false;
+        OrderItem oi = item.getOrderItem();
+        if (oi.getLegacyStockName() != null && lot.equalsIgnoreCase(oi.getLegacyStockName().trim())) {
+            return true;
+        }
+        return oi.getName() != null && lot.equalsIgnoreCase(oi.getName().trim());
     }
 
     private boolean sameProduct(String itemProductId, String lotProductId) {

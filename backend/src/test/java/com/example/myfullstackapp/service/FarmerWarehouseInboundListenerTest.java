@@ -216,4 +216,45 @@ class FarmerWarehouseInboundListenerTest {
                         eq("image/png"),
                         eq(mediaUrl));
     }
+
+    @Test
+    void preservesDefectNotesAcrossMultipleDamagedReceipts() {
+        HarvestLotRepository lots = mock(HarvestLotRepository.class);
+        TraceabilityRecordRepository traces = mock(TraceabilityRecordRepository.class);
+        FarmerBatchEventStream stream = mock(FarmerBatchEventStream.class);
+
+        HarvestLot lot = HarvestLot.builder()
+                .id(404L)
+                .code("DL-MULTI-100")
+                .product("Dâu Tây")
+                .farmName("Nông Trại A")
+                .qty("100")
+                .unit("kg")
+                .harvestDate("11/12/2026")
+                .expiryDate("20/12/2026")
+                .build();
+        when(lots.findByCodeIgnoreCase("DL-MULTI-100")).thenReturn(Optional.of(lot));
+        when(lots.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(traces.findByBatchCodeIgnoreCase("DL-MULTI-100")).thenReturn(Optional.empty());
+
+        FarmerWarehouseInboundListener listener =
+                new FarmerWarehouseInboundListener(lots, traces, stream, new ObjectMapper());
+
+        listener.onWarehouseInboundConfirmed(new WarehouseLotInboundEvent(
+                "Kho Đà Lạt", "staff1", List.of("DL-MULTI-100"), List.of(),
+                List.of(new WarehouseLotInboundEvent.LotReceiptSummary(
+                        "DL-MULTI-100", new BigDecimal("100"), new BigDecimal("40"), new BigDecimal("10"),
+                        new BigDecimal("40"), new BigDecimal("10"), "Thùng 1 dập", "K01", false))));
+
+        listener.onWarehouseInboundConfirmed(new WarehouseLotInboundEvent(
+                "Kho Đà Lạt", "staff2", List.of("DL-MULTI-100"), List.of("DL-MULTI-100"),
+                List.of(new WarehouseLotInboundEvent.LotReceiptSummary(
+                        "DL-MULTI-100", new BigDecimal("100"), new BigDecimal("45"), new BigDecimal("5"),
+                        new BigDecimal("85"), new BigDecimal("15"), "Thùng 2 mốc nhẹ", "K02", true))));
+
+        assertTrue(lot.getDefectNote().contains("Thùng 1 dập"));
+        assertTrue(lot.getDefectNote().contains("Thùng 2 mốc nhẹ"));
+        assertEquals(85.0, lot.getReceivedGoodKg());
+        assertEquals(15.0, lot.getDamagedKg());
+    }
 }
