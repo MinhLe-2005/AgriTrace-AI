@@ -329,6 +329,76 @@ public class StockReservationService {
         return view(saved);
     }
 
+    @Transactional
+    public ReservationView startPreparingOrder(UUID warehouseId, long orderId, String actor) {
+        inventory.lock(warehouseId, null);
+        if (!inventory.requireWarehouse(warehouseId).isActive())
+            throw new ConflictException("Kho đang tạm ngưng hoạt động.");
+        orders.lockOpen(orderId);
+        var orderProducts = orders.products(orderId);
+        if (orderProducts.isEmpty()) {
+            throw new ConflictException("Đơn hàng không có sản phẩm để chuẩn bị.");
+        }
+        var allocated = orders.allocatedKg(orderId);
+        var stockViews = inventory.nonZeroViews(warehouseId, null);
+        LocalDate today = InventoryService.today();
+        List<StockReservation.Allocation> lines = new ArrayList<>();
+        Set<String> affectedLotIds = new LinkedHashSet<>();
+        String firstConversionIssue = null;
+        for (String product : orderProducts) {
+            BigDecimal demand;
+            try {
+                demand = orders.demandKg(warehouseId, orderId, product);
+            } catch (WarehouseIntegrationException ex) {
+                if (firstConversionIssue == null) firstConversionIssue = ex.getMessage();
+                continue;
+            }
+            BigDecimal already = allocated.getOrDefault(product, BigDecimal.ZERO);
+            BigDecimal remaining = demand.subtract(already);
+            if (remaining.compareTo(new BigDecimal("0.001")) < 0) continue;
+
+            Set<String> keys = orders.stockKeys(orderId, product);
+            BigDecimal availableHere =
+                    stockViews.stream()
+                            .filter(
+                                    b ->
+                                            !b.held()
+                                                    && b.availableKg() != null
+                                                    && b.availableKg().signum() > 0
+                                                    && (b.expiryDate() == null
+                                                            || !b.expiryDate().isBefore(today))
+                                                    && keys.contains(b.productId()))
+                            .map(BalanceView::availableKg)
+                            .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (availableHere.compareTo(new BigDecimal("0.001")) < 0) continue;
+
+            BigDecimal toPrepare = remaining.min(availableHere);
+            var productAllocs = fefo.allocate(stockViews, keys, toPrepare, today);
+            for (var a : productAllocs) {
+                lines.add(new StockReservation.Allocation(a.balanceId(), a.quantityKg()));
+                affectedLotIds.add(a.lotId());
+            }
+        }
+        if (lines.isEmpty()) {
+            if (firstConversionIssue != null) {
+                throw new ConflictException(firstConversionIssue);
+            }
+            throw new ConflictException(
+                    "Kho này chưa có tồn khả dụng cho các sản phẩm còn thiếu của đơn hàng.");
+        }
+        var reservation =
+                newReservation(
+                        warehouseId,
+                        orderId,
+                        actor,
+                        Instant.now().plusSeconds(24 * 60 * 60),
+                        lines);
+        var saved = reservations.saveAndFlush(reservation);
+        farmerInventory.syncHarvestLotsFromWarehouse(new ArrayList<>(affectedLotIds));
+        events.publishEvent(new Changed(warehouseId, "RESERVATION_CREATED"));
+        return view(saved);
+    }
+
     private StockReservation newReservation(UUID warehouseId, Long orderId, String actor,
             Instant expiresAt, List<StockReservation.Allocation> lines) {
         var reservation = new StockReservation();

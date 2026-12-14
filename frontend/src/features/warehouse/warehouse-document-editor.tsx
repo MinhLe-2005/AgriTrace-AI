@@ -403,7 +403,7 @@ export function WarehouseDocumentEditor({
           }
           setFefoSuggestion(suggested);
           setFormError(
-            "Phân bổ hiện tại chưa đúng FEFO. Có lô hoặc vị trí cần ưu tiên xuất trước. Áp dụng đề xuất bên dưới rồi kiểm tra lại trước khi lưu."
+            "Có lô hạn dùng gần hơn cần ưu tiên xuất trước. Áp dụng gợi ý bên dưới rồi kiểm tra lại trước khi lưu."
           );
           return;
         }
@@ -530,7 +530,7 @@ export function WarehouseDocumentEditor({
 
         {type === "OUTBOUND" && (
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
-            <span>Xuất trực tiếp đối chiếu FEFO trước khi lưu.</span>
+            <span>Hệ thống tự ưu tiên lô gần hạn sử dụng nhất khi xuất kho.</span>
             {onOrderOutbound && (
               <Button
                 type="button"
@@ -540,7 +540,7 @@ export function WarehouseDocumentEditor({
                 disabled={busy || checkingFefo}
                 onClick={onOrderOutbound}
               >
-                Xuất theo đơn (FEFO)
+                Xuất theo đơn
               </Button>
             )}
           </div>
@@ -901,7 +901,7 @@ export function WarehouseDocumentEditor({
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950"
                     >
                       <span>
-                        <strong>FEFO:</strong> Lô{" "}
+                        <strong>Ưu tiên lô gần hạn:</strong> Lô{" "}
                         <span className="font-mono font-semibold">
                           {earlierFefoBalance.lotCode}
                         </span>{" "}
@@ -1393,7 +1393,7 @@ export function WarehouseDocumentEditor({
           <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs">
             <p className="flex items-center gap-1.5 font-semibold text-[#166534]">
               <CheckCircle2 size={15} />
-              Đề xuất phân bổ FEFO
+              Gợi ý chọn lô gần hạn nhất
             </p>
             <ul className="space-y-1 text-[#16261E]">
               {fefoSuggestion.map((allocation) => (

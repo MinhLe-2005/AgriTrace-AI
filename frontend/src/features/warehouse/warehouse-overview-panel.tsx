@@ -146,7 +146,7 @@ export function WarehouseOverviewPanel({
       items.push({
         key: "expiring",
         label: `${dashboard.expiringBalances} lô cận / quá hạn`,
-        detail: "Ưu tiên xuất FEFO",
+        detail: "Ưu tiên xuất trước",
         tone: "border-amber-200 bg-amber-50/80 text-amber-900",
         actionLabel: "Xem tồn cận hạn",
         onClick: onJumpExpiring,
@@ -263,7 +263,7 @@ export function WarehouseOverviewPanel({
                 </span>
               </p>
               <p className="mt-2.5 text-[11px] text-[#576B60]">
-                Phân bổ FEFO
+                Đang chuẩn bị đơn
               </p>
             </article>
 
@@ -617,7 +617,7 @@ export function WarehouseOverviewPanel({
                       className="h-7 whitespace-nowrap text-xs"
                       onClick={() => onSuggestFefo(f)}
                     >
-                      Đề xuất FEFO
+                      Xuất kho
                     </Button>
                   )}
                 </td>

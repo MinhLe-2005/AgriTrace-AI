@@ -259,7 +259,7 @@ export function WarehouseNetworkPanel({
 
           <article className="rounded-2xl border border-[#E4DFD5] bg-white p-4 shadow-2xs">
             <div className="flex items-center justify-between text-xs font-semibold text-[#576B60]">
-              <span>Điều chuyển &amp; FEFO</span>
+              <span>Phiếu &amp; Đóng hàng</span>
               <span className="flex size-8 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
                 <Truck size={16} />
               </span>

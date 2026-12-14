@@ -453,7 +453,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                   : primaryRole === "ADMIN"
                   ? "Trung Tâm Điều Hành Chuỗi Cung Ứng AgriTrace AI"
                   : primaryRole === "WAREHOUSE"
-                  ? "Trung Tâm Quản Lý Kho Lạnh & Điều Phối FEFO"
+                  ? "Trung Tâm Quản Lý Kho Lạnh & Xuất Hàng"
                   : primaryRole === "DISTRIBUTOR"
                   ? "Trung Tâm Điều Phối Vận Chuyển Chuỗi Lạnh"
                   : "Tài Khoản & Đơn Mua"}

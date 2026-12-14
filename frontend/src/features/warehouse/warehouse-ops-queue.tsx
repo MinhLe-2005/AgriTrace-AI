@@ -60,7 +60,7 @@ interface Props {
   warehouseNamesById?: Map<string, string>;
   onCreateDocument: (type: DocumentType) => void;
   onReceiveLot?: (lotId: string) => void;
-  onReserveOrder?: (orderCode: string) => void;
+  onPrepareOrder?: (orderId: number, orderCode: string) => Promise<boolean>;
   onPackOrder?: (reservationId: string, orderCode: string) => Promise<boolean>;
   onShipOrder?: (
     documentId: string,
@@ -229,7 +229,7 @@ export function WarehouseOpsQueue({
   warehouseNamesById,
   onCreateDocument,
   onReceiveLot,
-  onReserveOrder,
+  onPrepareOrder,
   onPackOrder,
   onShipOrder,
   onResolveDefectReport,
@@ -929,22 +929,33 @@ export function WarehouseOpsQueue({
                             {busyOrderCode === order.orderCode ? "Đang đóng…" : "Đóng hàng"}
                           </Button>
                         ) : canOperate &&
-                          onReserveOrder &&
+                          onPrepareOrder &&
                           !isShipping ? (
                           <Button
                             size="sm"
-                            disabled={!warehouseActive || order.stockAvailabilityHere === "NONE"}
+                            disabled={
+                              !warehouseActive ||
+                              order.stockAvailabilityHere === "NONE" ||
+                              busyOrderCode === order.orderCode
+                            }
                             title={
                               order.stockAvailabilityHere === "NONE"
                                 ? order.suggestedWarehouses
                                   ? `Kho này chưa có tồn. Kho có hàng: ${order.suggestedWarehouses}`
                                   : "Kho này chưa có tồn cho sản phẩm trong đơn"
-                                : "Bắt đầu chuẩn bị hàng cho đơn này"
+                                : "Bắt đầu chuẩn bị hàng ngay cho đơn này"
                             }
                             className="h-7 whitespace-nowrap px-2.5 text-[11px]"
-                            onClick={() => onReserveOrder(order.orderCode)}
+                            onClick={async () => {
+                              setBusyOrderCode(order.orderCode);
+                              try {
+                                await onPrepareOrder(order.id, order.orderCode);
+                              } finally {
+                                setBusyOrderCode(null);
+                              }
+                            }}
                           >
-                            Chuẩn bị hàng
+                            {busyOrderCode === order.orderCode ? "Đang xử lý…" : "Chuẩn bị hàng"}
                           </Button>
                         ) : (
                           <span className="whitespace-nowrap text-[11px] text-[#576B60]">—</span>

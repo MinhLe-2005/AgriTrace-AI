@@ -232,6 +232,8 @@ export const warehouseService = {
       quantityKg,
       ttlMinutes,
     }),
+  prepareOrder: (id: string, orderId: number) =>
+    post<Reservation>(path(id) + "/reservations/prepare-order/" + orderId),
   reservations: (id: string, page = 0) =>
     get<Reservation[]>(path(id) + "/reservations", { page }),
   lookupOrder: (id: string, reference: string) =>
