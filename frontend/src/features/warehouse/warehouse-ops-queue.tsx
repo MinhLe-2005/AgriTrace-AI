@@ -88,7 +88,7 @@ interface Props {
   ) => Promise<boolean>;
   onReceiveTransfer: (doc: WarehouseDocument) => void;
   onOpenDocument: (doc: WarehouseDocument) => void;
-  onJumpOrders: () => void;
+  onJumpOrders: (orderCode?: string, shipmentCode?: string) => void;
   onJumpAlerts: () => void;
   onJumpDrafts: () => void;
 }
@@ -993,7 +993,13 @@ export function WarehouseOpsQueue({
                           size="sm"
                           variant="secondary"
                           className="h-7 whitespace-nowrap px-2.5 text-[11px]"
-                          onClick={onJumpOrders}
+                          onClick={() => {
+                            const firstOrder = (s.orderCodes || "")
+                              .split(/[,;\s]+/)
+                              .map((c) => c.replace(/^#/, "").trim())
+                              .find(Boolean);
+                            onJumpOrders(firstOrder, s.shipmentCode);
+                          }}
                         >
                           Xuất &amp; Bàn giao
                         </Button>
@@ -2074,7 +2080,7 @@ export function WarehouseOpsQueue({
           </div>
           <button
             type="button"
-            onClick={onJumpOrders}
+            onClick={() => onJumpOrders()}
             className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#166534] hover:underline"
           >
             Mở hàng đợi xuất

@@ -1460,9 +1460,40 @@ export function WarehouseManager() {
                 onOpenDocument={(d) => {
                   setConfirmation(d);
                 }}
-                onJumpOrders={() => {
+                onJumpOrders={(orderCode, shipmentCode) => {
                   setDocView("fefo");
                   setTab("Chứng từ & FEFO");
+                  if (!orderCode) return;
+                  const activeRes = (reservations.data ?? []).find(
+                    (r) =>
+                      (r.status === "ACTIVE" || r.status === "PARTIALLY_CONSUMED") &&
+                      r.orderCode?.toUpperCase() === orderCode.toUpperCase()
+                  );
+                  if (activeRes) {
+                    const po = (pendingOrders.data ?? []).find(
+                      (o) => o.orderCode === orderCode
+                    );
+                    const remainingKg = roundKg(
+                      activeRes.lines.reduce(
+                        (sum, l) =>
+                          sum + Math.max(0, l.quantityKg - (l.dispatchedKg ?? 0)),
+                        0
+                      )
+                    );
+                    setHandoverTarget({
+                      mode: "RESERVATION",
+                      orderCode,
+                      reservationId: activeRes.id,
+                      productSummary: po?.productSummary,
+                      totalKg: remainingKg,
+                      defaultShipmentCode: shipmentCode || po?.shipmentCode || undefined,
+                      isPartial: po?.stockAvailabilityHere === "PARTIAL",
+                      suggestedWarehouses: po?.suggestedWarehouses,
+                    });
+                  } else {
+                    setReservingOrderCode(orderCode);
+                    setReserving(true);
+                  }
                 }}
                 onJumpAlerts={() => {
                   setAlertStatusFilter("OPEN_ALL");
