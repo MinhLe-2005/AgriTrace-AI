@@ -1057,6 +1057,22 @@ public class WarehouseDocumentService {
         if (document.getReservationId() == null)
             throw new ConflictException("Chuyến theo dòng hàng phải dùng reservation xuất kho.");
         var reservation = reservationService.get(document.getWarehouseId(), document.getReservationId());
+
+        // fix(PR-75): A shipment may carry items from multiple warehouses and multiple orders.
+        // Only link items that belong to THIS document's warehouse AND THIS document's order.
+        // Items belonging to other warehouses or other orders are simply skipped here;
+        // they will be linked when the respective outbound document is handed over.
+        List<ShipmentItem> relevantItems = items.stream()
+                .filter(item -> item.getSourceWarehouse() != null
+                        && document.getWarehouseId().equals(item.getSourceWarehouse().getId()))
+                .filter(item -> item.getOrderItem() != null
+                        && item.getOrderItem().getOrder() != null
+                        && reservation.getOrderId().equals(item.getOrderItem().getOrder().getId()))
+                .toList();
+
+        // No items belong to this warehouse+order combination: nothing to link (legacy path).
+        if (relevantItems.isEmpty()) return;
+
         Map<String, WarehouseDocumentLine> linesByLot = new HashMap<>();
         for (WarehouseDocumentLine line : document.getLines()) {
             String lotCode = lots.get(line.getLotId()).lotCode();
@@ -1065,13 +1081,7 @@ public class WarehouseDocumentService {
             if (linesByLot.putIfAbsent(lotCode.trim().toUpperCase(Locale.ROOT), line) != null)
                 throw new ConflictException("Mỗi lô của chuyến theo dòng hàng phải có một dòng xuất kho riêng.");
         }
-        for (ShipmentItem item : items) {
-            if (item.getSourceWarehouse() == null
-                    || !document.getWarehouseId().equals(item.getSourceWarehouse().getId()))
-                throw new ConflictException("Kho xuất không khớp kho nguồn của ShipmentItem " + item.getId());
-            if (item.getOrderItem() == null || item.getOrderItem().getOrder() == null
-                    || !reservation.getOrderId().equals(item.getOrderItem().getOrder().getId()))
-                throw new ConflictException("Reservation xuất kho không thuộc OrderItem của ShipmentItem " + item.getId());
+        for (ShipmentItem item : relevantItems) {
             String key = item.getLotCode() == null ? "" : item.getLotCode().trim().toUpperCase(Locale.ROOT);
             WarehouseDocumentLine line = linesByLot.remove(key);
             if (line == null)

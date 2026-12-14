@@ -1214,6 +1214,17 @@ public class DistributorShipmentService {
         for (ShipmentItem item : items) {
             item.setItemStatus(nextItemStatus);
             shipmentItemRepository.save(item);
+            // fix(PR-75): When a shipment is cancelled, clear the reference from any linked
+            // outbound document line so the warehouse can re-allocate the same lot to a new
+            // shipment. Without this, the next linkShipmentItemsToOutboundLines call will find
+            // the line already occupied and throw "already assigned to another shipment".
+            if ("CANCELLED".equals(shipmentStatus) && warehouseDocumentLineRepository != null) {
+                List<Long> singletonId = List.of(item.getId());
+                for (WarehouseDocumentLine line : warehouseDocumentLineRepository.findWithDocumentByShipmentItemIds(singletonId)) {
+                    line.setShipmentItem(null);
+                    warehouseDocumentLineRepository.save(line);
+                }
+            }
             if (item.getOrderItem() != null && orderItemRepository != null) {
                 if ("IN_TRANSIT".equals(shipmentStatus)) {
                     item.getOrderItem().setFulfillmentStatus(OrderItemFulfillmentStatus.SHIPPING);
