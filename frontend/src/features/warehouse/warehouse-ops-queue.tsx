@@ -928,6 +928,19 @@ export function WarehouseOpsQueue({
                           >
                             {busyOrderCode === order.orderCode ? "Đang đóng…" : "Đóng hàng"}
                           </Button>
+                        ) : order.preparationStatus !== "NOT_PREPARED" &&
+                          !order.hasReservationInThisWarehouse &&
+                          !order.packingDocumentId ? (
+                          <span
+                            title={
+                              order.preparationWarehouses
+                                ? `Đơn này đang được xử lý tại ${order.preparationWarehouses}`
+                                : "Đơn đang được xử lý tại kho khác"
+                            }
+                            className="inline-flex whitespace-nowrap rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2 py-0.5 text-[10px] font-semibold text-[#576B60]"
+                          >
+                            Kho khác đang xử lý
+                          </span>
                         ) : canOperate &&
                           onPrepareOrder &&
                           !isShipping ? (

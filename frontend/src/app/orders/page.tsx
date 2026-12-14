@@ -158,15 +158,17 @@ function OrdersLookupContent() {
                 <h3 className="text-lg font-black font-mono">#{searchedOrder.orderCode}</h3>
               </div>
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-white text-emerald-900 shadow-xs">
-                {searchedOrder.status === "DELIVERED"
-                  ? "ĐÃ GIAO THÀNH CÔNG"
-                  : searchedOrder.status === "SHIPPING"
-                  ? "ĐANG VẬN CHUYỂN XE LẠNH"
-                  : searchedOrder.status === "CONFIRMED"
-                  ? "ĐÃ XÁC NHẬN"
-                  : searchedOrder.status === "PENDING_PAYMENT"
-                  ? "CHỜ THANH TOÁN"
-                  : searchedOrder.status}
+                {(() => {
+                  const st = String(searchedOrder.status || "").toUpperCase();
+                  if (st === "DELIVERED" || st === "COMPLETED") return "ĐÃ GIAO THÀNH CÔNG";
+                  if (st === "SHIPPING") return "ĐANG CHUYỂN ĐI (XE LẠNH)";
+                  if (st === "PAID") return "ĐÃ THANH TOÁN";
+                  if (st === "CONFIRMED") return "ĐÃ XÁC NHẬN";
+                  if (st === "PREPARING" || st === "PROCESSING") return "ĐANG ĐÓNG HÀNG";
+                  if (st === "PENDING_PAYMENT") return "CHỜ THANH TOÁN";
+                  if (st === "CANCELLED" || st === "CANCELED") return "ĐÃ HỦY";
+                  return searchedOrder.status;
+                })()}
               </span>
             </div>
 
@@ -200,6 +202,18 @@ function OrdersLookupContent() {
                     <div className="font-bold text-gray-900">
                       {journey?.warehouse?.warehouseName || "Kho trung tâm AgriTrace"}
                     </div>
+                    {journey?.warehouse?.preparationStatus && (
+                      <span className="inline-flex rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                        {journey.warehouse.preparationStatus === "HANDED_OVER"
+                          ? "Đang chuyển đi"
+                          : journey.warehouse.preparationStatus === "DISPATCHED" ||
+                              journey.warehouse.preparationStatus === "PARTIALLY_DISPATCHED"
+                            ? "Đang đóng hàng"
+                            : journey.warehouse.preparationStatus === "RESERVED"
+                              ? "Đang chuẩn bị hàng"
+                              : "Chờ chuẩn bị"}
+                      </span>
+                    )}
                     <div className="text-[11px] text-gray-500">
                       {journey?.warehouse?.latestSensorTempC != null
                         ? `Cảm biến kho: ${journey.warehouse.latestSensorTempC}°C${journey.warehouse.latestSensorHumidity != null ? ` · ${journey.warehouse.latestSensorHumidity}%` : ""}`
