@@ -186,4 +186,35 @@ class TraceabilityChainServiceTest {
         assertEquals(receipt.getReceivedAt(), response.delivery().receivedAt());
         assertEquals("DELIVERED", response.timeline().getLast().stage());
     }
+
+    @Test
+    void fallsBackToActiveProductMetadataWhenBatchHasNoHarvestLotRecord() {
+        var productRepo = mock(com.example.myfullstackapp.repository.ProductRepository.class);
+        service.setProducts(productRepo);
+        var product = com.example.myfullstackapp.entity.Product.builder()
+                .id("dddd5555")
+                .batchCode("SP-KL-05")
+                .name("Cải Xoăn Kale Hữu Cơ Dinh Dưỡng")
+                .farm("Nông Trại Xanh Thủy Canh Đà Lạt")
+                .origin("Lâm Đồng")
+                .cert("Organic")
+                .cultivation("Canh tác chuẩn Organic")
+                .harvest("Thu hoạch tươi sáng sớm")
+                .build();
+        when(lots.findByCodeIgnoreCase("SP-KL-05")).thenReturn(Optional.empty());
+        when(legacy.findByBatchCodeIgnoreCase("SP-KL-05")).thenReturn(Optional.empty());
+        when(productRepo.findByBatchCodeIgnoreCase("SP-KL-05")).thenReturn(Optional.of(product));
+        when(ledger.warehouseStops("SP-KL-05")).thenReturn(List.of());
+        when(ledger.dispatches("SP-KL-05")).thenReturn(List.of());
+        when(shipments.findByLotCodeIgnoreCaseOrderByCreatedAtAsc("SP-KL-05")).thenReturn(List.of());
+
+        TraceabilityChainResponse response = service.traceByBatchCode("SP-KL-05");
+
+        assertEquals("SP-KL-05", response.batchCode());
+        assertEquals("PRODUCT_CATALOG", response.source());
+        assertEquals("Cải Xoăn Kale Hữu Cơ Dinh Dưỡng", response.productName());
+        assertEquals("Nông Trại Xanh Thủy Canh Đà Lạt", response.farm().name());
+        assertEquals("Organic", response.farm().certification());
+        assertEquals("Thu hoạch tươi sáng sớm", response.harvest().harvestDate());
+    }
 }

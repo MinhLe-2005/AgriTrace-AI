@@ -6,6 +6,7 @@ import com.example.myfullstackapp.entity.*;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +31,12 @@ public class TraceabilityChainService {
     private final ShipmentRepository shipments;
     private final ShipmentTrackingEventRepository trackingEvents;
     private final ShipmentReceiptRepository receipts;
+    private ProductRepository products;
+
+    @Autowired(required = false)
+    void setProducts(ProductRepository products) {
+        this.products = products;
+    }
 
     @Transactional(readOnly = true)
     public List<TraceabilityRecord> prioritizeRecords(List<TraceabilityRecord> records) {
@@ -51,20 +58,26 @@ public class TraceabilityChainService {
         String code = requestedCode.trim();
         var lot = harvestLots.findByCodeIgnoreCase(code).orElse(null);
         var legacy = legacyRecords.findByBatchCodeIgnoreCase(code).orElse(null);
+        var product = products == null ? null : products.findByBatchCodeIgnoreCase(code).orElse(null);
         var stops = ledger.warehouseStops(code);
         var dispatches = ledger.dispatches(code);
         var rawDirectShipments = shipments.findByLotCodeIgnoreCaseOrderByCreatedAtAsc(code);
         var directShipments = rawDirectShipments == null ? List.<Shipment>of() : rawDirectShipments.stream()
                 .filter(s -> s.getStatus() == null || !"CANCELLED".equalsIgnoreCase(s.getStatus()))
                 .toList();
-        if (lot == null && legacy == null && stops.isEmpty() && dispatches.isEmpty() && directShipments.isEmpty())
+        if (lot == null && legacy == null && product == null && stops.isEmpty() && dispatches.isEmpty() && directShipments.isEmpty())
             throw new ResourceNotFoundException("Không tìm thấy dữ liệu truy xuất cho lô " + code);
 
         var farm = lot != null
                 ? new FarmInfo(lot.getFarmName(), null, lot.getCert(), lot.getCultivation())
-                : new FarmInfo(legacy == null ? null : legacy.getFarmName(), legacy == null ? null : legacy.getLocation(),
-                        legacy == null ? null : legacy.getCertType(), null);
-        String harvestDate = lot != null ? lot.getHarvestDate() : legacy == null ? null : legacy.getHarvestDate();
+                : legacy != null
+                        ? new FarmInfo(legacy.getFarmName(), legacy.getLocation(), legacy.getCertType(), null)
+                        : product != null
+                                ? new FarmInfo(product.getFarm(), product.getOrigin(), product.getCert(), product.getCultivation())
+                                : new FarmInfo(null, null, null, null);
+        String harvestDate = lot != null
+                ? lot.getHarvestDate()
+                : legacy != null ? legacy.getHarvestDate() : product != null ? product.getHarvest() : null;
         // Historical records also contain auto-generated lab claims. There is no verified lab-report link.
         var harvest = new HarvestInfo(harvestDate, lot == null ? null : lot.getExpiryDate(), null);
         List<TimelineEvent> timeline = new ArrayList<>();
@@ -139,9 +152,16 @@ public class TraceabilityChainService {
             }
         }
         timeline.sort(Comparator.comparing(TimelineEvent::timestamp, Comparator.nullsLast(Comparator.naturalOrder())));
-        String source = lot != null ? "HARVEST_LOT" : legacy != null ? "LEGACY_RECORD" : "WAREHOUSE_LEDGER";
-        return new TraceabilityChainResponse(lot != null ? lot.getCode() : legacy != null ? legacy.getBatchCode() : code,
-                lot != null ? lot.getProduct() : legacy == null ? null : legacy.getProductName(), source, farm, harvest,
+        String source = lot != null ? "HARVEST_LOT"
+                : legacy != null ? "LEGACY_RECORD"
+                : product != null ? "PRODUCT_CATALOG" : "WAREHOUSE_LEDGER";
+        String resolvedCode = lot != null ? lot.getCode()
+                : legacy != null ? legacy.getBatchCode()
+                : product != null && product.getBatchCode() != null ? product.getBatchCode() : code;
+        String resolvedName = lot != null ? lot.getProduct()
+                : legacy != null ? legacy.getProductName()
+                : product != null ? product.getName() : null;
+        return new TraceabilityChainResponse(resolvedCode, resolvedName, source, farm, harvest,
                 new WarehouseInfo(stops), shipmentViews, lastReceipt == null ? null : new DeliveryInfo(lastReceipt), timeline);
     }
 

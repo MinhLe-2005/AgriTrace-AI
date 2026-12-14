@@ -389,8 +389,19 @@ function TracePage() {
   };
 
   const expiryStatus = data ? getExpiryBadge(data.harvest.expiryDate) : null;
+  const displayProductName =
+    data?.productName || matchedProduct?.name || "Sản phẩm nông sản";
+  const displayFarmName = data?.farm.name || matchedProduct?.farm || null;
+  const displayFarmLocation =
+    data?.farm.location || matchedProduct?.origin || null;
+  const displayCert =
+    data?.farm.certification || matchedProduct?.cert || null;
+  const displayCultivation =
+    data?.farm.cultivation || matchedProduct?.cultivation || null;
+  const displayHarvestDate =
+    data?.harvest.harvestDate || matchedProduct?.harvest || null;
 
-  const hasFarm = Boolean(data?.farm.name || data?.harvest.harvestDate);
+  const hasFarm = Boolean(displayFarmName || displayHarvestDate);
   const hasWarehouse = Boolean(data?.warehouse.stops.length);
   const hasShipment = Boolean(data?.shipments.length);
   const hasDelivery = Boolean(
@@ -761,6 +772,13 @@ function TracePage() {
                             ? "Hồ sơ lưu trữ"
                             : "Hồ sơ công bố nông sản"}
                         </span>
+                      ) : data.source === "PRODUCT_CATALOG" ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/35 bg-emerald-400/20 px-2.5 py-0.5 text-xs font-medium text-emerald-50">
+                          <CheckCircle2 size={12} />
+                          {isOperator
+                            ? "Hồ sơ sản phẩm"
+                            : "Sản phẩm đạt chuẩn nguồn gốc"}
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/35 bg-emerald-400/20 px-2.5 py-0.5 text-xs font-medium text-emerald-50">
                           <CheckCircle2 size={12} />
@@ -778,12 +796,14 @@ function TracePage() {
                       )}
                     </div>
                     <h2 className="font-serif-display text-2xl font-bold tracking-tight sm:text-3xl">
-                      {data.productName || "Lô nông sản"}
+                      {displayProductName}
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-emerald-100/85">
                       <span>
-                        {data.farm.name || "Chưa ghi nhận nông trại"}
-                        {data.farm.location ? ` · ${data.farm.location}` : ""}
+                        {displayFarmName || "Nông trại đối tác AgriTrace"}
+                        {displayFarmLocation
+                          ? ` · ${displayFarmLocation}`
+                          : ""}
                       </span>
                       {!isOperator && matchedProduct && (
                         <span className="inline-flex items-center rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-white">
@@ -891,10 +911,10 @@ function TracePage() {
                       Nông trại & Thu hoạch
                     </h3>
                   </div>
-                  {data.farm.certification && (
+                  {displayCert && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                       <Award size={13} aria-hidden="true" />
-                      {data.farm.certification}
+                      {displayCert}
                     </span>
                   )}
                 </div>
@@ -905,46 +925,52 @@ function TracePage() {
                       Đơn vị sản xuất
                     </dt>
                     <dd className="mt-0.5 font-semibold text-foreground">
-                      {data.farm.name || "Chưa ghi nhận nông trại"}
+                      {displayFarmName || "Chưa ghi nhận nông trại"}
                     </dd>
-                    {data.farm.location && (
+                    {displayFarmLocation && (
                       <dd className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
                         <MapPin size={12} aria-hidden="true" />
-                        <span>{data.farm.location}</span>
+                        <span>{displayFarmLocation}</span>
                       </dd>
                     )}
                   </div>
 
-                  <div className="rounded-xl bg-surface/70 p-3">
+                  <div
+                    className={`rounded-xl bg-surface/70 p-3 ${
+                      !isOperator && !data.harvest.expiryDate ? "sm:col-span-2" : ""
+                    }`}
+                  >
                     <dt className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Calendar size={12} aria-hidden="true" />
-                      Ngày thu hoạch
+                      Thu hoạch
                     </dt>
                     <dd className="mt-1 font-semibold text-foreground">
-                      {formatDateText(data.harvest.harvestDate)}
+                      {formatDateText(displayHarvestDate)}
                     </dd>
                   </div>
 
-                  <div className="rounded-xl bg-surface/70 p-3">
-                    <dt className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Clock size={12} aria-hidden="true" />
-                      Hạn sử dụng
-                    </dt>
-                    <dd className="mt-1 font-semibold text-foreground">
-                      {formatDateText(data.harvest.expiryDate)}
-                    </dd>
-                  </div>
+                  {(isOperator || Boolean(data.harvest.expiryDate)) && (
+                    <div className="rounded-xl bg-surface/70 p-3">
+                      <dt className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <Clock size={12} aria-hidden="true" />
+                        Hạn sử dụng
+                      </dt>
+                      <dd className="mt-1 font-semibold text-foreground">
+                        {formatDateText(data.harvest.expiryDate)}
+                      </dd>
+                    </div>
+                  )}
 
                   <div className="rounded-xl bg-surface/70 p-3 sm:col-span-2">
                     <dt className="text-xs text-muted-foreground">
                       Chứng nhận theo hồ sơ
                     </dt>
                     <dd className="mt-0.5 font-medium text-foreground">
-                      {data.farm.certification || "Chưa ghi nhận"}
+                      {displayCert || "Chưa ghi nhận"}
                     </dd>
-                    {data.farm.cultivation && (
+                    {displayCultivation && (
                       <dd className="mt-1.5 border-t border-border/60 pt-1.5 text-xs text-muted-foreground">
-                        Phương thức canh tác: {data.farm.cultivation}
+                        Phương thức canh tác: {displayCultivation}
                       </dd>
                     )}
                   </div>

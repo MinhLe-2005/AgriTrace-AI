@@ -2004,11 +2004,15 @@ function ProductsContent() {
             {/* Modal Actions Footer */}
             <div className="p-4 sm:p-5 border-t border-gray-100 bg-gray-50/90 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
               <Link
-                href={`/traceability?batch=${selectedProduct.batchCode}`}
+                href={
+                  selectedProduct.batchCode
+                    ? `/traceability?batch=${encodeURIComponent(selectedProduct.batchCode)}`
+                    : "/traceability"
+                }
                 className="px-4 py-2.5 rounded-xl border border-gray-300 hover:border-emerald-600 bg-white hover:bg-emerald-50 text-gray-800 text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-2xs"
               >
                 <QrCode size={15} className="text-emerald-700" />
-                <span>Xem nhật ký QR lô #{selectedProduct.batchCode}</span>
+                <span>Xem hồ sơ nguồn gốc (QR)</span>
               </Link>
 
               <div className="flex items-center gap-2.5">
