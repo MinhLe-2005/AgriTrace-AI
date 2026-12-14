@@ -1126,24 +1126,37 @@ function TracePage() {
                 ) : (
                   <ol className="relative ml-2.5 space-y-4 border-l-2 border-border pl-5">
                     {data.timeline.map((e, i) => {
-                      const meta = STAGE_META[e.stage] ?? {
+                      const baseMeta = STAGE_META[e.stage] ?? {
                         label: e.stage,
                         dotClass: "bg-slate-500",
                         badgeClass:
                           "bg-slate-100 text-slate-700 border-slate-200",
                       };
+                      const stageLabel =
+                        e.stage === "WAREHOUSE_OUT" && !hasWarehouse
+                          ? "Khởi hành"
+                          : baseMeta.label;
+                      const formattedDescription =
+                        !isOperator && e.stage === "WAREHOUSE_OUT"
+                          ? hasWarehouse
+                            ? "Đã xuất kho lạnh và bàn giao đội xe vận chuyển."
+                            : "Đã bàn giao đội xe lạnh vận chuyển."
+                          : e.stage === "SHIPPING" && e.description
+                            ? SHIPMENT_STATUS_META[e.description]?.label ??
+                              e.description
+                            : e.description;
                       return (
                         <li key={i} className="relative">
                           <span
                             aria-hidden="true"
-                            className={`absolute -left-[27px] top-1.5 size-3 rounded-full ring-4 ring-white ${meta.dotClass}`}
+                            className={`absolute -left-[27px] top-1.5 size-3 rounded-full ring-4 ring-white ${baseMeta.dotClass}`}
                           />
                           <div className="space-y-1 rounded-xl bg-surface/50 p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span
-                                className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                                className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${baseMeta.badgeClass}`}
                               >
-                                {meta.label}
+                                {stageLabel}
                               </span>
                               {e.timestamp && (
                                 <span className="text-xs text-muted-foreground">
@@ -1154,11 +1167,9 @@ function TracePage() {
                             <p className="text-sm font-semibold text-foreground">
                               {e.title}
                             </p>
-                            {e.description && (
+                            {formattedDescription && (
                               <p className="text-xs text-muted-foreground">
-                                {!isOperator && e.stage === "WAREHOUSE_OUT"
-                                  ? "Đã xuất kho lạnh và bàn giao đội xe vận chuyển."
-                                  : e.description}
+                                {formattedDescription}
                               </p>
                             )}
                             {(e.location || e.temperatureC != null) && (
