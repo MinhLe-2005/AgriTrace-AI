@@ -292,7 +292,7 @@ export default function LoyaltyPage() {
               <div className="flex items-center gap-2 text-emerald-200/80">
                 <Wifi size={18} className="rotate-90" />
                 <span className="text-[11px] font-mono tracking-wider">
-                  #{isLoggedIn && profile?.membershipId ? profile.membershipId.substring(0, 8).toUpperCase() : "GUEST"}
+                  #{isLoggedIn && profile?.membershipId ? profile.membershipId.substring(0, 8).toUpperCase() : "AGRI-CLUB"}
                 </span>
               </div>
             </div>
@@ -315,10 +315,10 @@ export default function LoyaltyPage() {
               <div className="my-6 space-y-1.5 relative z-10">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-bold text-amber-200">
                   <Lock size={12} />
-                  CHƯA ĐĂNG NHẬP · HỘI VIÊN AGRICLUB
+                  CHƯA ĐĂNG NHẬP
                 </div>
                 <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                  Khách Vãng Lai
+                  Thẻ Hội Viên AgriClub
                 </h2>
                 <p className="text-xs text-emerald-100/90 leading-relaxed max-w-md">
                   Đăng nhập tài khoản để xem hạng thẻ cá nhân, số dư điểm tích lũy và đổi các mã giảm giá độc quyền.
