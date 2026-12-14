@@ -16,10 +16,10 @@ export type OrderWarehousePreparation = {
 };
 
 const preparationLabels: Record<OrderWarehousePreparation["status"], string> = {
-  RESERVED: "Đã giữ hàng FEFO",
-  PARTIALLY_DISPATCHED: "Đã xuất kho một phần",
-  DISPATCHED: "Đã xuất kho",
-  HANDED_OVER: "Đã bàn giao",
+  RESERVED: "Đang chuẩn bị hàng",
+  PARTIALLY_DISPATCHED: "Đang đóng hàng (một phần)",
+  DISPATCHED: "Đang đóng hàng",
+  HANDED_OVER: "Đang chuyển đi",
 };
 
 export function warehousePreparationLabel(preparation?: OrderWarehousePreparation) {

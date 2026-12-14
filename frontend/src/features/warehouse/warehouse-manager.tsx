@@ -1183,7 +1183,7 @@ export function WarehouseManager() {
                 }
               >
                 {tabIcons[t]}
-                <span>{t}</span>
+                <span>{t === "Chứng từ & FEFO" ? "Phiếu kho & Đóng hàng" : t}</span>
               </button>
             ))}
           </div>
@@ -1380,6 +1380,28 @@ export function WarehouseManager() {
                   setReservingOrderCode(orderCode);
                   setReserving(true);
                 }}
+                onPackOrder={(reservationId, orderCode) =>
+                  run(
+                    () =>
+                      service.quickOutboundPack(id, {
+                        reservationId,
+                        note: `Đang đóng hàng cho đơn #${orderCode}`,
+                      }),
+                    `Đơn #${orderCode} đã chuyển sang trạng thái Đang đóng hàng.`
+                  )
+                }
+                onShipOrder={(documentId, orderCode, shipmentCode) =>
+                  run(
+                    () =>
+                      service.handover(
+                        id,
+                        documentId,
+                        `BB-${orderCode}`,
+                        shipmentCode || undefined
+                      ),
+                    `Đơn #${orderCode} đã bàn giao — chuyển sang trạng thái Đang chuyển đi.`
+                  )
+                }
                 onResolveDefectReport={(lotCode, note, evidenceUrl) =>
                   run(
                     () => service.resolveDefectReport(id, lotCode, note, evidenceUrl),
@@ -1682,7 +1704,7 @@ export function WarehouseManager() {
                     : "text-[#576B60] hover:text-[#16261E]")
                 }
               >
-                FEFO &amp; Giữ hàng
+                Chuẩn bị &amp; Đóng hàng
               </button>
             </div>
           )}
@@ -1877,7 +1899,7 @@ export function WarehouseManager() {
                       })
                     }
                   >
-                    Đề xuất FEFO
+                    Gợi ý lô gần hạn
                   </Button>
                   <Button
                     size="sm"
@@ -1888,7 +1910,7 @@ export function WarehouseManager() {
                       setReserving(true);
                     }}
                   >
-                    Giữ hàng cho đơn
+                    Chuẩn bị hàng cho đơn
                   </Button>
                 </div>
                 {!!expiredPaidOrders.data?.length && (
@@ -2313,7 +2335,7 @@ export function WarehouseManager() {
             setReservingOrderCode("");
           }}
           reserve={(orderId, product, kg, ttl) =>
-            run(() => service.reserve(id, orderId, product, kg, ttl), "Đã giữ hàng cho đơn.")
+            run(() => service.reserve(id, orderId, product, kg, ttl), "Đã chuyển đơn sang trạng thái Đang chuẩn bị hàng.")
           }
         />
       )}

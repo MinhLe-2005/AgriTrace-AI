@@ -96,6 +96,7 @@ export interface PendingWarehouseOrder {
   preparationWarehouses?: string | null;
   hasReservationInThisWarehouse: boolean;
   activeReservationId?: string | null;
+  packingDocumentId?: string | null;
   shipmentCode?: string | null;
   shipmentStatus?: string | null;
   shipmentDriverName?: string | null;

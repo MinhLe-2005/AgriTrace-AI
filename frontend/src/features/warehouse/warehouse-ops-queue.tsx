@@ -61,6 +61,12 @@ interface Props {
   onCreateDocument: (type: DocumentType) => void;
   onReceiveLot?: (lotId: string) => void;
   onReserveOrder?: (orderCode: string) => void;
+  onPackOrder?: (reservationId: string, orderCode: string) => Promise<boolean>;
+  onShipOrder?: (
+    documentId: string,
+    orderCode: string,
+    shipmentCode?: string | null
+  ) => Promise<boolean>;
   onResolveDefectReport?: (
     lotCode: string,
     note: string,
@@ -109,35 +115,57 @@ function orderStatusBadge(status?: string | null) {
 }
 
 function prepStatusLabel(prepStatus: string, warehouses?: string | null) {
-  const suffix = warehouses ? ` [${warehouses}]` : "";
+  const suffix = warehouses ? ` · ${warehouses}` : "";
   switch (prepStatus) {
     case "RESERVED":
       return {
-        text: `Kho đã giữ hàng${suffix}`,
-        cls: "text-emerald-800",
+        stage: 1,
+        shortLabel: "Đang chuẩn bị hàng",
+        text: `Đang chuẩn bị hàng${suffix}`,
+        badgeCls: "border-amber-200 bg-amber-50 text-amber-800",
+        cls: "text-amber-800",
       };
     case "PARTIALLY_DISPATCHED":
       return {
-        text: `Đang xuất từng phần${suffix}`,
-        cls: "text-amber-800",
+        stage: 2,
+        shortLabel: "Đang đóng hàng",
+        text: `Đang đóng hàng (một phần)${suffix}`,
+        badgeCls: "border-sky-200 bg-sky-50 text-sky-800",
+        cls: "text-sky-800",
       };
     case "DISPATCHED":
       return {
-        text: `Đã xuất kho${suffix}`,
+        stage: 2,
+        shortLabel: "Đang đóng hàng",
+        text: `Đang đóng hàng${suffix}`,
+        badgeCls: "border-sky-200 bg-sky-50 text-sky-800",
         cls: "text-sky-800",
       };
     case "HANDED_OVER":
       return {
-        text: `Đã bàn giao vận chuyển${suffix}`,
-        cls: "text-emerald-700",
+        stage: 3,
+        shortLabel: "Đang chuyển đi",
+        text: `Đang chuyển đi${suffix}`,
+        badgeCls: "border-emerald-200 bg-emerald-50 text-[#166534]",
+        cls: "text-[#166534]",
       };
     default:
       return {
-        text: "Chờ Kho chuẩn bị hàng",
-        cls: "text-amber-800",
+        stage: 0,
+        shortLabel: "Chờ chuẩn bị",
+        text: "Chờ chuẩn bị hàng",
+        badgeCls: "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]",
+        cls: "text-[#576B60]",
       };
   }
 }
+
+const FULFILLMENT_STEPS = [
+  "Chờ chuẩn bị",
+  "Đang chuẩn bị",
+  "Đang đóng hàng",
+  "Đang chuyển đi",
+] as const;
 
 function inboundShipmentLabel(status?: string | null) {
   const s = (status || "").toUpperCase();
@@ -202,6 +230,8 @@ export function WarehouseOpsQueue({
   onCreateDocument,
   onReceiveLot,
   onReserveOrder,
+  onPackOrder,
+  onShipOrder,
   onResolveDefectReport,
   onReceiveTransfer,
   onOpenDocument,
@@ -215,7 +245,10 @@ export function WarehouseOpsQueue({
   const [uploadingEvidence, setUploadingEvidence] = useState(false);
   const [submittingResolve, setSubmittingResolve] = useState(false);
   const [orderQuery, setOrderQuery] = useState("");
-  const [orderFilter, setOrderFilter] = useState<"ALL" | "IN_STOCK" | "UNPREPARED" | "PREPARED">("ALL");
+  const [orderFilter, setOrderFilter] = useState<
+    "ALL" | "IN_STOCK" | "NOT_PREPARED" | "PREPARING" | "PACKING" | "SHIPPING_OUT"
+  >("ALL");
+  const [busyOrderCode, setBusyOrderCode] = useState<string | null>(null);
   const [selectedQueueTab, setSelectedQueueTab] = useState<QueueTab | null>(null);
   const [shipmentPreview, setShipmentPreview] = useState<ShipmentPreview | null>(null);
 
@@ -272,8 +305,12 @@ export function WarehouseOpsQueue({
         orderFilter === "ALL" ||
         (orderFilter === "IN_STOCK" &&
           (o.stockAvailabilityHere === "FULL" || o.stockAvailabilityHere === "PARTIAL")) ||
-        (orderFilter === "UNPREPARED" && o.preparationStatus === "NOT_PREPARED") ||
-        (orderFilter === "PREPARED" && o.preparationStatus !== "NOT_PREPARED");
+        (orderFilter === "NOT_PREPARED" && o.preparationStatus === "NOT_PREPARED") ||
+        (orderFilter === "PREPARING" && o.preparationStatus === "RESERVED") ||
+        (orderFilter === "PACKING" &&
+          (o.preparationStatus === "DISPATCHED" ||
+            o.preparationStatus === "PARTIALLY_DISPATCHED")) ||
+        (orderFilter === "SHIPPING_OUT" && o.preparationStatus === "HANDED_OVER");
       const matchQuery =
         !q ||
         o.orderCode.toLowerCase().includes(q) ||
@@ -649,7 +686,7 @@ export function WarehouseOpsQueue({
                 <span>Đơn hàng liên kết cần kho chuẩn bị ({pendingOrders.length})</span>
               </div>
               <p className="mt-0.5 text-[11px] text-[#576B60]">
-                Ưu tiên hiển thị các đơn kho này có sẵn tồn — bấm giữ hàng FEFO trực tiếp không cần gõ tay mã đơn.
+                Xử lý đơn theo 4 bước rõ ràng: <strong>Chờ chuẩn bị → Đang chuẩn bị hàng → Đang đóng hàng → Đang chuyển đi</strong>.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -668,14 +705,24 @@ export function WarehouseOpsQueue({
               <select
                 value={orderFilter}
                 onChange={(e) =>
-                  setOrderFilter(e.target.value as "ALL" | "IN_STOCK" | "UNPREPARED" | "PREPARED")
+                  setOrderFilter(
+                    e.target.value as
+                      | "ALL"
+                      | "IN_STOCK"
+                      | "NOT_PREPARED"
+                      | "PREPARING"
+                      | "PACKING"
+                      | "SHIPPING_OUT"
+                  )
                 }
                 className="h-8 rounded-xl border border-[#E4DFD5] bg-white px-2.5 text-xs font-medium text-[#16261E] outline-none focus:border-[#166534]"
               >
                 <option value="ALL">Tất cả đơn ({pendingOrders.length})</option>
                 <option value="IN_STOCK">Kho này có hàng</option>
-                <option value="UNPREPARED">Chờ kho chuẩn bị</option>
-                <option value="PREPARED">Kho đã giữ / xuất</option>
+                <option value="NOT_PREPARED">Chờ chuẩn bị</option>
+                <option value="PREPARING">Đang chuẩn bị hàng</option>
+                <option value="PACKING">Đang đóng hàng</option>
+                <option value="SHIPPING_OUT">Đang chuyển đi</option>
               </select>
             </div>
           </div>
@@ -797,26 +844,93 @@ export function WarehouseOpsQueue({
                         )}
                       </td>
                       <td className="px-3 py-2.5 align-top">
-                        <span
-                          className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.cls}`}
-                        >
-                          {status.label}
-                        </span>
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold ${prep.badgeCls}`}
+                            >
+                              {prep.shortLabel}
+                            </span>
+                            <span
+                              className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${status.cls}`}
+                            >
+                              {status.label}
+                            </span>
+                          </div>
+                          <div
+                            className="flex items-center gap-1"
+                            title={FULFILLMENT_STEPS.join(" → ")}
+                          >
+                            {FULFILLMENT_STEPS.map((stepLabel, idx) => (
+                              <span
+                                key={stepLabel}
+                                className={`h-1.5 w-5 rounded-full transition ${
+                                  idx <= prep.stage
+                                    ? prep.stage === 3
+                                      ? "bg-[#166534]"
+                                      : prep.stage === 2
+                                        ? "bg-sky-600"
+                                        : prep.stage === 1
+                                          ? "bg-amber-500"
+                                          : "bg-[#B8B0A0]"
+                                    : "bg-[#E4DFD5]"
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 text-right align-top">
-                        {order.hasReservationInThisWarehouse ? (
+                        {order.preparationStatus === "HANDED_OVER" ? (
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold text-[#166534]">
+                            <CheckCircle2 size={13} />
+                            Đang chuyển đi
+                          </span>
+                        ) : order.packingDocumentId && canOperate && onShipOrder ? (
                           <Button
                             size="sm"
-                            variant="secondary"
-                            className="h-7 whitespace-nowrap px-2.5 text-[11px]"
-                            onClick={onJumpOrders}
+                            disabled={!warehouseActive || busyOrderCode === order.orderCode}
+                            className="h-7 whitespace-nowrap bg-sky-700 px-2.5 text-[11px] text-white hover:bg-sky-800"
+                            onClick={async () => {
+                              setBusyOrderCode(order.orderCode);
+                              try {
+                                await onShipOrder(
+                                  order.packingDocumentId!,
+                                  order.orderCode,
+                                  order.shipmentCode
+                                );
+                              } finally {
+                                setBusyOrderCode(null);
+                              }
+                            }}
                           >
-                            Xuất &amp; Bàn giao
+                            {busyOrderCode === order.orderCode ? "Đang xử lý…" : "Chuyển đi"}
+                          </Button>
+                        ) : order.hasReservationInThisWarehouse &&
+                          order.activeReservationId &&
+                          canOperate &&
+                          onPackOrder ? (
+                          <Button
+                            size="sm"
+                            disabled={!warehouseActive || busyOrderCode === order.orderCode}
+                            className="h-7 whitespace-nowrap bg-amber-600 px-2.5 text-[11px] text-white hover:bg-amber-700"
+                            onClick={async () => {
+                              setBusyOrderCode(order.orderCode);
+                              try {
+                                await onPackOrder(
+                                  order.activeReservationId!,
+                                  order.orderCode
+                                );
+                              } finally {
+                                setBusyOrderCode(null);
+                              }
+                            }}
+                          >
+                            {busyOrderCode === order.orderCode ? "Đang đóng…" : "Đóng hàng"}
                           </Button>
                         ) : canOperate &&
                           onReserveOrder &&
-                          !isShipping &&
-                          order.preparationStatus !== "HANDED_OVER" ? (
+                          !isShipping ? (
                           <Button
                             size="sm"
                             disabled={!warehouseActive || order.stockAvailabilityHere === "NONE"}
@@ -825,12 +939,12 @@ export function WarehouseOpsQueue({
                                 ? order.suggestedWarehouses
                                   ? `Kho này chưa có tồn. Kho có hàng: ${order.suggestedWarehouses}`
                                   : "Kho này chưa có tồn cho sản phẩm trong đơn"
-                                : "Giữ hàng FEFO cho đơn này"
+                                : "Bắt đầu chuẩn bị hàng cho đơn này"
                             }
                             className="h-7 whitespace-nowrap px-2.5 text-[11px]"
                             onClick={() => onReserveOrder(order.orderCode)}
                           >
-                            Giữ hàng FEFO
+                            Chuẩn bị hàng
                           </Button>
                         ) : (
                           <span className="whitespace-nowrap text-[11px] text-[#576B60]">—</span>

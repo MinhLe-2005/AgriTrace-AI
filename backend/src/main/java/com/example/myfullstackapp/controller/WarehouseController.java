@@ -181,6 +181,7 @@ public class WarehouseController {
             String preparationWarehouses,
             boolean hasReservationInThisWarehouse,
             UUID activeReservationId,
+            UUID packingDocumentId,
             String shipmentCode,
             String shipmentStatus,
             String shipmentDriverName,
@@ -437,15 +438,35 @@ public class WarehouseController {
                         : Map.of();
 
         Map<Long, UUID> activeReservationByOrderId = new HashMap<>();
+        Map<UUID, Long> orderIdByReservationId = new HashMap<>();
         if (stockReservationRepository != null) {
             for (var r :
                     stockReservationRepository.findByWarehouseIdOrderByCreatedAtDesc(
                             id, org.springframework.data.domain.PageRequest.of(0, 200))) {
+                if (r.getOrderId() != null) {
+                    orderIdByReservationId.put(r.getId(), r.getOrderId());
+                }
                 if (r.getOrderId() != null
                         && r.getStatus() == StockReservation.Status.ACTIVE
                         && r.getExpiresAt() != null
                         && r.getExpiresAt().isAfter(java.time.Instant.now())) {
                     activeReservationByOrderId.putIfAbsent(r.getOrderId(), r.getId());
+                }
+            }
+        }
+        Map<Long, UUID> packingDocByOrderId = new HashMap<>();
+        if (warehouseDocumentRepository != null && !orderIdByReservationId.isEmpty()) {
+            for (var d :
+                    warehouseDocumentRepository.findByWarehouseIdAndTypeOrderByCreatedAtDesc(
+                            id,
+                            WarehouseDocument.Type.OUTBOUND,
+                            org.springframework.data.domain.PageRequest.of(0, 200))) {
+                if (d.getStatus() == WarehouseDocument.Status.CONFIRMED
+                        && d.getReservationId() != null) {
+                    Long oid = orderIdByReservationId.get(d.getReservationId());
+                    if (oid != null) {
+                        packingDocByOrderId.putIfAbsent(oid, d.getId());
+                    }
                 }
             }
         }
@@ -549,6 +570,10 @@ public class WarehouseController {
                                             o.getId() == null
                                                     ? null
                                                     : activeReservationByOrderId.get(o.getId());
+                                    UUID packingDocId =
+                                            o.getId() == null
+                                                    ? null
+                                                    : packingDocByOrderId.get(o.getId());
                                     Shipment sh =
                                             code == null
                                                     ? null
@@ -604,6 +629,7 @@ public class WarehouseController {
                                             prepWhNames,
                                             activeResId != null,
                                             activeResId,
+                                            packingDocId,
                                             sh != null ? sh.getShipmentCode() : o.getShipmentCode(),
                                             sh != null ? sh.getStatus() : null,
                                             sh != null ? sh.getDriverName() : o.getDriverName(),

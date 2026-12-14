@@ -99,4 +99,15 @@ public class OutboundReceiptController {
                 "Outbound confirmed and handed over",
                 documents.quickOutboundHandover(warehouseId, input, actor.getName()));
     }
+
+    @PostMapping("/OUTBOUND/quick-pack")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<DocumentView> quickOutboundPack(
+            @PathVariable UUID warehouseId,
+            @Valid @RequestBody QuickOutboundHandoverInput input,
+            Principal actor) {
+        return ApiResponse.ok(
+                "Đã xác nhận đóng hàng cho đơn",
+                documents.quickOutboundPack(warehouseId, input, actor.getName()));
+    }
 }
