@@ -2288,6 +2288,7 @@ export function WarehouseManager() {
         <WarehouseOrderReservation
           key={`${id}-${reservingOrderCode}`}
           warehouseId={id}
+          pendingOrders={pendingOrders.data ?? []}
           initialOrderCode={reservingOrderCode}
           busy={busy}
           close={() => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, PackageCheck, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,10 +10,11 @@ import { Select } from "@/components/ui/select";
 import { getApiErrorMessage } from "@/lib/api";
 import { warehouseService } from "@/services/warehouse.service";
 import { ORDER_STATUS_LABELS } from "./warehouse-utils";
-import type { EligibleWarehouseOrder } from "@/types/warehouse";
+import type { EligibleWarehouseOrder, PendingWarehouseOrder } from "@/types/warehouse";
 
 interface ReservationProps {
   warehouseId: string;
+  pendingOrders: PendingWarehouseOrder[];
   initialOrderCode?: string;
   busy: boolean;
   close: () => void;
@@ -27,6 +28,7 @@ interface ReservationProps {
 
 export function WarehouseOrderReservation({
   warehouseId,
+  pendingOrders,
   initialOrderCode = "",
   busy,
   close,
@@ -34,6 +36,8 @@ export function WarehouseOrderReservation({
 }: ReservationProps) {
   const [reference, setReference] = useState(initialOrderCode);
   const [searched, setSearched] = useState(initialOrderCode.trim());
+  const [filter, setFilter] = useState("");
+  const [manualLookup, setManualLookup] = useState(false);
   const order = useQuery({
     queryKey: ["warehouse", warehouseId, "eligible-order", searched],
     queryFn: () => warehouseService.lookupOrder(warehouseId, searched),
@@ -46,6 +50,14 @@ export function WarehouseOrderReservation({
     retry: false,
   });
   const matched = searched === reference.trim() && !!searched;
+  const filteredOrders = useMemo(() => {
+    const needle = filter.trim().toLocaleLowerCase("vi-VN");
+    if (!needle) return pendingOrders;
+    return pendingOrders.filter((order) =>
+      [order.orderCode, order.lotCode, order.receiverName, order.receiverPhone, order.receiverAddress, order.productSummary]
+        .some((value) => value?.toLocaleLowerCase("vi-VN").includes(needle))
+    );
+  }, [filter, pendingOrders]);
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -92,12 +104,9 @@ export function WarehouseOrderReservation({
           Không tải được danh sách đơn cần giữ lại.
         </p>
       )}
-      <form
-        className="flex items-end gap-2 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs"
-        onSubmit={search}
-      >
-        <label className="block flex-1 space-y-1 text-xs">
-          <span className="font-semibold text-[#16261E]">Mã đơn hoặc ID</span>
+      <div className="space-y-2 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
+        <label className="block space-y-1 text-xs">
+          <span className="font-semibold text-[#16261E]">Chọn đơn cần chuẩn bị</span>
           <div className="relative">
             <Search
               size={14}
@@ -106,25 +115,80 @@ export function WarehouseOrderReservation({
             />
             <Input
               autoFocus
-              required
-              maxLength={64}
-              className="h-9 pl-8 font-mono text-sm"
-              placeholder="Nhập mã đơn…"
-              value={reference}
+              className="h-9 pl-8 text-sm"
+              placeholder="Tìm mã đơn, mã lô, người nhận hoặc sản phẩm…"
+              value={filter}
               disabled={busy}
-              onChange={(event) => setReference(event.target.value)}
+              onChange={(event) => setFilter(event.target.value)}
             />
           </div>
         </label>
-        <Button
-          type="submit"
-          variant="secondary"
-          className="h-9 whitespace-nowrap px-3.5 text-xs"
-          disabled={busy || !reference.trim()}
+        <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+          {filteredOrders.length ? filteredOrders.map((order) => {
+            const stockLabel = order.hasReservationInThisWarehouse
+              ? "Đã giữ hàng tại kho này"
+              : order.stockAvailabilityHere === "FULL"
+                ? "Có hàng cùng mặt hàng tại kho"
+                : order.stockAvailabilityHere === "PARTIAL"
+                  ? "Một phần mặt hàng có tại kho"
+                  : "Chưa thấy mặt hàng tại kho";
+            const selected = searched === order.orderCode;
+            return (
+              <button
+                key={order.orderCode}
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setReference(order.orderCode);
+                  setSearched(order.orderCode);
+                  setManualLookup(false);
+                }}
+                className={`w-full rounded-xl border p-2.5 text-left transition ${selected
+                  ? "border-emerald-300 bg-emerald-50"
+                  : "border-[#EFECE4] bg-[#FBF9F5] hover:border-emerald-200 hover:bg-emerald-50/50"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                  <span className="font-mono font-bold text-[#16261E]">{order.orderCode}</span>
+                  <span className="text-[10px] text-[#576B60]">{stockLabel}</span>
+                </div>
+                <p className="mt-1 text-xs font-medium text-[#33483B]">{order.receiverName}</p>
+                <p className="mt-0.5 line-clamp-1 text-[11px] text-[#576B60]">{order.productSummary || "Chưa có thông tin sản phẩm"}</p>
+              </button>
+            );
+          }) : (
+            <p className="rounded-xl bg-[#FBF9F5] p-3 text-xs text-[#576B60]">
+              {pendingOrders.length ? "Không tìm thấy đơn khớp với nội dung tìm kiếm." : "Không có đơn đang chờ xử lý tại kho này."}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          className="text-[11px] font-semibold text-[#166534] hover:underline"
+          onClick={() => setManualLookup((value) => !value)}
         >
-          Tra đơn
-        </Button>
-      </form>
+          {manualLookup ? "Ẩn tra cứu mã đơn" : "Không thấy đơn? Tra cứu bằng mã đơn"}
+        </button>
+        {manualLookup && (
+          <form className="flex items-end gap-2" onSubmit={search}>
+            <label className="block flex-1 space-y-1 text-xs">
+              <span className="font-semibold text-[#16261E]">Mã đơn</span>
+              <Input
+                required
+                maxLength={64}
+                className="h-9 font-mono text-sm"
+                placeholder="Nhập mã đơn…"
+                value={reference}
+                disabled={busy}
+                onChange={(event) => setReference(event.target.value)}
+              />
+            </label>
+            <Button type="submit" variant="secondary" className="h-9 px-3.5 text-xs" disabled={busy || !reference.trim()}>
+              Tra đơn
+            </Button>
+          </form>
+        )}
+      </div>
       {matched && order.isFetching && (
         <p role="status" className="mt-3 text-xs text-[#576B60]">
           Đang tra đơn…
