@@ -231,6 +231,12 @@ function TracePage() {
   const [printing, setPrinting] = useState(false);
   const [copied, setCopied] = useState(false);
   const roles = useAuthStore((s) => s.user?.roles);
+  const canPrintQrLabel = Boolean(
+    roles?.some((r) => {
+      const normalized = r.replace(/^ROLE_/i, "").toUpperCase();
+      return normalized === "FARMER" || normalized === "WAREHOUSE" || normalized === "ADMIN";
+    })
+  );
 
   const lookup = (raw: string) => {
     const value = readLotCode(raw);
@@ -572,7 +578,8 @@ function TracePage() {
                     {copied ? <Check size={14} /> : <Copy size={14} />}
                     {copied ? "Đã sao chép" : "Sao chép link"}
                   </Button>
-                  {data.productName &&
+                  {canPrintQrLabel &&
+                    data.productName &&
                     data.farm.certification &&
                     data.farm.name && (
                       <Button
@@ -1103,7 +1110,7 @@ function TracePage() {
               </div>
             </div>
 
-            {printing && (
+            {canPrintQrLabel && printing && (
               <QrLabelModal
                 isOpen
                 onClose={() => setPrinting(false)}
