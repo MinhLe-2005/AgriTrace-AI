@@ -30,6 +30,19 @@ public class TraceabilityChainService {
     private final ShipmentTrackingEventRepository trackingEvents;
     private final ShipmentReceiptRepository receipts;
 
+    @Transactional(readOnly = true)
+    public List<TraceabilityRecord> prioritizeRecords(List<TraceabilityRecord> records) {
+        if (records == null || records.size() <= 1) return records;
+        Map<String, Integer> scores = ledger.lotTraceScores();
+        return records.stream()
+                .sorted(Comparator
+                        .<TraceabilityRecord>comparingInt(r ->
+                                scores.getOrDefault(r.getBatchCode() == null ? "" : r.getBatchCode().trim().toUpperCase(Locale.ROOT), 0))
+                        .reversed()
+                        .thenComparing(Comparator.comparing(TraceabilityRecord::getId, Comparator.nullsLast(Comparator.reverseOrder()))))
+                .toList();
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public TraceabilityChainResponse traceByBatchCode(String requestedCode) {
         if (requestedCode == null || requestedCode.isBlank())

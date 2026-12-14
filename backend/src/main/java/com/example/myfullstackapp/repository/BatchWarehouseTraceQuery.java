@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Repository
 @RequiredArgsConstructor
@@ -97,5 +98,36 @@ public class BatchWarehouseTraceQuery {
                 GROUP BY d.handover_shipment_id ORDER BY handover, d.handover_shipment_id
                 """, Map.of("code", code), (rs, row) -> new Dispatch(rs.getLong("handover_shipment_id"),
                 rs.getBigDecimal("quantity"), rs.getTimestamp("handover").toInstant()));
+    }
+
+    public Map<String, Integer> lotTraceScores() {
+        return jdbc.query("""
+                WITH tracked AS (
+                    SELECT upper(l.code) AS batch_code, l.id::text AS lot_id FROM agri_harvest_lots l
+                    UNION
+                    SELECT upper(b.lot_code) AS batch_code, b.lot_id FROM wh_stock_balances b WHERE b.lot_code IS NOT NULL
+                )
+                SELECT t.batch_code,
+                       CASE
+                           WHEN EXISTS (
+                               SELECT 1 FROM wh_document_lines dl
+                               JOIN wh_documents d ON d.id = dl.document_id
+                               WHERE dl.lot_id = t.lot_id
+                                 AND d.type = 'OUTBOUND'
+                                 AND d.status = 'HANDED_OVER'
+                                 AND d.handover_shipment_id IS NOT NULL
+                           ) THEN 3
+                           WHEN EXISTS (
+                               SELECT 1 FROM wh_stock_movements m
+                               WHERE m.lot_id = t.lot_id
+                                 AND m.type IN ('INBOUND', 'TRANSFER_IN')
+                           ) THEN 2
+                           ELSE 1
+                       END AS score
+                FROM tracked t
+                WHERE t.batch_code IS NOT NULL
+                """, (rs, row) -> Map.entry(rs.getString("batch_code"), rs.getInt("score")))
+                .stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, Math::max));
     }
 }

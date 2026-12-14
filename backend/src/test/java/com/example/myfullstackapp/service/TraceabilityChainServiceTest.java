@@ -102,4 +102,22 @@ class TraceabilityChainServiceTest {
 
         assertThrows(ResourceNotFoundException.class, () -> service.traceByBatchCode("UNKNOWN"));
     }
+
+    @Test
+    void prioritizeRecordsPlacesShippedAndWarehousedLotsAheadOfLegacySamples() {
+        var legacySample = com.example.myfullstackapp.entity.TraceabilityRecord.builder()
+                .id(1L).batchCode("DT-MC-2026-11").productName("Sample").build();
+        var warehouseLot = com.example.myfullstackapp.entity.TraceabilityRecord.builder()
+                .id(15L).batchCode("CX-2026-67").productName("Kale").build();
+        var shippedLot = com.example.myfullstackapp.entity.TraceabilityRecord.builder()
+                .id(12L).batchCode("XL-2026-1211").productName("Lettuce").build();
+        when(ledger.lotTraceScores()).thenReturn(java.util.Map.of(
+                "CX-2026-67", 2,
+                "XL-2026-1211", 3
+        ));
+
+        var ordered = service.prioritizeRecords(List.of(legacySample, warehouseLot, shippedLot));
+        assertEquals(List.of("XL-2026-1211", "CX-2026-67", "DT-MC-2026-11"),
+                ordered.stream().map(com.example.myfullstackapp.entity.TraceabilityRecord::getBatchCode).toList());
+    }
 }
