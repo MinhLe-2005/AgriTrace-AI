@@ -737,6 +737,7 @@ function CustomerDashboardContent() {
   // FEATURE 4: ⭐ Đồng Kiểm Độ Tươi & Đánh Giá Nhận Điểm Thưởng (Photo Freshness Review)
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [reviewOrderCode, setReviewOrderCode] = useState("");
+  const [reviewOrderItems, setReviewOrderItems] = useState<OrderItem[]>([]);
   const [reviewProductName, setReviewProductName] = useState("");
   const [reviewProductImage, setReviewProductImage] = useState("");
   const [reviewLotCode, setReviewLotCode] = useState("");
@@ -749,6 +750,53 @@ function CustomerDashboardContent() {
   const [reviewDriverCheck, setReviewDriverCheck] = useState(true);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [reviewedOrders, setReviewedOrders] = useState<Record<string, boolean>>({});
+  const [reviewedItemKeys, setReviewedItemKeys] = useState<Record<string, boolean>>({});
+
+  function makeReviewItemKey(orderCode: string, productName: string): string {
+    return `${orderCode.replace(/^#/, "").trim().toUpperCase()}::${productName.trim().toLowerCase()}`;
+  }
+
+  function isOrderItemReviewed(orderCode: string, productName: string, itemKeys = reviewedItemKeys): boolean {
+    if (!orderCode || !productName) return false;
+    return Boolean(itemKeys[makeReviewItemKey(orderCode, productName)]);
+  }
+
+  function getUnreviewedOrderItems(order: Order, itemKeys = reviewedItemKeys): OrderItem[] {
+    if (!order.items || order.items.length === 0) return [];
+    return order.items.filter((it) => !isOrderItemReviewed(order.id, it.name, itemKeys));
+  }
+
+  function isWholeOrderReviewed(order: Order, itemKeys = reviewedItemKeys, legacyOrders = reviewedOrders): boolean {
+    if (order.items && order.items.length > 0) {
+      return getUnreviewedOrderItems(order, itemKeys).length === 0;
+    }
+    return Boolean(legacyOrders[order.id]);
+  }
+
+  function applyReviewModalItem(item: OrderItem | undefined, fallbackLot?: string) {
+    setReviewProductName(item?.name || "Nông sản tươi");
+    setReviewProductImage(item?.image || "/images/products/rau-cu-combo.png");
+    setReviewLotCode(item?.lotCodes || fallbackLot || "SP-KL-05");
+    setReviewFarmName(item?.origin || "Nông Trại Xanh Thủy Canh Đà Lạt");
+    setReviewPhotoUrl(item?.image || "/images/products/cai-kale.png");
+  }
+
+  function openReviewModalForOrder(order: Order, preferredItem?: OrderItem) {
+    const items = order.items || [];
+    const targetItem =
+      preferredItem ||
+      items.find((it) => !isOrderItemReviewed(order.id, it.name)) ||
+      items[0];
+    setReviewOrderCode(order.id);
+    setReviewOrderItems(items);
+    applyReviewModalItem(targetItem, order.lotCode);
+    setReviewRating(5);
+    setReviewFreshCheck(true);
+    setReviewColdCheck(true);
+    setReviewDriverCheck(true);
+    setReviewComment("Rau củ rất tươi giòn, cuống mới hái, thùng lạnh bảo quản đạt chuẩn 4.2°C!");
+    setShowReviewModal(true);
+  }
 
   // SHOPEE-STYLE: Chat với Shop & Yêu cầu Trả hàng / Hoàn tiền
   const [chatOrder, setChatOrder] = useState<ApiOrder | null>(null);
@@ -758,30 +806,38 @@ function CustomerDashboardContent() {
   useEffect(() => {
     let cancelled = false;
     let localMap: Record<string, boolean> = {};
+    let localItemsMap: Record<string, boolean> = {};
     try {
       const saved = localStorage.getItem("agri_reviewed_orders");
       if (saved) localMap = JSON.parse(saved);
+      const savedItems = localStorage.getItem("agri_reviewed_items");
+      if (savedItems) localItemsMap = JSON.parse(savedItems);
     } catch {}
     setReviewedOrders(localMap);
+    setReviewedItemKeys(localItemsMap);
 
     const targetEmail = user?.email || "customer@gmail.com";
     reviewService
       .getMyReviews(targetEmail)
       .then((reviews) => {
-        if (cancelled || !reviews?.length) return;
-        setReviewedOrders((prev) => {
-          const merged = { ...prev };
-          for (const rev of reviews) {
-            const rawCode = (rev.orderCode || "").trim();
-            const cleanCode = rawCode.replace(/^#/, "").toUpperCase();
-            if (rawCode) merged[rawCode] = true;
-            if (cleanCode) merged[cleanCode] = true;
+        if (cancelled) return;
+        const serverOrderMap: Record<string, boolean> = {};
+        const serverItemMap: Record<string, boolean> = {};
+        for (const rev of reviews || []) {
+          const rawCode = (rev.orderCode || "").trim();
+          const cleanCode = rawCode.replace(/^#/, "").toUpperCase();
+          if (rawCode) serverOrderMap[rawCode] = true;
+          if (cleanCode) serverOrderMap[cleanCode] = true;
+          if (cleanCode && rev.productName) {
+            serverItemMap[makeReviewItemKey(cleanCode, rev.productName)] = true;
           }
-          try {
-            localStorage.setItem("agri_reviewed_orders", JSON.stringify(merged));
-          } catch {}
-          return merged;
-        });
+        }
+        setReviewedOrders(serverOrderMap);
+        setReviewedItemKeys(serverItemMap);
+        try {
+          localStorage.setItem("agri_reviewed_orders", JSON.stringify(serverOrderMap));
+          localStorage.setItem("agri_reviewed_items", JSON.stringify(serverItemMap));
+        } catch {}
       })
       .catch(() => {});
 
@@ -1052,18 +1108,23 @@ function CustomerDashboardContent() {
         toast.success(`Đã nhận hàng thành công đơn #${orderCode} & cộng +${pts} điểm AgriClub!`);
 
         // FEATURE 4: Tự động mở modal Đồng Kiểm Độ Tươi & Đánh Giá Nhận Điểm
-        setReviewOrderCode(orderCode);
-        setReviewProductName(targetOrd?.items?.[0]?.name || "Nông sản tươi VietGAP");
-        setReviewProductImage(targetOrd?.items?.[0]?.image || "/images/products/rau-cu-combo.png");
-        setReviewLotCode(targetOrd?.lotCode || "SP-KL-05");
-        setReviewFarmName(targetOrd?.items?.[0]?.origin || "Nông Trại Xanh Thủy Canh Đà Lạt");
-        setReviewRating(5);
-        setReviewFreshCheck(true);
-        setReviewColdCheck(true);
-        setReviewDriverCheck(true);
-        setReviewPhotoUrl("");
-        setReviewComment("Rau củ rất tươi giòn, cuống mới hái, thùng lạnh bảo quản đạt chuẩn 4.2°C!");
-        setShowReviewModal(true);
+        if (targetOrd) {
+          openReviewModalForOrder(targetOrd);
+        } else {
+          setReviewOrderCode(orderCode);
+          setReviewOrderItems([]);
+          setReviewProductName("Nông sản tươi VietGAP");
+          setReviewProductImage("/images/products/rau-cu-combo.png");
+          setReviewLotCode("SP-KL-05");
+          setReviewFarmName("Nông Trại Xanh Thủy Canh Đà Lạt");
+          setReviewRating(5);
+          setReviewFreshCheck(true);
+          setReviewColdCheck(true);
+          setReviewDriverCheck(true);
+          setReviewPhotoUrl("");
+          setReviewComment("Rau củ rất tươi giòn, cuống mới hái, thùng lạnh bảo quản đạt chuẩn 4.2°C!");
+          setShowReviewModal(true);
+        }
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Không thể cập nhật trạng thái đơn hàng.";
@@ -1174,35 +1235,58 @@ function CustomerDashboardContent() {
       }
       const gained = pointsAwardedNow ? 20 : 0;
 
-      // 3. Lưu trạng thái đã đánh giá
-      setReviewedOrders((prev) => {
-        const next = { ...prev, [cleanCode]: true, [reviewOrderCode]: true };
-        try {
-          localStorage.setItem("agri_reviewed_orders", JSON.stringify(next));
-        } catch {}
-        return next;
-      });
+      // 3. Lưu trạng thái đã đánh giá theo từng món trong đơn
+      const itemKey = makeReviewItemKey(cleanCode, reviewProductName);
+      const nextItemMap = { ...reviewedItemKeys, [itemKey]: true };
+      setReviewedItemKeys(nextItemMap);
+      try {
+        localStorage.setItem("agri_reviewed_items", JSON.stringify(nextItemMap));
+      } catch {}
+
+      const nextUnreviewed = reviewOrderItems.find(
+        (it) => !isOrderItemReviewed(cleanCode, it.name, nextItemMap)
+      );
+
+      if (!nextUnreviewed) {
+        setReviewedOrders((prev) => {
+          const next = { ...prev, [cleanCode]: true, [reviewOrderCode]: true };
+          try {
+            localStorage.setItem("agri_reviewed_orders", JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+      }
 
       addNotification({
         id: `notif-review-${cleanCode}-${Date.now()}`,
         title:
           gained > 0
             ? `+${gained} Điểm AgriClub từ Đánh Giá Đơn #${cleanCode}`
-            : `Đã ghi nhận đánh giá đơn #${cleanCode}`,
+            : `Đã ghi nhận đánh giá ${reviewProductName} (#${cleanCode})`,
         message:
           gained > 0
             ? `Bạn vừa nhận đúng +${gained} điểm AgriClub vào Thẻ Hội Viên từ đánh giá đơn #${cleanCode}. Dùng điểm này để đổi voucher tại /loyalty.`
-            : `Cảm ơn bạn đã đánh giá đơn #${cleanCode}.`,
+            : `Cảm ơn bạn đã đánh giá sản phẩm ${reviewProductName} trong đơn #${cleanCode}.`,
         type: "voucher",
         link: `/loyalty`,
       });
 
-      toast.success(
-        gained > 0
-          ? `Đánh giá thành công! Đã cộng đúng +${gained} điểm AgriClub.`
-          : "Cảm ơn bạn đã gửi đánh giá đơn hàng!"
-      );
-      setShowReviewModal(false);
+      if (nextUnreviewed) {
+        toast.success(
+          gained > 0
+            ? `Đã đánh giá ${reviewProductName} (+${gained}đ)! Tiếp tục đánh giá ${nextUnreviewed.name}.`
+            : `Đã đánh giá ${reviewProductName}! Tiếp tục đánh giá ${nextUnreviewed.name}.`
+        );
+        applyReviewModalItem(nextUnreviewed);
+        setReviewRating(5);
+      } else {
+        toast.success(
+          gained > 0
+            ? `Đánh giá thành công! Đã cộng đúng +${gained} điểm AgriClub.`
+            : "Cảm ơn bạn đã gửi đánh giá đơn hàng!"
+        );
+        setShowReviewModal(false);
+      }
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err));
     } finally {
@@ -2231,35 +2315,28 @@ function CustomerDashboardContent() {
                       )}
 
                       {/* FEATURE 4: Review Button if DELIVERED or COMPLETED */}
-                      {(order.status === "DELIVERED" || order.status === "COMPLETED") && (
-                        reviewedOrders[order.id] ? (
+                      {(order.status === "DELIVERED" || order.status === "COMPLETED") && (() => {
+                        const remainingItems = getUnreviewedOrderItems(order);
+                        const fullyReviewed = isWholeOrderReviewed(order);
+                        return fullyReviewed ? (
                           <span className="px-3.5 py-1.5 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-default">
                             <CheckCircle2 size={13} className="text-emerald-700" />
                             <span>✓ Đã đồng kiểm 5★ (+20 Điểm)</span>
                           </span>
                         ) : (
                           <button
-                            onClick={() => {
-                              setReviewOrderCode(order.id);
-                              setReviewProductName(order.items[0]?.name || "Nông sản tươi");
-                              setReviewProductImage(order.items[0]?.image || "/images/products/rau-cu-combo.png");
-                              setReviewLotCode(order.lotCode || "SP-KL-05");
-                              setReviewFarmName(order.items[0]?.origin || "Nông Trại Xanh Thủy Canh Đà Lạt");
-                              setReviewRating(5);
-                              setReviewFreshCheck(true);
-                              setReviewColdCheck(true);
-                              setReviewDriverCheck(true);
-                              setReviewPhotoUrl(order.items[0]?.image || "/images/products/cai-kale.png");
-                              setReviewComment("Rau củ rất tươi giòn, cuống mới hái, thùng lạnh bảo quản đạt chuẩn 4.2°C!");
-                              setShowReviewModal(true);
-                            }}
+                            onClick={() => openReviewModalForOrder(order)}
                             className="px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs hover:shadow-xs"
                           >
                             <Star size={13} className="fill-amber-400 text-amber-500" />
-                            <span>Đồng kiểm & Đánh giá (+20đ)</span>
+                            <span>
+                              {order.items.length > 1
+                                ? `Đồng kiểm & Đánh giá (${remainingItems.length}/${order.items.length} món)`
+                                : "Đồng kiểm & Đánh giá (+20đ)"}
+                            </span>
                           </button>
-                        )
-                      )}
+                        );
+                      })()}
 
                       {/* FEATURE: Chat với Shop (Shopee-style) */}
                       <button
@@ -3446,14 +3523,12 @@ function CustomerDashboardContent() {
                       </button>
                     )}
 
-                    {(selectedOrder.status === "DELIVERED" || selectedOrder.status === "COMPLETED") && (
+                    {(selectedOrder.status === "DELIVERED" || selectedOrder.status === "COMPLETED") && !isWholeOrderReviewed(selectedOrder) && (
                       <button
                         onClick={() => {
                           const ord = selectedOrder;
                           setSelectedOrder(null);
-                          setReviewOrderCode(ord.id);
-                          setReviewProductName(ord.items[0]?.name || "Nông sản tươi");
-                          setShowReviewModal(true);
+                          openReviewModalForOrder(ord);
                         }}
                         className="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                       >
@@ -3933,7 +4008,7 @@ function CustomerDashboardContent() {
                 )}
 
               {(selectedOrder.status === "DELIVERED" || selectedOrder.status === "COMPLETED") && (
-                reviewedOrders[selectedOrder.id] ? (
+                isWholeOrderReviewed(selectedOrder) ? (
                   <span className="px-4 py-2 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-default">
                     <CheckCircle2 size={13} className="text-emerald-700" />
                     <span>✓ Đã đồng kiểm 5★ (+20 Điểm)</span>
@@ -3943,18 +4018,7 @@ function CustomerDashboardContent() {
                     onClick={() => {
                       const ord = selectedOrder;
                       setSelectedOrder(null);
-                      setReviewOrderCode(ord.id);
-                      setReviewProductName(ord.items[0]?.name || "Nông sản tươi");
-                      setReviewProductImage(ord.items[0]?.image || "/images/products/rau-cu-combo.png");
-                      setReviewLotCode(ord.lotCode || "SP-KL-05");
-                      setReviewFarmName(ord.items[0]?.origin || "Nông Trại Xanh Thủy Canh Đà Lạt");
-                      setReviewRating(5);
-                      setReviewFreshCheck(true);
-                      setReviewColdCheck(true);
-                      setReviewDriverCheck(true);
-                      setReviewPhotoUrl(ord.items[0]?.image || "/images/products/cai-kale.png");
-                      setReviewComment("Rau củ rất tươi giòn, cuống mới hái, thùng lạnh bảo quản đạt chuẩn 4.2°C!");
-                      setShowReviewModal(true);
+                      openReviewModalForOrder(ord);
                     }}
                     className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
                   >
@@ -4113,6 +4177,39 @@ function CustomerDashboardContent() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 py-4 overflow-y-auto flex-1">
               {/* CỘT 1: Sản phẩm & Ảnh độ tươi thực tế */}
               <div className="space-y-4 md:pr-4 md:border-r border-gray-100">
+                {reviewOrderItems.length > 1 && (
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-bold text-gray-700 block">
+                      Chọn từng món trong đơn #{reviewOrderCode} ({reviewOrderItems.length} món):
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {reviewOrderItems.map((it) => {
+                        const done = isOrderItemReviewed(reviewOrderCode, it.name);
+                        const selected = reviewProductName.trim().toLowerCase() === it.name.trim().toLowerCase();
+                        return (
+                          <button
+                            key={it.name}
+                            type="button"
+                            disabled={done}
+                            onClick={() => applyReviewModalItem(it)}
+                            className={cn(
+                              "px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-all flex items-center gap-1",
+                              done
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default"
+                                : selected
+                                  ? "bg-amber-500 text-white border-amber-600 shadow-xs cursor-pointer"
+                                  : "bg-white text-gray-700 border-gray-200 hover:border-amber-400 cursor-pointer"
+                            )}
+                          >
+                            {done && <CheckCircle2 size={11} className="shrink-0" />}
+                            <span className="truncate max-w-[180px]">{it.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Product Card */}
                 <div className="p-3 bg-emerald-50/50 rounded-2xl border border-emerald-100 flex items-center gap-3">
                   {reviewProductImage ? (
