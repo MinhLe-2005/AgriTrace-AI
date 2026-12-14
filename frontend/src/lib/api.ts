@@ -113,8 +113,26 @@ export function unpack<T>(response: ApiResponse<T> | T) {
   return (response as ApiResponse<T>).data ?? (response as T);
 }
 
+function localizeKnownApiMessage(message: string): string {
+  const zoneMatch = /^Zone capacity exceeded:\s*(.+)$/i.exec(message.trim());
+  if (zoneMatch) {
+    return `Khu vực ${zoneMatch[1].trim()} đã vượt sức chứa tối đa — hãy chọn kệ ở khu khác hoặc tăng sức chứa khu vực.`;
+  }
+  if (/^Location capacity exceeded$/i.test(message.trim())) {
+    return "Vị trí kệ đã vượt sức chứa tối đa — hãy chọn kệ khác hoặc chia sang nhiều kệ.";
+  }
+  if (/^Warehouse capacity exceeded$/i.test(message.trim())) {
+    return "Kho đã vượt sức chứa tối đa — hãy chọn kho khác hoặc tăng sức chứa kho.";
+  }
+  if (/^Zone is inactive$/i.test(message.trim())) {
+    return "Khu vực lưu trữ này đang tạm ngưng hoạt động.";
+  }
+  return message;
+}
+
 export function getApiErrorMessage(error: unknown, fallback = "Có lỗi xảy ra. Vui lòng thử lại.") {
-  return axios.isAxiosError<ApiErrorResponse>(error) ? messageFromError(error) : fallback;
+  const raw = axios.isAxiosError<ApiErrorResponse>(error) ? messageFromError(error) : fallback;
+  return localizeKnownApiMessage(raw);
 }
 
 export function resolveBackendUrl(path?: string | null): string {
