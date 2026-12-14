@@ -1929,7 +1929,7 @@ export function WarehouseManager() {
               <Table
                 head={[
                   "Mã giữ",
-                  "Đơn",
+                  "Đơn / Mặt hàng",
                   "Hết hạn",
                   "Trạng thái",
                   "Đã xuất / Còn lại (kg)",
@@ -1949,11 +1949,39 @@ export function WarehouseManager() {
               >
                 {sortedReservations.map((r) => {
                   const awaitingPayment = r.orderStatus === "PENDING_PAYMENT";
+                  const reservationProducts = new Map<string, { name: string; quantityKg: number }>();
+                  for (const line of r.lines) {
+                    const key = line.productId || line.productName || line.lotCode;
+                    const item = reservationProducts.get(key) ?? {
+                      name: line.productName || line.productId || line.lotCode,
+                      quantityKg: 0,
+                    };
+                    item.quantityKg += line.quantityKg;
+                    reservationProducts.set(key, item);
+                  }
+                  const remainingKg = r.lines.reduce(
+                    (sum, line) => sum + line.quantityKg - (line.dispatchedKg ?? 0),
+                    0
+                  );
+                  const openOrder = ["PENDING", "CONFIRMED", "PAID", "PROCESSING", "SHIPPING"]
+                    .includes((r.orderStatus ?? "").toUpperCase());
+                  const canPrepareAgain =
+                    ["RELEASED", "EXPIRED"].includes(r.status) &&
+                    openOrder && !awaitingPayment && remainingKg > 0.001;
                   return (
                   <tr key={r.id}>
                     <td className="font-mono text-xs text-[#576B60]">{r.id.slice(0, 8)}</td>
                     <td>
                       <div className="font-semibold text-[#16261E]">{r.orderCode ? "#" + r.orderCode : r.orderId}</div>
+                      {!!reservationProducts.size && (
+                        <div className="mt-1 space-y-0.5">
+                          {[...reservationProducts.entries()].map(([key, item]) => (
+                            <p key={key} className="line-clamp-1 text-[11px] text-[#576B60]" title={item.name}>
+                              {item.name} · {quantity(item.quantityKg)} kg
+                            </p>
+                          ))}
+                        </div>
+                      )}
                       {r.orderStatus && (
                         <span
                           className={
@@ -1988,6 +2016,21 @@ export function WarehouseManager() {
                       )}
                     </td>
                     <td>
+                      {canPrepareAgain && (
+                        <Button
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={busy || !warehouse?.active}
+                          onClick={() =>
+                            run(
+                              () => service.prepareOrder(id, r.orderId),
+                              `Đơn #${r.orderCode || r.orderId} đã được giữ hàng lại theo FEFO.`
+                            )
+                          }
+                        >
+                          Chuẩn bị lại
+                        </Button>
+                      )}
                       {(r.status === "ACTIVE" ||
                         r.status === "PARTIALLY_CONSUMED") && (
                         <div className="flex flex-wrap gap-1.5">

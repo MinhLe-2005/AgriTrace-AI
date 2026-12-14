@@ -677,6 +677,8 @@ public class StockReservationService {
             String orderCode,
             String orderStatus,
             Map<UUID, StockBalance> balanceMap) {
+        Map<String, String> productNames = inventory.resolveProductNames(
+                balanceMap.values().stream().map(StockBalance::getProductId).distinct().toList());
         var lines =
                 reservation.getLines().stream()
                         .map(
@@ -695,7 +697,10 @@ public class StockReservationService {
                                             balance.getLotCode(),
                                             balance.getExpiryDate(),
                                             a.getQuantityKg(),
-                                            a.getDispatchedKg());
+                                            a.getDispatchedKg(),
+                                            balance.getProductId(),
+                                            productNames.getOrDefault(
+                                                    balance.getProductId(), balance.getProductId()));
                                 })
                         .toList();
         String status = reservation.getStatus().name();

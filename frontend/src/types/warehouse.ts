@@ -453,6 +453,8 @@ export interface Allocation {
   expiryDate: string;
   quantityKg: number;
   dispatchedKg?: number;
+  productId?: string | null;
+  productName?: string | null;
 }
 export interface Reservation {
   orderCode?: string;

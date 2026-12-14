@@ -243,7 +243,20 @@ public final class WarehouseOperations {
             String lotCode,
             LocalDate expiryDate,
             BigDecimal quantityKg,
-            BigDecimal dispatchedKg) {
+            BigDecimal dispatchedKg,
+            String productId,
+            String productName) {
+        public AllocationView(
+                UUID balanceId,
+                String lotId,
+                UUID locationId,
+                String lotCode,
+                LocalDate expiryDate,
+                BigDecimal quantityKg,
+                BigDecimal dispatchedKg) {
+            this(balanceId, lotId, locationId, lotCode, expiryDate, quantityKg, dispatchedKg, null, null);
+        }
+
         public AllocationView(
                 UUID balanceId,
                 String lotId,
@@ -251,7 +264,7 @@ public final class WarehouseOperations {
                 String lotCode,
                 LocalDate expiryDate,
                 BigDecimal quantityKg) {
-            this(balanceId, lotId, locationId, lotCode, expiryDate, quantityKg, BigDecimal.ZERO);
+            this(balanceId, lotId, locationId, lotCode, expiryDate, quantityKg, BigDecimal.ZERO, null, null);
         }
     }
 
