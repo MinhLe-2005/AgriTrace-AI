@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CheckCircle2, Copy, Crown, Gift, History, Sparkles, Star, Ticket, Wifi } from "lucide-react";
+import { Check, CheckCircle2, Copy, Crown, Gift, History, Lock, LogIn, Sparkles, Star, Ticket, UserPlus, Wifi } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { loyaltyService, type LoyaltyProfile, type LoyaltyRewardItem } from "@/services/loyalty.service";
@@ -120,7 +120,7 @@ export default function LoyaltyPage() {
     ]);
     setRedeemRewards(rewardsList || []);
     setPublicVouchers((vouchersList || []).filter((v) => !v.ownerEmail));
-    if (profileData) setProfile(profileData);
+    setProfile(email ? profileData || null : null);
     setWalletVouchers(walletList || []);
     setSavedCodes((walletList || []).map((v) => v.code.toUpperCase()));
   }
@@ -139,6 +139,7 @@ export default function LoyaltyPage() {
     loadData();
   }, [user?.email]);
 
+  const isLoggedIn = Boolean(user?.email);
   const currentPoints = profile?.currentPoints ?? 0;
   const totalSpent = profile?.totalSpent ?? 0;
   const tierKey = normalizeLoyaltyTier(profile?.tier);
@@ -248,14 +249,25 @@ export default function LoyaltyPage() {
               <span>Kho Mã Giảm Giá</span>
             </Link>
 
-            <Link
-              href="/dashboard/customer?tab=vouchers"
-              className="px-3.5 py-2 rounded-xl bg-white border border-[#E4DFD5] text-[#16261E] hover:bg-[#F6F3EC] text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
-              title="Xem các voucher đã lưu vào ví của tài khoản"
-            >
-              <Ticket size={14} className="text-[#166534]" />
-              <span>Ví Voucher Của Tôi</span>
-            </Link>
+            {isLoggedIn ? (
+              <Link
+                href="/dashboard/customer?tab=vouchers"
+                className="px-3.5 py-2 rounded-xl bg-white border border-[#E4DFD5] text-[#16261E] hover:bg-[#F6F3EC] text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
+                title="Xem các voucher đã lưu vào ví của tài khoản"
+              >
+                <Ticket size={14} className="text-[#166534]" />
+                <span>Ví Voucher Của Tôi</span>
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs whitespace-nowrap"
+                title="Đăng nhập để xem ví điểm và voucher cá nhân"
+              >
+                <LogIn size={14} />
+                <span>Đăng Nhập Hội Viên</span>
+              </Link>
+            )}
           </div>
         </div>
 
@@ -280,96 +292,158 @@ export default function LoyaltyPage() {
               <div className="flex items-center gap-2 text-emerald-200/80">
                 <Wifi size={18} className="rotate-90" />
                 <span className="text-[11px] font-mono tracking-wider">
-                  #{profile?.membershipId ? profile.membershipId.substring(0, 8).toUpperCase() : "AGRI-MEMBER"}
+                  #{isLoggedIn && profile?.membershipId ? profile.membershipId.substring(0, 8).toUpperCase() : "GUEST"}
                 </span>
               </div>
             </div>
 
             {/* Middle: User & Tier */}
-            <div className="my-6 space-y-1 relative z-10">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-xs font-bold text-amber-300">
-                <Star size={12} className="fill-amber-400 text-amber-400" />
-                Hạng Hiện Tại: HỘI VIÊN {tierKey} ({pointsMultiplier.toFixed(1)}x Điểm)
+            {isLoggedIn ? (
+              <div className="my-6 space-y-1 relative z-10">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-xs font-bold text-amber-300">
+                  <Star size={12} className="fill-amber-400 text-amber-400" />
+                  Hạng Hiện Tại: HỘI VIÊN {tierKey} ({pointsMultiplier.toFixed(1)}x Điểm)
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                  {profile?.fullName || user?.name || user?.email}
+                </h2>
+                <p className="text-xs text-emerald-200/90">
+                  Email: <strong>{profile?.userEmail || user?.email}</strong> · Tích điểm: <strong>1 điểm / 10.000đ</strong>
+                </p>
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                {profile?.fullName || user?.name || "Lê Quang Minh"}
-              </h2>
-              <p className="text-xs text-emerald-200/90">
-                Email: <strong>{profile?.userEmail || user?.email || "customer@gmail.com"}</strong> · Tích điểm: <strong>1 điểm / 10.000đ</strong>
-              </p>
-            </div>
+            ) : (
+              <div className="my-6 space-y-1.5 relative z-10">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-bold text-amber-200">
+                  <Lock size={12} />
+                  CHƯA ĐĂNG NHẬP · HỘI VIÊN AGRICLUB
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                  Khách Vãng Lai
+                </h2>
+                <p className="text-xs text-emerald-100/90 leading-relaxed max-w-md">
+                  Đăng nhập tài khoản để xem hạng thẻ cá nhân, số dư điểm tích lũy và đổi các mã giảm giá độc quyền.
+                </p>
+              </div>
+            )}
 
             {/* Bottom Row: Spending Progress */}
-            <div className="pt-4 border-t border-white/10 space-y-2 relative z-10">
-              <div className="flex justify-between items-center text-xs text-emerald-100">
+            {isLoggedIn ? (
+              <div className="pt-4 border-t border-white/10 space-y-2 relative z-10">
+                <div className="flex justify-between items-center text-xs text-emerald-100">
+                  <span>
+                    Tổng chi tiêu tích lũy: <strong>{totalSpent.toLocaleString("vi-VN")} đ</strong>
+                  </span>
+                  <span className="font-medium text-amber-300">
+                    {nextTier === "MAX"
+                      ? "Đạt cấp bậc cao nhất (Kim Cương)"
+                      : `Mục tiêu hạng ${nextTier}: ${nextTierThreshold.toLocaleString("vi-VN")} đ`}
+                  </span>
+                </div>
+
+                <div className="w-full h-2.5 bg-black/40 rounded-full overflow-hidden p-0.5">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-200 rounded-full transition-all duration-700 shadow-sm"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+
+                {nextTier !== "MAX" && (
+                  <p className="text-[11px] text-emerald-200/80">
+                    Tích lũy thêm <strong>{Math.max(0, nextTierThreshold - totalSpent).toLocaleString("vi-VN")} đ</strong> nữa để nâng cấp hạng {nextTier} nhận thêm đặc quyền!
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100/90 relative z-10">
                 <span>
-                  Tổng chi tiêu tích lũy: <strong>{totalSpent.toLocaleString("vi-VN")} đ</strong>
+                  Đăng ký thành viên mới tặng ngay <strong className="text-amber-300">+100 điểm</strong> · Tích <strong>1 điểm / 10.000đ</strong>
                 </span>
-                <span className="font-medium text-amber-300">
-                  {nextTier === "MAX"
-                    ? "Đạt cấp bậc cao nhất (Kim Cương)"
-                    : `Mục tiêu hạng ${nextTier}: ${nextTierThreshold.toLocaleString("vi-VN")} đ`}
+                <span className="font-mono text-[11px] text-amber-200">
+                  Hạng: Đồng → Bạc → Vàng → Kim Cương
                 </span>
               </div>
-
-              <div className="w-full h-2.5 bg-black/40 rounded-full overflow-hidden p-0.5">
-                <div
-                  className="h-full bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-200 rounded-full transition-all duration-700 shadow-sm"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-
-              {nextTier !== "MAX" && (
-                <p className="text-[11px] text-emerald-200/80">
-                  Tích lũy thêm <strong>{Math.max(0, nextTierThreshold - totalSpent).toLocaleString("vi-VN")} đ</strong> nữa để nâng cấp hạng {nextTier} nhận thêm đặc quyền!
-                </p>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Points Box */}
           <div className="bento-card p-6 sm:p-7 flex flex-col justify-between space-y-4">
-            <div>
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-stone-500">
-                Ví Điểm Thưởng Của Bạn
-              </span>
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-4xl sm:text-5xl font-mono font-black text-[#16261E] tracking-tight">
-                  {loading ? "…" : currentPoints}
-                </span>
-                <span className="text-sm font-bold text-[#166534]">điểm khả dụng</span>
-              </div>
-              <p className="text-xs text-stone-600 mt-2 leading-relaxed">
-                Tương đương khoảng <strong>~{(currentPoints * 500).toLocaleString("vi-VN")} đ</strong> giá trị quy đổi voucher giảm giá trên giỏ hàng.
-              </p>
-            </div>
+            {isLoggedIn ? (
+              <>
+                <div>
+                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-stone-500">
+                    Ví Điểm Thưởng Của Bạn
+                  </span>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span className="text-4xl sm:text-5xl font-mono font-black text-[#16261E] tracking-tight">
+                      {loading ? "…" : currentPoints}
+                    </span>
+                    <span className="text-sm font-bold text-[#166534]">điểm khả dụng</span>
+                  </div>
+                  <p className="text-xs text-stone-600 mt-2 leading-relaxed">
+                    Tương đương khoảng <strong>~{(currentPoints * 500).toLocaleString("vi-VN")} đ</strong> giá trị quy đổi voucher giảm giá trên giỏ hàng.
+                  </p>
+                </div>
 
-            <div className="space-y-2 pt-4 border-t border-[#F0ECE1] text-xs">
-              <div className="flex items-center justify-between text-stone-600">
-                <span>Điểm trọn đời:</span>
-                <span className="font-mono font-semibold text-[#16261E]">{profile?.lifetimePoints ?? currentPoints} điểm</span>
-              </div>
-              <div className="flex items-center justify-between text-stone-600">
-                <span>Hạng thẻ:</span>
-                <span className="font-mono font-semibold text-[#166534]">{tierKey}</span>
-              </div>
-            </div>
+                <div className="space-y-2 pt-4 border-t border-[#F0ECE1] text-xs">
+                  <div className="flex items-center justify-between text-stone-600">
+                    <span>Điểm trọn đời:</span>
+                    <span className="font-mono font-semibold text-[#16261E]">{profile?.lifetimePoints ?? currentPoints} điểm</span>
+                  </div>
+                  <div className="flex items-center justify-between text-stone-600">
+                    <span>Hạng thẻ:</span>
+                    <span className="font-mono font-semibold text-[#166534]">{tierKey}</span>
+                  </div>
+                </div>
 
-            <div className="space-y-2">
-              <a
-                href="#redeem-section"
-                className="w-full py-2.5 rounded-xl bg-[#166534] hover:bg-[#14532D] text-white text-xs font-bold text-center transition-colors shadow-xs block"
-              >
-                Đổi Điểm Lấy Voucher Ngay ↓
-              </a>
-              <Link
-                href="/vouchers"
-                className="w-full py-2 rounded-xl bg-[#F6F3EC] hover:bg-[#EFECE4] border border-[#E4DFD5] text-[#16261E] text-xs font-bold text-center transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
-              >
-                <Gift size={14} className="text-amber-700" />
-                <span>Đến Kho Mã Giảm Giá Toàn Sàn →</span>
-              </Link>
-            </div>
+                <div className="space-y-2">
+                  <a
+                    href="#redeem-section"
+                    className="w-full py-2.5 rounded-xl bg-[#166534] hover:bg-[#14532D] text-white text-xs font-bold text-center transition-colors shadow-xs block"
+                  >
+                    Đổi Điểm Lấy Voucher Ngay ↓
+                  </a>
+                  <Link
+                    href="/vouchers"
+                    className="w-full py-2 rounded-xl bg-[#F6F3EC] hover:bg-[#EFECE4] border border-[#E4DFD5] text-[#16261E] text-xs font-bold text-center transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
+                  >
+                    <Gift size={14} className="text-amber-700" />
+                    <span>Đến Kho Mã Giảm Giá Toàn Sàn →</span>
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-stone-500">
+                    Ví Điểm Thưởng AgriClub
+                  </span>
+                  <div className="mt-2 flex items-center gap-2 text-amber-800 bg-amber-50 border border-amber-200 rounded-2xl px-3.5 py-2.5">
+                    <Lock size={16} className="shrink-0" />
+                    <span className="text-sm font-extrabold">Chưa đăng nhập</span>
+                  </div>
+                  <p className="text-xs text-stone-600 leading-relaxed pt-1">
+                    Vui lòng đăng nhập tài khoản để xem điểm khả dụng, theo dõi hạng thẻ và đổi voucher giảm giá khi mua hàng.
+                  </p>
+                </div>
+
+                <div className="space-y-2 pt-2">
+                  <Link
+                    href="/login"
+                    className="w-full py-2.5 rounded-xl bg-[#166534] hover:bg-[#14532D] text-white text-xs font-bold text-center transition-colors shadow-xs flex items-center justify-center gap-1.5"
+                  >
+                    <LogIn size={14} />
+                    <span>Đăng Nhập Xem Điểm &amp; Đổi Quà</span>
+                  </Link>
+                  <Link
+                    href="/register"
+                    className="w-full py-2 rounded-xl bg-[#F6F3EC] hover:bg-[#EFECE4] border border-[#E4DFD5] text-[#16261E] text-xs font-bold text-center transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
+                  >
+                    <UserPlus size={14} className="text-amber-700" />
+                    <span>Đăng Ký Thành Viên (+100 Điểm)</span>
+                  </Link>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -453,9 +527,19 @@ export default function LoyaltyPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-              <span className="px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
-                Điểm của bạn: <strong className="font-mono text-sm">{currentPoints} điểm</strong>
-              </span>
+              {isLoggedIn ? (
+                <span className="px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                  Điểm của bạn: <strong className="font-mono text-sm">{currentPoints} điểm</strong>
+                </span>
+              ) : (
+                <Link
+                  href="/login"
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 hover:bg-amber-100 text-xs font-bold transition-colors flex items-center gap-1.5"
+                >
+                  <LogIn size={13} />
+                  <span>Đăng nhập để đổi điểm / lưu mã</span>
+                </Link>
+              )}
               <Link
                 href="/vouchers"
                 className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs"
@@ -740,7 +824,7 @@ export default function LoyaltyPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {tierList.map((t) => {
-              const isCurrent = t.key === tierKey;
+              const isCurrent = isLoggedIn && t.key === tierKey;
               return (
                 <div
                   key={t.name}
@@ -803,7 +887,20 @@ export default function LoyaltyPage() {
             <span className="text-xs text-gray-400">{transactions.length} giao dịch gần nhất</span>
           </div>
 
-          {transactions.length === 0 ? (
+          {!isLoggedIn ? (
+            <div className="text-center py-8 space-y-3">
+              <p className="text-xs text-gray-500">
+                Vui lòng đăng nhập tài khoản để xem lịch sử cộng điểm và đổi quà AgriClub của bạn.
+              </p>
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-colors"
+              >
+                <LogIn size={13} />
+                <span>Đăng Nhập Ngay</span>
+              </Link>
+            </div>
+          ) : transactions.length === 0 ? (
             <div className="text-center py-8 text-xs text-gray-400">
               Chưa có giao dịch biến động điểm nào. Đặt đơn hàng mới để bắt đầu tích lũy!
             </div>

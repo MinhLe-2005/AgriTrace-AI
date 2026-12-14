@@ -191,13 +191,23 @@ export default function VouchersPage() {
 
             {/* Quick action: Link to Customer Wallet */}
             <div className="flex flex-wrap items-center gap-3">
-              <Link
-                href="/dashboard/customer?tab=vouchers"
-                className="px-4 py-2.5 rounded-xl bg-amber-300 text-[#16261E] hover:bg-amber-200 text-xs font-bold transition-all flex items-center gap-2 shadow-sm"
-              >
-                <Ticket size={15} className="text-[#16261E]" />
-                <span>Ví voucher của tôi ({claimedCodes.length})</span>
-              </Link>
+              {user?.email ? (
+                <Link
+                  href="/dashboard/customer?tab=vouchers"
+                  className="px-4 py-2.5 rounded-xl bg-amber-300 text-[#16261E] hover:bg-amber-200 text-xs font-bold transition-all flex items-center gap-2 shadow-sm"
+                >
+                  <Ticket size={15} className="text-[#16261E]" />
+                  <span>Ví voucher của tôi ({claimedCodes.length})</span>
+                </Link>
+              ) : (
+                <Link
+                  href="/login"
+                  className="px-4 py-2.5 rounded-xl bg-amber-300 text-[#16261E] hover:bg-amber-200 text-xs font-bold transition-all flex items-center gap-2 shadow-sm"
+                >
+                  <Ticket size={15} className="text-[#16261E]" />
+                  <span>Đăng nhập xem ví voucher</span>
+                </Link>
+              )}
               <Link
                 href="/loyalty"
                 className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-xs font-semibold transition-all flex items-center gap-2"
