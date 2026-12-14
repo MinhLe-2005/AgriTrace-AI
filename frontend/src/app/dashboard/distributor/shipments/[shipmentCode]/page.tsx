@@ -77,6 +77,13 @@ function distanceInMeters(first: GpsPosition, second: GpsPosition) {
 }
 
 const reverseGeocodeCache = new Map<string, string>();
+const reverseGeocodeFailureUntil = new Map<string, number>();
+const reverseGeocodeInFlight = new Map<string, Promise<string>>();
+const REVERSE_GEOCODE_FAILURE_COOLDOWN_MS = 3 * 60_000;
+const NOMINATIM_MIN_INTERVAL_MS = 1100;
+const MAX_BACKFILL_GEOCODES = 5;
+let lastNominatimRequestAt = 0;
+let nominatimQueue: Promise<void> = Promise.resolve();
 
 function gpsCoordKey(position: Pick<GpsPosition, "latitude" | "longitude">) {
   return `${position.latitude.toFixed(4)},${position.longitude.toFixed(4)}`;
@@ -88,6 +95,25 @@ function gpsLocationLabel(
   return `GPS: ${position.latitude.toFixed(6)}, ${position.longitude.toFixed(6)}`;
 }
 
+function canAttemptReverseGeocode(key: string): boolean {
+  if (reverseGeocodeCache.has(key)) return false;
+  const retryAt = reverseGeocodeFailureUntil.get(key);
+  if (retryAt !== undefined && Date.now() < retryAt) return false;
+  return true;
+}
+
+function enqueueNominatimSlot(): Promise<void> {
+  const next = nominatimQueue.then(async () => {
+    const waitMs = Math.max(0, lastNominatimRequestAt + NOMINATIM_MIN_INTERVAL_MS - Date.now());
+    if (waitMs > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+    }
+    lastNominatimRequestAt = Date.now();
+  });
+  nominatimQueue = next.catch(() => undefined);
+  return next;
+}
+
 async function reverseGeocodeLocation(
   position: Pick<GpsPosition, "latitude" | "longitude">
 ): Promise<string> {
@@ -95,34 +121,57 @@ async function reverseGeocodeLocation(
   const cached = reverseGeocodeCache.get(key);
   if (cached) return cached;
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 3500);
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(position.latitude)}&lon=${encodeURIComponent(position.longitude)}&accept-language=vi`,
-      { signal: controller.signal }
-    );
-    if (!res.ok) return gpsLocationLabel(position);
-    const data = (await res.json()) as {
-      display_name?: string;
-      address?: Record<string, string | undefined>;
-    };
-    const addr = data.address ?? {};
-    const street = [addr.house_number, addr.road].filter(Boolean).join(" ").trim();
-    const ward = addr.suburb || addr.quarter || addr.neighbourhood || addr.village || addr.hamlet || "";
-    const district = addr.city_district || addr.town || addr.county || addr.district || "";
-    const city = addr.city || addr.state || addr.province || "";
-    const parts = [street, ward, district, city].filter((part) => part && part.trim().length > 0);
-    const formatted = (parts.length > 0 ? parts.join(", ") : data.display_name || "").trim();
-    if (!formatted) return gpsLocationLabel(position);
-    const clipped = formatted.length > 200 ? formatted.slice(0, 197) + "..." : formatted;
-    reverseGeocodeCache.set(key, clipped);
-    return clipped;
-  } catch {
+  const failureUntil = reverseGeocodeFailureUntil.get(key);
+  if (failureUntil !== undefined && Date.now() < failureUntil) {
     return gpsLocationLabel(position);
-  } finally {
-    window.clearTimeout(timer);
   }
+
+  const existing = reverseGeocodeInFlight.get(key);
+  if (existing) return existing;
+
+  const task = (async () => {
+    await enqueueNominatimSlot();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(position.latitude)}&lon=${encodeURIComponent(position.longitude)}&accept-language=vi`,
+        { signal: controller.signal }
+      );
+      if (!res.ok) {
+        reverseGeocodeFailureUntil.set(key, Date.now() + REVERSE_GEOCODE_FAILURE_COOLDOWN_MS);
+        return gpsLocationLabel(position);
+      }
+      const data = (await res.json()) as {
+        display_name?: string;
+        address?: Record<string, string | undefined>;
+      };
+      const addr = data.address ?? {};
+      const street = [addr.house_number, addr.road].filter(Boolean).join(" ").trim();
+      const ward = addr.suburb || addr.quarter || addr.neighbourhood || addr.village || addr.hamlet || "";
+      const district = addr.city_district || addr.town || addr.county || addr.district || "";
+      const city = addr.city || addr.state || addr.province || "";
+      const parts = [street, ward, district, city].filter((part) => part && part.trim().length > 0);
+      const formatted = (parts.length > 0 ? parts.join(", ") : data.display_name || "").trim();
+      if (!formatted) {
+        reverseGeocodeFailureUntil.set(key, Date.now() + REVERSE_GEOCODE_FAILURE_COOLDOWN_MS);
+        return gpsLocationLabel(position);
+      }
+      const clipped = formatted.length > 200 ? formatted.slice(0, 197) + "..." : formatted;
+      reverseGeocodeCache.set(key, clipped);
+      reverseGeocodeFailureUntil.delete(key);
+      return clipped;
+    } catch {
+      reverseGeocodeFailureUntil.set(key, Date.now() + REVERSE_GEOCODE_FAILURE_COOLDOWN_MS);
+      return gpsLocationLabel(position);
+    } finally {
+      window.clearTimeout(timer);
+      reverseGeocodeInFlight.delete(key);
+    }
+  })();
+
+  reverseGeocodeInFlight.set(key, task);
+  return task;
 }
 
 function googleMapsUrl(
@@ -386,8 +435,9 @@ export default function ShipmentDetailPage() {
     }
     const pending = new Map<string, Pick<GpsPosition, "latitude" | "longitude">>();
     for (const pos of targets) {
+      if (pending.size >= MAX_BACKFILL_GEOCODES) break;
       const key = gpsCoordKey(pos);
-      if (!resolvedAddresses[key] && !pending.has(key)) {
+      if (!resolvedAddresses[key] && !pending.has(key) && canAttemptReverseGeocode(key)) {
         pending.set(key, pos);
       }
     }
@@ -645,9 +695,9 @@ export default function ShipmentDetailPage() {
                     <>
                       <p className="text-xs font-semibold text-amber-950 leading-snug">
                         {resolvedAddresses[gpsCoordKey(displayedGps)] ||
-                          (shipment.currentLocation && !shipment.currentLocation.startsWith("GPS:")
-                            ? shipment.currentLocation
-                            : "Đang xác định địa chỉ cụ thể…")}
+                          (events[0]?.location && !events[0].location.startsWith("GPS:")
+                            ? events[0].location
+                            : `${displayedGps.latitude.toFixed(6)}, ${displayedGps.longitude.toFixed(6)}`)}
                       </p>
                       <p className="font-mono text-[10px] text-amber-800/80">
                         {displayedGps.latitude.toFixed(6)},{" "}
