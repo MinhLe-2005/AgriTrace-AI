@@ -1366,6 +1366,7 @@ export function WarehouseManager() {
                 canOperate={canOperateWarehouse}
                 documents={documents.data ?? []}
                 reservations={reservations.data ?? []}
+                locations={locations.data ?? []}
                 alerts={alerts.data ?? []}
                 incomingLots={incomingFarmerLots.data ?? []}
                 defectReports={defectReports.data ?? []}

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowDownToLine,
+  ArrowUpDown,
   ArrowUpFromLine,
   Check,
   Clock,
@@ -360,6 +361,11 @@ export function WarehouseHeatmapPanel({
   const [layer, setLayer] = useState<Layer>("overall");
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [stateFilter, setStateFilter] = useState<"ALL" | HeatmapState>("ALL");
+  const [quickFilter, setQuickFilter] = useState<"NONE" | "EXPIRING_SOON" | "EMPTY_SHELF">("NONE");
+  const [tableSortKey, setTableSortKey] = useState<
+    "state" | "code" | "expiry" | "occupancy" | "temperature"
+  >("state");
+  const [tableSortDir, setTableSortDir] = useState<"asc" | "desc">("asc");
   const [level, setLevel] = useState(1);
   const [search, setSearch] = useState("");
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
@@ -435,6 +441,17 @@ export function WarehouseHeatmapPanel({
   );
 
   const searchTerm = debouncedSearch.trim().toLocaleLowerCase("vi");
+  const expiryWarnDays = map.data?.expiryWarningDays ?? 3;
+  const isExpiringSoon = (c: HeatmapCell) => {
+    if (c.expiry.state === "WARNING" || c.expiry.state === "DANGER") return true;
+    if (!c.earliestExpiry) return false;
+    const ms = new Date(c.earliestExpiry).getTime() - Date.now();
+    return Number.isFinite(ms) && ms <= expiryWarnDays * 86_400_000;
+  };
+  const isEmptyShelf = (c: HeatmapCell) => c.quantityKg <= 0 && c.lots.length === 0;
+  const expiringSoonCount = cells.filter(isExpiringSoon).length;
+  const emptyShelfCount = cells.filter(isEmptyShelf).length;
+
   const matchesZone = (c: HeatmapCell) =>
     zoneFilter === "ALL"
       ? true
@@ -443,9 +460,16 @@ export function WarehouseHeatmapPanel({
         : c.zoneId === zoneFilter;
   const matchesState = (c: HeatmapCell) =>
     stateFilter === "ALL" ? true : c[layer].state === stateFilter;
+  const matchesQuick = (c: HeatmapCell) =>
+    quickFilter === "NONE"
+      ? true
+      : quickFilter === "EXPIRING_SOON"
+        ? isExpiringSoon(c)
+        : isEmptyShelf(c);
   const matches = (c: HeatmapCell) =>
     matchesZone(c) &&
     matchesState(c) &&
+    matchesQuick(c) &&
     (!searchTerm ||
       [
         c.code,
@@ -457,6 +481,17 @@ export function WarehouseHeatmapPanel({
         .join(" ")
         .toLocaleLowerCase("vi")
         .includes(searchTerm));
+
+  const toggleTableSort = (
+    key: "state" | "code" | "expiry" | "occupancy" | "temperature"
+  ) => {
+    if (tableSortKey === key) {
+      setTableSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setTableSortKey(key);
+      setTableSortDir(key === "occupancy" ? "desc" : "asc");
+    }
+  };
 
   async function mutate(operation: () => Promise<unknown>, message: string) {
     setBusy(true);
@@ -794,6 +829,37 @@ export function WarehouseHeatmapPanel({
                     </button>
                   );
                 })}
+                <span className="mx-0.5 h-3.5 w-px bg-[#E4DFD5]" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQuickFilter((q) => (q === "EXPIRING_SOON" ? "NONE" : "EXPIRING_SOON"))
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition",
+                    quickFilter === "EXPIRING_SOON"
+                      ? "border-amber-500 bg-amber-600 text-white shadow-2xs"
+                      : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                  )}
+                >
+                  <Clock size={11} />
+                  Sắp hết hạn ≤ {expiryWarnDays} ngày ({expiringSoonCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQuickFilter((q) => (q === "EMPTY_SHELF" ? "NONE" : "EMPTY_SHELF"))
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition",
+                    quickFilter === "EMPTY_SHELF"
+                      ? "border-[#166534] bg-[#166534] text-white shadow-2xs"
+                      : "border-[#E4DFD5] bg-[#FBF9F5] text-[#576B60] hover:bg-[#F4F1EA] hover:text-[#16261E]"
+                  )}
+                >
+                  <Package size={11} />
+                  Kệ còn trống ({emptyShelfCount})
+                </button>
               </div>
               <span className="text-[11px] font-medium text-[#576B60]">
                 Cập nhật {time(map.data.generatedAt)}
@@ -818,15 +884,60 @@ export function WarehouseHeatmapPanel({
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="max-h-[620px] overflow-auto">
                 <table className="w-full min-w-[920px] text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[#E4DFD5] bg-[#FBF9F5] text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
-                      <th className="px-4 py-3">Mã kệ / Vị trí</th>
-                      <th className="px-4 py-3">Hàng hóa &amp; Lô đang lưu</th>
-                      <th className="px-4 py-3">Tồn / Sức chứa</th>
-                      <th className="px-4 py-3">Nhiệt độ &amp; Độ ẩm</th>
-                      <th className="px-4 py-3">Trạng thái</th>
+                  <thead className="sticky top-0 z-10 bg-[#FBF9F5] shadow-[inset_0_-1px_0_#E4DFD5]">
+                    <tr className="text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
+                      <th className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleTableSort("code")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-[#16261E]"
+                        >
+                          Mã kệ / Vị trí
+                          <ArrowUpDown size={11} />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleTableSort("expiry")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-[#16261E]"
+                        >
+                          Hàng hóa &amp; HSD gần nhất
+                          <ArrowUpDown size={11} />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleTableSort("occupancy")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-[#16261E]"
+                        >
+                          Tồn / Sức chứa
+                          <ArrowUpDown size={11} />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleTableSort("temperature")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-[#16261E]"
+                        >
+                          Nhiệt độ &amp; Độ ẩm
+                          <ArrowUpDown size={11} />
+                        </button>
+                      </th>
+                      <th className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleTableSort("state")}
+                          className="inline-flex items-center gap-1 uppercase hover:text-[#16261E]"
+                        >
+                          Trạng thái
+                          <ArrowUpDown size={11} />
+                        </button>
+                      </th>
                       <th className="px-4 py-3 text-right">Thao tác</th>
                     </tr>
                   </thead>
@@ -834,10 +945,30 @@ export function WarehouseHeatmapPanel({
                     {cells
                       .filter(matches)
                       .sort((a, b) => {
+                        const dir = tableSortDir === "asc" ? 1 : -1;
+                        if (tableSortKey === "code") {
+                          return dir * a.code.localeCompare(b.code, "vi");
+                        }
+                        if (tableSortKey === "occupancy") {
+                          const diff = a.occupancyPercent - b.occupancyPercent;
+                          return diff !== 0 ? dir * diff : a.code.localeCompare(b.code, "vi");
+                        }
+                        if (tableSortKey === "expiry") {
+                          const ea = a.earliestExpiry || "9999-12-31";
+                          const eb = b.earliestExpiry || "9999-12-31";
+                          const diff = ea.localeCompare(eb);
+                          return diff !== 0 ? dir * diff : a.code.localeCompare(b.code, "vi");
+                        }
+                        if (tableSortKey === "temperature") {
+                          const ta = a.reading?.fresh ? a.reading.temperature : Number.POSITIVE_INFINITY;
+                          const tb = b.reading?.fresh ? b.reading.temperature : Number.POSITIVE_INFINITY;
+                          const diff = ta - tb;
+                          return diff !== 0 ? dir * diff : a.code.localeCompare(b.code, "vi");
+                        }
                         const rank = (s: HeatmapState) =>
                           s === "DANGER" ? 0 : s === "WARNING" ? 1 : s === "GOOD" ? 2 : s === "UNKNOWN" ? 3 : 4;
                         const diff = rank(a[layer].state) - rank(b[layer].state);
-                        if (diff !== 0) return diff;
+                        if (diff !== 0) return dir * diff;
                         return a.code.localeCompare(b.code, "vi");
                       })
                       .map((cell) => {
