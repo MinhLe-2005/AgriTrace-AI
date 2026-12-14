@@ -664,6 +664,64 @@ export function WarehouseManager() {
       setBusy(false);
     }
   }
+  function openReceiveTransferModal(d: WarehouseDocument) {
+    const activeLocalLocations = (locations.data ?? []).filter(
+      (loc) => loc.active
+    );
+    const locationOptions = activeLocalLocations.map((loc) => ({
+      value: loc.id,
+      label: `${loc.zoneCode ? `[${loc.zoneCode}] ` : ""}${loc.code} – ${loc.name}`,
+    }));
+    setAction({
+      title: "Tiếp nhận hàng chuyển kho",
+      fields: [
+        ...d.lines.flatMap((l) => {
+          const lotMeta = labelByLotId.get(l.lotId) ?? inboundLotById.get(l.lotId);
+          const lotTitle = lotMeta?.lotCode
+            ? `${lotMeta.lotCode} (${lotMeta.productName || lotMeta.productId})`
+            : `Lô #${l.lotId}`;
+          return [
+            {
+              name: "receive-" + l.id,
+              label:
+                lotTitle +
+                " · Tổng nhận (kg) (đã nhận " +
+                quantity(l.receivedKg) +
+                ")",
+              type: "number",
+              min: roundKg(l.receivedKg ?? 0),
+              max: roundKg(l.quantityKg),
+              step: 0.001,
+              value: roundKg(l.quantityKg),
+            },
+            {
+              name: "target-loc-" + l.id,
+              label: lotTitle + " · Vị trí kệ nhận tại kho",
+              value: l.targetLocationId ?? "",
+              options: locationOptions,
+            },
+          ];
+        }),
+        {
+          name: "note",
+          label: "Ghi chú nhận hàng",
+          optional: true,
+        },
+      ],
+      submit: (data) =>
+        service.receive(
+          id,
+          d.id,
+          d.lines.map((l) => ({
+            lineId: l.id ?? "",
+            receivedKg: num(data, "receive-" + l.id),
+            targetLocationId: str(data, "target-loc-" + l.id),
+          })),
+          str(data, "note")
+        ),
+    });
+  }
+
   function openNewDocument(
     docType: DocumentType,
     line: { lotId: string; locationId: string } | null = null,
@@ -1788,63 +1846,7 @@ export function WarehouseManager() {
                     ),
                 })
               }
-              onReceiveTransfer={(d) => {
-                const activeLocalLocations = (locations.data ?? []).filter(
-                  (loc) => loc.active
-                );
-                const locationOptions = activeLocalLocations.map((loc) => ({
-                  value: loc.id,
-                  label: `${loc.zoneCode ? `[${loc.zoneCode}] ` : ""}${loc.code} – ${loc.name}`,
-                }));
-                setAction({
-                  title: "Nhận hàng chuyển kho",
-                  fields: [
-                    ...d.lines.flatMap((l) => {
-                      const lotMeta = labelByLotId.get(l.lotId);
-                      const lotTitle = lotMeta?.lotCode
-                        ? `${lotMeta.lotCode} (${lotMeta.productName || lotMeta.productId})`
-                        : `Lô #${l.lotId}`;
-                      return [
-                        {
-                          name: "receive-" + l.id,
-                          label:
-                            lotTitle +
-                            " · Tổng nhận (kg) (đã nhận " +
-                            quantity(l.receivedKg) +
-                            ")",
-                          type: "number",
-                          min: roundKg(l.receivedKg ?? 0),
-                          max: roundKg(l.quantityKg),
-                          step: 0.001,
-                          value: roundKg(l.quantityKg),
-                        },
-                        {
-                          name: "target-loc-" + l.id,
-                          label: lotTitle + " · Vị trí kệ nhận tại kho",
-                          value: l.targetLocationId ?? "",
-                          options: locationOptions,
-                        },
-                      ];
-                    }),
-                    {
-                      name: "note",
-                      label: "Ghi chú nhận hàng",
-                      optional: true,
-                    },
-                  ],
-                  submit: (data) =>
-                    service.receive(
-                      id,
-                      d.id,
-                      d.lines.map((l) => ({
-                        lineId: l.id ?? "",
-                        receivedKg: num(data, "receive-" + l.id),
-                        targetLocationId: str(data, "target-loc-" + l.id),
-                      })),
-                      str(data, "note")
-                    ),
-                });
-              }}
+              onReceiveTransfer={(d) => openReceiveTransferModal(d)}
               onHandover={(d) =>
                 setAction({
                   title: "Ghi nhận bàn giao",
@@ -2554,15 +2556,33 @@ export function WarehouseManager() {
               <Status value={detail.status} />
             </div>
             {detail.type === "TRANSFER" && detail.targetWarehouseId && (
-              <p className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
-                Kho đích:{" "}
-                <strong>
-                  {warehouseById.get(detail.targetWarehouseId)?.name ??
-                    warehouseNamesById.get(detail.targetWarehouseId) ??
-                    detail.targetWarehouseId.slice(0, 8)}
-                </strong>
-                {detail.targetWarehouseId === detail.warehouseId && " (Đổi kệ nội bộ)"}
-              </p>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+                {detail.targetWarehouseId === detail.warehouseId ? (
+                  <span>
+                    Đổi kệ nội bộ tại{" "}
+                    <strong>
+                      {warehouseById.get(detail.warehouseId)?.name ??
+                        warehouseNamesById.get(detail.warehouseId) ??
+                        "Kho hiện tại"}
+                    </strong>
+                  </span>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>Tuyến chuyển kho:</span>
+                    <strong>
+                      {warehouseById.get(detail.warehouseId)?.name ??
+                        warehouseNamesById.get(detail.warehouseId) ??
+                        "Kho gửi"}
+                    </strong>
+                    <span>→</span>
+                    <strong>
+                      {warehouseById.get(detail.targetWarehouseId)?.name ??
+                        warehouseNamesById.get(detail.targetWarehouseId) ??
+                        "Kho nhận"}
+                    </strong>
+                  </div>
+                )}
+              </div>
             )}
             {detail.note && (
               <p className="rounded-xl border border-[#E4DFD5] bg-white px-3 py-2 text-xs text-[#576B60]">
@@ -2593,7 +2613,13 @@ export function WarehouseManager() {
                     </span>
                   </p>
                   <p className="text-[#576B60]">
-                    Vị trí: <span className="text-[#16261E]">{locationLabel(l.locationId)}</span>
+                    Vị trí:{" "}
+                    <span className="text-[#16261E]">
+                      {locationCodeById.get(l.locationId) ??
+                        (detail.type === "TRANSFER" && detail.warehouseId !== id
+                          ? "Kệ kho gửi"
+                          : locationLabel(l.locationId))}
+                    </span>
                     {l.targetLocationId ? (
                       <> → <strong className="text-[#16261E]">{locationLabel(l.targetLocationId)}</strong></>
                     ) : detail.type === "TRANSFER" &&
@@ -2640,7 +2666,25 @@ export function WarehouseManager() {
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4DFD5] pt-3">
-              {detail.type === "INBOUND" &&
+              {detail.type === "TRANSFER" &&
+              detail.status === "IN_TRANSIT" &&
+              detail.targetWarehouseId === id &&
+              detail.warehouseId !== id &&
+              canOperateWarehouse &&
+              warehouse?.active ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 text-xs"
+                  onClick={() => {
+                    const targetDoc = detail;
+                    setDetail(null);
+                    openReceiveTransferModal(targetDoc);
+                  }}
+                >
+                  Tiếp nhận hàng vào kho
+                </Button>
+              ) : detail.type === "INBOUND" &&
               detail.status === "CONFIRMED" &&
               detail.lines.length > 0 &&
               warehouse?.active ? (

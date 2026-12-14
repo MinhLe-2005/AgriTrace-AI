@@ -121,6 +121,9 @@ export function WarehouseDocumentEditor({
     editingDocument?.shipmentCode ?? ""
   );
   const [lotSearch, setLotSearch] = useState(initialLotSearch);
+  const [showLotTools, setShowLotTools] = useState(
+    !(type === "INBOUND" && !!initialLine?.lotId)
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [fefoSuggestion, setFefoSuggestion] = useState<Allocation[] | null>(
     null
@@ -529,19 +532,30 @@ export function WarehouseDocumentEditor({
         className="max-h-[78vh] space-y-3.5 overflow-y-auto overscroll-contain pr-1"
         onSubmit={submit}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E4DFD5] bg-white px-4 py-2.5 text-xs shadow-2xs">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#576B60]">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold text-[#16261E]">
               {currentWarehouse?.name ?? "Đang tải kho"}
             </span>
-            <span className="text-[#8B978E]">·</span>
-            <span className="rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2.5 py-0.5 font-semibold capitalize text-[#166534]">
+            <span>·</span>
+            <span className="rounded-full bg-[#F4F1EA] px-2 py-0.5 text-[11px] font-semibold capitalize text-[#166534]">
               {names[type]}
             </span>
           </div>
-          <span className="text-[#576B60]">
-            {count ? "Đơn vị: kg · Nhập số lượng thực tế (gồm 0)" : "Đơn vị: kg"}
-          </span>
+          <div className="flex items-center gap-3">
+            {type === "INBOUND" && !showLotTools && (
+              <button
+                type="button"
+                onClick={() => setShowLotTools(true)}
+                className="font-semibold text-[#166534] hover:underline"
+              >
+                + Tìm / quét QR thêm lô
+              </button>
+            )}
+            <span>
+              {count ? "Đơn vị: kg · Nhập số lượng thực tế (gồm 0)" : "Đơn vị: kg"}
+            </span>
+          </div>
         </div>
 
         {type === "RETURN_IN" && (
@@ -592,7 +606,7 @@ export function WarehouseDocumentEditor({
           </p>
         )}
 
-        {(type === "TRANSFER" || type === "INBOUND" || type === "RETURN_IN") && (
+        {(type === "TRANSFER" || type === "RETURN_IN") && (
           <div className="grid gap-3 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs sm:grid-cols-2">
             {type === "TRANSFER" && (
               <label
@@ -629,7 +643,6 @@ export function WarehouseDocumentEditor({
             )}
 
             {((type === "TRANSFER" && target !== warehouseId) ||
-              type === "INBOUND" ||
               type === "RETURN_IN") && (
               <label
                 className={
@@ -640,9 +653,7 @@ export function WarehouseDocumentEditor({
                 <span className="font-semibold text-[#16261E]">
                   {type === "TRANSFER"
                     ? "Mã chuyến (tùy chọn)"
-                    : type === "RETURN_IN"
-                      ? "Mã chuyến hoàn trả (tùy chọn)"
-                      : "Mã chuyến nhập (nếu có)"}
+                    : "Mã chuyến hoàn trả (tùy chọn)"}
                 </span>
                 <Input
                   value={shipmentCode}
@@ -662,53 +673,55 @@ export function WarehouseDocumentEditor({
           </div>
         )}
 
-        <div className="space-y-2 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
-          <div className="relative">
-            <Search
-              size={14}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#576B60]"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label="Tìm nhanh lô theo tên nông sản hoặc mã lô"
-              type="search"
-              className="h-9 bg-[#FBF9F5] pl-8 text-xs"
-              placeholder="Tìm nhanh lô theo tên nông sản hoặc mã lô…"
-              value={lotSearch}
-              disabled={busy || checkingFefo}
-              onChange={(event) => setLotSearch(event.target.value)}
-            />
-          </div>
-
-          {lotSearch.trim() && matchingLotIds.size === 0 && (
-            <p role="status" className="text-xs text-[#576B60]">
-              Không tìm thấy lô phù hợp trong danh sách.
-            </p>
-          )}
-
-          {type === "INBOUND" && (
-            <div className="space-y-2 border-t border-[#EFECE4] pt-2.5">
-              <LotQrReader onCode={lookupLot} disabled={busy || readingLot} />
-              {lotSearch.trim() && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="h-8 px-2.5 text-xs"
-                  disabled={busy || readingLot}
-                  onClick={() => lookupLot(lotSearch)}
-                >
-                  Tra mã &ldquo;{lotSearch.trim()}&rdquo; &amp; điền vào phiếu
-                </Button>
-              )}
-              {readingLot && (
-                <p role="status" className="text-xs text-[#166534]">
-                  Đang tra mã lô…
-                </p>
+        {showLotTools && (
+          <div className="space-y-2 rounded-2xl border border-[#E4DFD5] bg-white p-3 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#576B60]"
+                  aria-hidden="true"
+                />
+                <Input
+                  aria-label="Tìm nhanh lô theo tên nông sản hoặc mã lô"
+                  type="search"
+                  className="h-9 bg-[#FBF9F5] pl-8 text-xs"
+                  placeholder="Tìm nhanh lô theo tên nông sản hoặc mã lô…"
+                  value={lotSearch}
+                  disabled={busy || checkingFefo}
+                  onChange={(event) => setLotSearch(event.target.value)}
+                />
+              </div>
+              {type === "INBOUND" && (
+                <LotQrReader onCode={lookupLot} disabled={busy || readingLot} />
               )}
             </div>
-          )}
-        </div>
+
+            {lotSearch.trim() && matchingLotIds.size === 0 && (
+              <p role="status" className="text-xs text-[#576B60]">
+                Không tìm thấy lô phù hợp trong danh sách.
+              </p>
+            )}
+
+            {type === "INBOUND" && lotSearch.trim() && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-8 px-2.5 text-xs"
+                disabled={busy || readingLot}
+                onClick={() => lookupLot(lotSearch)}
+              >
+                Tra mã &ldquo;{lotSearch.trim()}&rdquo; &amp; điền vào phiếu
+              </Button>
+            )}
+            {type === "INBOUND" && readingLot && (
+              <p role="status" className="text-xs text-[#166534]">
+                Đang tra mã lô…
+              </p>
+            )}
+          </div>
+        )}
 
         {lines.map((line, index) => {
           const selectedLot = lots.find((lot) => lot.id === line.lotId);
