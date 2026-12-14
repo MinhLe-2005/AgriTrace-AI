@@ -40,19 +40,6 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  async rewrites() {
-    const backendApiBase = (
-      process.env.BACKEND_API_URL ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      "http://localhost:8080/api/v1"
-    ).replace(/\/$/, "");
-    return [
-      {
-        source: "/api/v1/:path*",
-        destination: `${backendApiBase}/:path*`,
-      },
-    ];
-  },
   async redirects() {
     return [
       {
