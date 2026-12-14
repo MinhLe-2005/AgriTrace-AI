@@ -117,7 +117,7 @@ export function ShopeeVoucherPicker({
         ? evaluatedList.filter(
             (ev) =>
               ev.category === openModalCategory &&
-              (ev.status === "ALREADY_USED" || ev.status === "EXPIRED")
+              ev.status === "EXPIRED"
           )
         : [],
     [evaluatedList, openModalCategory]
@@ -471,7 +471,7 @@ export function ShopeeVoucherPicker({
                         <ChevronDown size={13} />
                       )}
                       <span>
-                        Mã đã sử dụng / hết hạn ({modalUsedOrExpiredRows.length})
+                        Mã đã hết hạn ({modalUsedOrExpiredRows.length})
                       </span>
                     </button>
                     {showUnavailableUsed && (
