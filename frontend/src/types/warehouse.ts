@@ -101,6 +101,8 @@ export interface PendingWarehouseOrder {
   shipmentDriverName?: string | null;
   shipmentVehicleNumber?: string | null;
   shipmentTemperatureC?: number | null;
+  stockAvailabilityHere?: "FULL" | "PARTIAL" | "NONE" | string;
+  suggestedWarehouses?: string | null;
 }
 
 export interface RejectOrderResult {

@@ -98,10 +98,10 @@ export const warehouseService = {
       path(id) + "/reservations/" + reservationId + "/reject-order",
       { reason }
     ),
-  resolveDefectReport: (id: string, lotCode: string, note: string) =>
+  resolveDefectReport: (id: string, lotCode: string, note: string, evidenceUrl?: string) =>
     post<DefectReport>(
       path(id) + "/defect-reports/" + encodeURIComponent(lotCode) + "/resolve",
-      { note }
+      { note, ...(evidenceUrl ? { evidenceUrl } : {}) }
     ),
   zones: (id: string) => get<WarehouseZone[]>(path(id) + "/zones"),
   saveZone: (id: string, input: WarehouseZoneInput, zoneId?: string) =>

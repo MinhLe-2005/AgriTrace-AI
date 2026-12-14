@@ -32,8 +32,10 @@ interface Props {
   dashboard?: WarehouseDashboard;
   dashboardPending: boolean;
   dashboardError: unknown;
+  onRetryDashboard?: () => void;
   forecasts?: Forecast[];
   forecastError: unknown;
+  onRetryForecast?: () => void;
   movements?: Movement[];
   onJumpInbound: () => void;
   onJumpOutbound: () => void;
@@ -62,8 +64,10 @@ export function WarehouseOverviewPanel({
   dashboard,
   dashboardPending,
   dashboardError,
+  onRetryDashboard,
   forecasts,
   forecastError,
+  onRetryForecast,
   movements,
   onJumpInbound,
   onJumpOutbound,
@@ -182,7 +186,7 @@ export function WarehouseOverviewPanel({
 
   return (
     <div className="space-y-4">
-      <WarehouseErrorNotice error={dashboardError} />
+      <WarehouseErrorNotice error={dashboardError} onRetry={onRetryDashboard} />
 
       {dashboardPending && (
         <div role="status" aria-label="Đang tải thống kê" className="space-y-4">
@@ -558,7 +562,7 @@ export function WarehouseOverviewPanel({
             Dự báo tiêu thụ (14 ngày)
           </h2>
         </div>
-        <WarehouseErrorNotice error={forecastError} />
+        <WarehouseErrorNotice error={forecastError} onRetry={onRetryForecast} />
         <WarehouseTable
           head={[
             "Sản phẩm",

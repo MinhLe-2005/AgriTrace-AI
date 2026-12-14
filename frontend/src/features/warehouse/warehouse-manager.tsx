@@ -1380,9 +1380,9 @@ export function WarehouseManager() {
                   setReservingOrderCode(orderCode);
                   setReserving(true);
                 }}
-                onResolveDefectReport={(lotCode, note) =>
+                onResolveDefectReport={(lotCode, note, evidenceUrl) =>
                   run(
-                    () => service.resolveDefectReport(id, lotCode, note),
+                    () => service.resolveDefectReport(id, lotCode, note, evidenceUrl),
                     `Đã phản hồi & chốt đối soát hàng lỗi cho lô ${lotCode}`
                   )
                 }
@@ -1414,8 +1414,10 @@ export function WarehouseManager() {
                 dashboard={dashboard.data}
                 dashboardPending={dashboard.isPending}
                 dashboardError={dashboard.error}
+                onRetryDashboard={() => void dashboard.refetch()}
                 forecasts={forecast.data}
                 forecastError={forecast.error}
+                onRetryForecast={() => void forecast.refetch()}
                 movements={movements.data}
                 onJumpInbound={() => {
                   setDocTypeFilter("INBOUND");
