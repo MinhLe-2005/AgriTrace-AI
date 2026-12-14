@@ -30,11 +30,11 @@ import java.util.Set;
 public class DevDemoAccountBootstrap implements ApplicationRunner {
     private static final String DEMO_PASSWORD = "123456";
     private static final List<DemoAccount> DEMO_ACCOUNTS = List.of(
-            new DemoAccount("customer", "customer@sportvenue.com", "Lê Quang Minh", RoleName.CUSTOMER),
-            new DemoAccount("farmer", "farmer@sportvenue.com", "Lê Quang Minh (Chủ Vườn)", RoleName.FARMER),
-            new DemoAccount("warehouse", "warehouse@sportvenue.com", "Lê Quang Minh (Thủ Kho)", RoleName.WAREHOUSE),
-            new DemoAccount("distributor", "distributor@sportvenue.com", "Lê Quang Minh (Vận Chuyển)", RoleName.DISTRIBUTOR),
-            new DemoAccount("admin", "admin@sportvenue.com", "Lê Quang Minh (Quản Trị Viên)", RoleName.ADMIN)
+            new DemoAccount("customer", "customer@sportvenue.com", "Nguyễn Minh Khang", RoleName.CUSTOMER),
+            new DemoAccount("farmer", "farmer@sportvenue.com", "Nguyễn Văn Hùng (Chủ Vườn)", RoleName.FARMER),
+            new DemoAccount("warehouse", "warehouse@sportvenue.com", "Trần Minh Đức (Thủ Kho)", RoleName.WAREHOUSE),
+            new DemoAccount("distributor", "distributor@sportvenue.com", "Phạm Anh Tuấn (Vận Chuyển)", RoleName.DISTRIBUTOR),
+            new DemoAccount("admin", "admin@sportvenue.com", "Quản Trị Viên AgriTrace", RoleName.ADMIN)
     );
 
     private final UserRepository userRepository;

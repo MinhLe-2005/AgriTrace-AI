@@ -1305,10 +1305,10 @@ function CustomerDashboardContent() {
 
   useEffect(() => {
     const defaultAddr = addresses.find((a) => a.isDefault) || addresses[0];
-    setFullName((prev) => prev || user?.name || "");
-    setPhone((prev) => prev || user?.phone || defaultAddr?.receiverPhone || "");
-    setAddress((prev) => prev || user?.address || defaultAddr?.address || "");
-  }, [user?.name, user?.phone, user?.address, addresses]);
+    setFullName(user?.name || "");
+    setPhone(user?.phone || defaultAddr?.receiverPhone || "");
+    setAddress(user?.address || defaultAddr?.address || "");
+  }, [user?.email, user?.name, user?.phone, user?.address, addresses]);
 
   // Change Password form state
   const [currentPassword, setCurrentPassword] = useState("");

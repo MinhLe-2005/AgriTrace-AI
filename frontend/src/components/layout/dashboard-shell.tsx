@@ -303,11 +303,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   const rawName = user.name || "";
   const cleanedName = rawName.replace(/\s*demo/gi, "").trim();
-  const displayName = cleanedName && cleanedName.toLowerCase() !== "demo"
-    ? (cleanedName === "Nông dân" || cleanedName === "Quản trị viên" || cleanedName === "Thủ kho" || cleanedName === "Nhà phân phối"
-        ? `Lê Quang Minh (${roleLabel})`
-        : cleanedName)
-    : `Lê Quang Minh (${roleLabel})`;
+  const displayName =
+    cleanedName && cleanedName.toLowerCase() !== "demo"
+      ? cleanedName
+      : user.email || roleLabel;
 
   // Lựa chọn Menu Navigation theo đúng vai trò thực tế
   let navItems = customerNavigation;

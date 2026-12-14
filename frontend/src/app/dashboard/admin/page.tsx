@@ -30,6 +30,9 @@ import {
   ShoppingBag,
   Sprout,
   CalendarDays,
+  ExternalLink,
+  FileText,
+  Mail,
   Ticket,
   Trash2,
   Truck,
@@ -129,6 +132,7 @@ function AdminPortalContent() {
     action: "approve" | "reject" | "changes";
   } | null>(null);
   const [decisionReason, setDecisionReason] = useState("");
+  const [detailVerificationTarget, setDetailVerificationTarget] = useState<VerificationRequest | null>(null);
 
   const filteredVerificationRequests = useMemo(() => {
     const all = verifications.data ?? [];
@@ -1451,7 +1455,7 @@ function AdminPortalContent() {
                 Không có hồ sơ xác minh nào trong bộ lọc này.
               </div>
             ) : (
-              <div className="divide-y divide-gray-100">
+              <div className="divide-y divide-[#E4DFD5]/80">
                 {filteredVerificationRequests.map((request) => {
                   const resolvedDocUrl = resolveDocumentUrl(request.documentUrl);
                   const href = documentHref(request.documentUrl);
@@ -1464,19 +1468,28 @@ function AdminPortalContent() {
                       : { label: "Nhà phân phối (DISTRIBUTOR)", cls: "bg-amber-50 text-[#A16207] border-amber-200" };
                   const statusBadge =
                     request.status === "APPROVED"
-                      ? { label: "Đã phê duyệt & Cấp quyền", cls: "bg-emerald-100 text-emerald-900" }
+                      ? { label: "Đã phê duyệt & Cấp quyền", cls: "bg-emerald-100 text-emerald-900 border border-emerald-200" }
                       : request.status === "REJECTED"
-                      ? { label: "Đã từ chối", cls: "bg-rose-100 text-rose-800" }
+                      ? { label: "Đã từ chối", cls: "bg-rose-100 text-rose-800 border border-rose-200" }
                       : request.status === "CHANGES_REQUESTED"
-                      ? { label: "Yêu cầu bổ sung", cls: "bg-amber-100 text-amber-900" }
+                      ? { label: "Yêu cầu bổ sung", cls: "bg-amber-100 text-amber-900 border border-amber-200" }
                       : { label: "Chờ xét duyệt", cls: "bg-amber-50 text-amber-800 border border-amber-300" };
 
                   return (
-                    <article key={request.id} className="flex flex-col justify-between gap-4 p-5 lg:flex-row lg:items-start hover:bg-gray-50/40 transition-colors">
-                      <div className="min-w-0 flex-1 space-y-2">
+                    <article
+                      key={request.id}
+                      className="flex flex-col justify-between gap-4 p-4 sm:p-5 lg:flex-row lg:items-center hover:bg-[#FBF9F5]/80 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-2.5">
+                        {/* Hàng 1: Tên tài khoản, Email & Nhãn vai trò / trạng thái */}
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-extrabold text-sm text-gray-900">{request.subjectName}</span>
-                          <span className="text-xs text-gray-500">({request.subjectEmail})</span>
+                          <div className="w-8 h-8 rounded-full bg-emerald-100 text-[#166534] font-bold text-xs flex items-center justify-center shrink-0">
+                            {(request.subjectName || request.subjectEmail || "U").charAt(0).toUpperCase()}
+                          </div>
+                          <span className="font-bold text-sm text-[#16261E]">
+                            {request.subjectName || "Ứng viên"}
+                          </span>
+                          <span className="text-xs text-stone-500">({request.subjectEmail})</span>
                           <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border", roleBadge.cls)}>
                             {roleBadge.label}
                           </span>
@@ -1485,90 +1498,65 @@ function AdminPortalContent() {
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-gray-50/80 p-3 rounded-xl border border-gray-100">
-                          <div>
-                            <span className="text-gray-400 font-semibold">Đơn vị / Nông trại / Kho / Đội xe: </span>
-                            <strong className="text-gray-900">{request.organizationName}</strong>
+                        {/* Hàng 2: 3 ô tóm tắt chia cột rõ ràng */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                          <div className="rounded-xl bg-[#FBF9F5] border border-[#E4DFD5]/80 px-3 py-2">
+                            <div className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+                              Đơn vị / Nông trại / Kho
+                            </div>
+                            <div className="font-bold text-[#16261E] truncate mt-0.5">
+                              {request.organizationName}
+                            </div>
                           </div>
-                          <div>
-                            <span className="text-gray-400 font-semibold">Loại chứng chỉ / Giấy tờ: </span>
-                            <strong className="text-gray-900">{request.documentType}</strong>
+
+                          <div className="rounded-xl bg-[#FBF9F5] border border-[#E4DFD5]/80 px-3 py-2">
+                            <div className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+                              Chứng chỉ / Giấy tờ
+                            </div>
+                            <div className="font-semibold text-[#16261E] truncate mt-0.5">
+                              {request.documentType}
+                            </div>
                           </div>
-                          <div className="sm:col-span-2">
-                            <span className="text-gray-400 font-semibold">Thời gian gửi: </span>
-                            <span className="text-gray-700">{submittedAt(request.createdAt)}</span>
-                            {request.reviewedAt && (
-                              <span className="text-gray-500 ml-3">
-                                · Đã xử lý lúc: {submittedAt(request.reviewedAt)}
+
+                          <div className="rounded-xl bg-[#FBF9F5] border border-[#E4DFD5]/80 px-3 py-2">
+                            <div className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+                              Thời gian & Minh chứng
+                            </div>
+                            <div className="flex items-center justify-between gap-2 mt-0.5">
+                              <span className="text-stone-700 truncate">{submittedAt(request.createdAt)}</span>
+                              <span className="inline-flex items-center gap-1 rounded-md bg-white border border-[#E4DFD5] px-1.5 py-0.5 text-[10px] font-semibold text-stone-600 shrink-0">
+                                {isImageDoc ? "Ảnh hồ sơ" : href ? "Link tài liệu" : "Mã giấy phép"}
                               </span>
-                            )}
+                            </div>
                           </div>
                         </div>
 
                         {request.note && (
-                          <p className="break-words text-xs text-gray-700 bg-white p-2.5 rounded-lg border border-gray-100">
-                            <strong className="text-gray-900">Năng lực & Kinh nghiệm:</strong> {request.note}
+                          <p className="text-xs text-stone-600 line-clamp-1 pl-0.5">
+                            <span className="font-semibold text-stone-700">Ghi chú:</span> {request.note}
                           </p>
                         )}
-
-                        <div className="text-xs">
-                          <span className="font-semibold text-gray-700">Minh chứng đính kèm: </span>
-                          {isImageDoc ? (
-                            <div className="mt-1.5 space-y-1.5">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img
-                                src={resolvedDocUrl || request.documentUrl}
-                                alt="Hồ sơ đính kèm"
-                                className="max-h-40 rounded-xl border border-gray-200 object-contain bg-white p-1"
-                              />
-                              {href && (
-                                <a
-                                  href={href}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-block text-[11px] text-emerald-700 font-semibold underline"
-                                >
-                                  Mở ảnh hồ sơ toàn màn hình
-                                </a>
-                              )}
-                            </div>
-                          ) : href ? (
-                            <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-emerald-700 font-semibold underline">
-                              Mở tài liệu ({request.documentUrl})
-                            </a>
-                          ) : (
-                            <span className="break-all font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded">
-                              {request.documentUrl}
-                            </span>
-                          )}
-                        </div>
-
-                        {request.decisionReason && (
-                          <div className="text-xs text-gray-600 italic bg-gray-100/80 px-3 py-1.5 rounded-lg">
-                            <strong>Nhận xét của Admin:</strong> {request.decisionReason}
-                          </div>
-                        )}
                       </div>
+
+                      {/* Nhóm nút hành động gọn gàng bên phải */}
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDetailVerificationTarget(request)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4DFD5] bg-white hover:bg-[#F6F3EC] px-3.5 py-2 text-xs font-bold text-[#16261E] shadow-2xs transition-colors cursor-pointer"
+                        >
+                          <Eye size={14} className="text-[#166534]" />
+                          <span>Xem chi tiết</span>
+                        </button>
                         {request.status !== "APPROVED" && (
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => openDecisionModal(request, "approve")}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a7a3a] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#156e34] disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#166534] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#14532d] disabled:opacity-50 cursor-pointer transition-colors"
                           >
                             <Check size={14} />
-                            <span>Phê duyệt & Cấp quyền</span>
-                          </button>
-                        )}
-                        {(request.status === "PENDING" || request.status === "UNDER_REVIEW") && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => openDecisionModal(request, "changes")}
-                            className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
-                          >
-                            <span>Yêu cầu bổ sung</span>
+                            <span>Phê duyệt</span>
                           </button>
                         )}
                         {request.status !== "REJECTED" && (
@@ -1576,7 +1564,7 @@ function AdminPortalContent() {
                             type="button"
                             disabled={busy}
                             onClick={() => openDecisionModal(request, "reject")}
-                            className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer transition-colors"
                           >
                             <X size={14} />
                             <span>Từ chối</span>
@@ -1589,6 +1577,267 @@ function AdminPortalContent() {
               </div>
             )}
           </section>
+
+          {/* Modal Xem Chi Tiết Hồ Sơ Đăng Ký Đối Tác - Chia Khung Rõ Ràng */}
+          {detailVerificationTarget && (() => {
+            const detail = detailVerificationTarget;
+            const resolvedDocUrl = resolveDocumentUrl(detail.documentUrl);
+            const href = documentHref(detail.documentUrl);
+            const isImageDoc = isImageDocumentUrl(resolvedDocUrl);
+            const roleInfo =
+              detail.type === "FARMER"
+                ? { label: "Nông dân / Chủ trang trại", cls: "bg-emerald-50 text-[#15803D] border-emerald-200" }
+                : detail.type === "WAREHOUSE"
+                ? { label: "Nhân viên Kho lạnh (QC & FEFO)", cls: "bg-blue-50 text-blue-800 border-blue-200" }
+                : { label: "Nhà phân phối / Đội xe lạnh", cls: "bg-amber-50 text-[#A16207] border-amber-200" };
+            const statusInfo =
+              detail.status === "APPROVED"
+                ? { label: "Đã phê duyệt & Cấp quyền", cls: "bg-emerald-100 text-emerald-900 border-emerald-200" }
+                : detail.status === "REJECTED"
+                ? { label: "Đã từ chối", cls: "bg-rose-100 text-rose-800 border-rose-200" }
+                : detail.status === "CHANGES_REQUESTED"
+                ? { label: "Yêu cầu bổ sung hồ sơ", cls: "bg-amber-100 text-amber-900 border-amber-200" }
+                : { label: "Đang chờ xét duyệt", cls: "bg-amber-50 text-amber-800 border-amber-300" };
+
+            return (
+              <div
+                onClick={() => setDetailVerificationTarget(null)}
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-[#E4DFD5] bg-white shadow-2xl overflow-hidden animate-fade-in"
+                >
+                  {/* Modal Header */}
+                  <div className="flex items-start justify-between gap-3 border-b border-[#E4DFD5] bg-[#FBF9F5] px-6 py-4">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border", roleInfo.cls)}>
+                          {roleInfo.label}
+                        </span>
+                        <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border", statusInfo.cls)}>
+                          {statusInfo.label}
+                        </span>
+                        <span className="text-[11px] font-mono text-stone-400">
+                          #{detail.id.slice(0, 8)}
+                        </span>
+                      </div>
+                      <h3 className="font-serif text-lg font-bold text-[#16261E]">
+                        Chi Tiết Hồ Sơ Đăng Ký Vị Trí Đối Tác
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailVerificationTarget(null)}
+                      className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-200/70 hover:text-[#16261E] transition-colors cursor-pointer"
+                      aria-label="Đóng cửa sổ chi tiết"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+
+                  {/* Modal Body: Chia 4 khung rõ ràng */}
+                  <div className="p-6 overflow-y-auto space-y-4">
+                    {/* Khung 1 & Khung 2: Thông tin tài khoản + Thông tin đơn vị */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-4 space-y-3">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#166534] border-b border-[#E4DFD5] pb-2">
+                          <Users size={14} />
+                          <span>Thông tin tài khoản ứng viên</span>
+                        </div>
+                        <div className="space-y-2 text-xs">
+                          <div>
+                            <div className="text-stone-400 font-semibold text-[11px]">Họ và tên</div>
+                            <div className="text-sm font-bold text-[#16261E] mt-0.5">
+                              {detail.subjectName || "Chưa cập nhật"}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-stone-400 font-semibold text-[11px]">Email đăng ký</div>
+                            <div className="flex items-center gap-1.5 font-medium text-stone-700 mt-0.5 break-all">
+                              <Mail size={13} className="text-stone-400 shrink-0" />
+                              <span>{detail.subjectEmail}</span>
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-stone-400 font-semibold text-[11px]">Thời gian gửi hồ sơ</div>
+                            <div className="flex items-center gap-1.5 text-stone-700 mt-0.5">
+                              <CalendarDays size={13} className="text-stone-400 shrink-0" />
+                              <span>{submittedAt(detail.createdAt)}</span>
+                            </div>
+                          </div>
+                          {detail.reviewedAt && (
+                            <div>
+                              <div className="text-stone-400 font-semibold text-[11px]">Đã thẩm định lúc</div>
+                              <div className="text-stone-700 mt-0.5">{submittedAt(detail.reviewedAt)}</div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-4 space-y-3">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#166534] border-b border-[#E4DFD5] pb-2">
+                          <ShieldCheck size={14} />
+                          <span>Đơn vị & Giấy tờ xác minh</span>
+                        </div>
+                        <div className="space-y-2 text-xs">
+                          <div>
+                            <div className="text-stone-400 font-semibold text-[11px]">
+                              Đơn vị / Nông trại / Kho / Đội xe
+                            </div>
+                            <div className="text-sm font-bold text-[#16261E] mt-0.5">
+                              {detail.organizationName}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-stone-400 font-semibold text-[11px]">
+                              Loại chứng chỉ / Giấy phép
+                            </div>
+                            <div className="font-semibold text-[#16261E] mt-0.5">
+                              {detail.documentType}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-stone-400 font-semibold text-[11px]">Vai trò yêu cầu cấp</div>
+                            <div className="font-mono font-bold text-[#166534] mt-0.5">{detail.type}</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Khung 3: Mô tả năng lực & Kinh nghiệm */}
+                    <div className="rounded-xl border border-[#E4DFD5] bg-white p-4 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-500">
+                        <FileText size={14} className="text-[#166534]" />
+                        <span>Mô tả năng lực, kinh nghiệm & khu vực hoạt động</span>
+                      </div>
+                      <p className="text-xs sm:text-sm text-stone-700 whitespace-pre-line leading-relaxed bg-[#FBF9F5] rounded-lg border border-[#E4DFD5]/60 p-3">
+                        {detail.note?.trim() || "Ứng viên chưa nhập mô tả chi tiết."}
+                      </p>
+                    </div>
+
+                    {/* Khung 4: Minh chứng đính kèm */}
+                    <div className="rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-500">
+                          <FileCheck size={14} className="text-[#166534]" />
+                          <span>Minh chứng / Chứng chỉ đính kèm</span>
+                        </div>
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-[#166534] transition-colors"
+                          >
+                            <span>Mở tab mới</span>
+                            <ExternalLink size={12} />
+                          </a>
+                        )}
+                      </div>
+
+                      {isImageDoc ? (
+                        <div className="rounded-xl border border-[#E4DFD5] bg-white p-3 flex justify-center">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={resolvedDocUrl || detail.documentUrl}
+                            alt="Hình ảnh chứng chỉ minh chứng"
+                            className="max-h-80 w-auto max-w-full rounded-lg object-contain"
+                          />
+                        </div>
+                      ) : href ? (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block rounded-xl border border-[#E4DFD5] bg-white px-4 py-3 text-xs font-semibold text-[#166534] underline break-all hover:bg-emerald-50/40"
+                        >
+                          {detail.documentUrl}
+                        </a>
+                      ) : (
+                        <div className="rounded-xl border border-[#E4DFD5] bg-white px-4 py-3 text-xs font-mono font-bold text-[#16261E] break-all">
+                          {detail.documentUrl}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Khung 5: Phản hồi của Admin nếu đã xử lý */}
+                    {detail.decisionReason && (
+                      <div
+                        className={cn(
+                          "rounded-xl border p-4 text-xs space-y-1",
+                          detail.status === "APPROVED"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                            : "border-rose-200 bg-rose-50 text-rose-900"
+                        )}
+                      >
+                        <div className="font-bold uppercase tracking-wider">
+                          Phản hồi của Ban Quản Trị
+                        </div>
+                        <p className="text-sm font-medium">{detail.decisionReason}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Modal Footer: Nút thao tác rõ ràng */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E4DFD5] bg-[#FBF9F5] px-6 py-4">
+                    <button
+                      type="button"
+                      onClick={() => setDetailVerificationTarget(null)}
+                      className="rounded-xl border border-[#E4DFD5] bg-white hover:bg-stone-100 px-4 py-2 text-xs font-semibold text-stone-700 cursor-pointer transition-colors"
+                    >
+                      Đóng
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {detail.status !== "REJECTED" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setDetailVerificationTarget(null);
+                            openDecisionModal(detail, "reject");
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-bold text-rose-700 cursor-pointer disabled:opacity-50"
+                        >
+                          <X size={14} />
+                          <span>Từ chối</span>
+                        </button>
+                      )}
+                      {(detail.status === "PENDING" || detail.status === "UNDER_REVIEW") && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setDetailVerificationTarget(null);
+                            openDecisionModal(detail, "changes");
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3.5 py-2 text-xs font-bold text-amber-900 cursor-pointer disabled:opacity-50"
+                        >
+                          <AlertTriangle size={14} />
+                          <span>Yêu cầu bổ sung</span>
+                        </button>
+                      )}
+                      {detail.status !== "APPROVED" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setDetailVerificationTarget(null);
+                            openDecisionModal(detail, "approve");
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#166534] hover:bg-[#14532d] px-4 py-2 text-xs font-bold text-white shadow-xs cursor-pointer disabled:opacity-50"
+                        >
+                          <Check size={14} />
+                          <span>Phê duyệt & Cấp quyền</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Modal Xác Nhận Duyệt / Từ Chối Hồ Sơ Vị Trí */}
           {decisionTarget && (
