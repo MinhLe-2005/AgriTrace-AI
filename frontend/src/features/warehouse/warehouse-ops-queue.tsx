@@ -58,6 +58,8 @@ interface Props {
   pickupShipments?: PickupShipment[];
   pendingOrders?: PendingWarehouseOrder[];
   warehouseNamesById?: Map<string, string>;
+  accessibleWarehouses?: { id: string; name: string }[];
+  onSwitchWarehouse?: (warehouseId: string) => void;
   onCreateDocument: (type: DocumentType) => void;
   onReceiveLot?: (lotId: string) => void;
   onPrepareOrder?: (orderId: number, orderCode: string) => Promise<boolean>;
@@ -229,6 +231,8 @@ export function WarehouseOpsQueue({
   pickupShipments = [],
   pendingOrders = [],
   warehouseNamesById,
+  accessibleWarehouses = [],
+  onSwitchWarehouse,
   onCreateDocument,
   onReceiveLot,
   onPrepareOrder,
@@ -255,8 +259,23 @@ export function WarehouseOpsQueue({
   } | null>(null);
   const [orderQuery, setOrderQuery] = useState("");
   const [orderFilter, setOrderFilter] = useState<
-    "ALL" | "IN_STOCK" | "NOT_PREPARED" | "PREPARING" | "PACKING" | "SHIPPING_OUT"
+    "ALL" | "THIS_WAREHOUSE" | "IN_STOCK" | "NOT_PREPARED" | "PREPARING" | "PACKING" | "SHIPPING_OUT"
   >("ALL");
+
+  const findAccessibleWarehouseByNames = (namesCsv?: string | null) => {
+    if (!namesCsv || !accessibleWarehouses.length) return null;
+    const parts = namesCsv
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    for (const part of parts) {
+      const match = accessibleWarehouses.find(
+        (w) => w.id !== warehouseId && w.name.trim().toLowerCase() === part
+      );
+      if (match) return match;
+    }
+    return null;
+  };
   const [busyOrderCode, setBusyOrderCode] = useState<string | null>(null);
   const [selectedQueueTab, setSelectedQueueTab] = useState<QueueTab | null>(null);
   const [shipmentPreview, setShipmentPreview] = useState<ShipmentPreview | null>(null);
@@ -312,6 +331,10 @@ export function WarehouseOpsQueue({
     return pendingOrders.filter((o) => {
       const matchFilter =
         orderFilter === "ALL" ||
+        (orderFilter === "THIS_WAREHOUSE" &&
+          (o.hasReservationInThisWarehouse ||
+            !!o.packingDocumentId ||
+            (o.preparationStatus === "NOT_PREPARED" && o.stockAvailabilityHere !== "NONE"))) ||
         (orderFilter === "IN_STOCK" &&
           (o.stockAvailabilityHere === "FULL" || o.stockAvailabilityHere === "PARTIAL")) ||
         (orderFilter === "NOT_PREPARED" && o.preparationStatus === "NOT_PREPARED") ||
@@ -717,6 +740,7 @@ export function WarehouseOpsQueue({
                   setOrderFilter(
                     e.target.value as
                       | "ALL"
+                      | "THIS_WAREHOUSE"
                       | "IN_STOCK"
                       | "NOT_PREPARED"
                       | "PREPARING"
@@ -727,6 +751,7 @@ export function WarehouseOpsQueue({
                 className="h-8 rounded-xl border border-[#E4DFD5] bg-white px-2.5 text-xs font-medium text-[#16261E] outline-none focus:border-[#166534]"
               >
                 <option value="ALL">Tất cả đơn ({pendingOrders.length})</option>
+                <option value="THIS_WAREHOUSE">Việc của kho này</option>
                 <option value="IN_STOCK">Kho này có hàng</option>
                 <option value="NOT_PREPARED">Chờ chuẩn bị</option>
                 <option value="PREPARING">Đang chuẩn bị hàng</option>
@@ -797,11 +822,25 @@ export function WarehouseOpsQueue({
                             {prep.text}
                           </span>
                         </div>
-                        {order.suggestedWarehouses && order.stockAvailabilityHere !== "FULL" && (
-                          <p className="mt-0.5 max-w-[220px] truncate text-[10px] text-sky-800">
-                            Gợi ý kho có tồn: <strong>{order.suggestedWarehouses}</strong>
-                          </p>
-                        )}
+                        {order.suggestedWarehouses && order.stockAvailabilityHere !== "FULL" && (() => {
+                          const targetWh = findAccessibleWarehouseByNames(order.suggestedWarehouses);
+                          return (
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-sky-800">
+                              <span>Gợi ý kho có tồn:</span>
+                              {targetWh && onSwitchWarehouse ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onSwitchWarehouse(targetWh.id)}
+                                  className="inline-flex items-center gap-0.5 rounded bg-sky-50 px-1.5 py-0.5 font-bold text-sky-800 hover:bg-sky-100 hover:underline"
+                                >
+                                  {targetWh.name} →
+                                </button>
+                              ) : (
+                                <strong className="max-w-[200px] truncate">{order.suggestedWarehouses}</strong>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono font-bold text-[#16261E]">
                         {formatVnd(order.total)}
@@ -939,18 +978,31 @@ export function WarehouseOpsQueue({
                           </Button>
                         ) : order.preparationStatus !== "NOT_PREPARED" &&
                           !order.hasReservationInThisWarehouse &&
-                          !order.packingDocumentId ? (
-                          <span
-                            title={
-                              order.preparationWarehouses
-                                ? `Đơn này đang được xử lý tại ${order.preparationWarehouses}`
-                                : "Đơn đang được xử lý tại kho khác"
-                            }
-                            className="inline-flex whitespace-nowrap rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2 py-0.5 text-[10px] font-semibold text-[#576B60]"
-                          >
-                            Kho khác đang xử lý
-                          </span>
-                        ) : canOperate &&
+                          !order.packingDocumentId ? (() => {
+                          const assignedWh = findAccessibleWarehouseByNames(order.preparationWarehouses);
+                          return assignedWh && onSwitchWarehouse ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-7 whitespace-nowrap border-sky-200 bg-sky-50 px-2.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                              title={`Chuyển sang ${assignedWh.name} để xác nhận Đóng hàng / Chuyển đi`}
+                              onClick={() => onSwitchWarehouse(assignedWh.id)}
+                            >
+                              Mở kho xử lý →
+                            </Button>
+                          ) : (
+                            <span
+                              title={
+                                order.preparationWarehouses
+                                  ? `Đơn này đang được xử lý tại ${order.preparationWarehouses}`
+                                  : "Đơn đang được xử lý tại kho khác"
+                              }
+                              className="inline-flex whitespace-nowrap rounded-full border border-[#E4DFD5] bg-[#F4F1EA] px-2 py-0.5 text-[10px] font-semibold text-[#576B60]"
+                            >
+                              Kho khác đang xử lý
+                            </span>
+                          );
+                        })() : canOperate &&
                           onPrepareOrder &&
                           !isShipping ? (
                           <Button

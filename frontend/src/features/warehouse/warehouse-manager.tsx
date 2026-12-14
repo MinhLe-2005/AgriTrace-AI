@@ -1372,6 +1372,11 @@ export function WarehouseManager() {
                 pickupShipments={pickupShipments.data ?? []}
                 pendingOrders={pendingOrders.data ?? []}
                 warehouseNamesById={warehouseNamesById}
+                accessibleWarehouses={(warehouses.data ?? []).map((w) => ({
+                  id: w.id,
+                  name: w.name,
+                }))}
+                onSwitchWarehouse={(targetWhId) => setId(targetWhId)}
                 onCreateDocument={(docType) => openNewDocument(docType)}
                 onReceiveLot={(lotId) =>
                   openNewDocument("INBOUND", { lotId, locationId: "" })
