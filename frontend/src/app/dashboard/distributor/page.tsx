@@ -40,7 +40,6 @@ export default function DistributorPortalPage() {
   const [notifications, setNotifications] = useState<DistributorNotification[]>([]);
   const [dashboardStats, setDashboardStats] =
     useState<DistributorDashboardStats>(emptyStats);
-  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
 
   const refreshDashboard = useCallback(async () => {
     try {
@@ -52,7 +51,6 @@ export default function DistributorPortalPage() {
       setDashboardStats(stats);
       setShipments(latestShipments);
       setNotifications(latestNotifications || []);
-      setLastSyncedAt(new Date());
     } catch {
       // Retain the last server-confirmed values while a temporary connection issue resolves.
     }
@@ -203,12 +201,6 @@ export default function DistributorPortalPage() {
             <Truck size={18} className="text-[#166534]" /> Lộ Trình & Đơn Vận
             Chuyển Đang Xử Lý
           </h3>
-          <span className="text-xs font-mono font-semibold text-[#166534]">
-            ● Đồng bộ trực tiếp
-            {lastSyncedAt
-              ? ` · ${lastSyncedAt.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
-              : ""}
-          </span>
         </div>
         <div className="divide-y divide-[#F0ECE1]">
           {activeShipments.map((shipment) => (

@@ -156,10 +156,10 @@ export default function DistributorOrdersPage() {
                 <th className="py-3 px-4">Người nhận</th>
                 <th className="py-3 px-4">Hàng hóa</th>
                 <th className="py-3 px-4">Khung giao</th>
-                <th className="py-3 px-4">Tổng tiền</th>
-                <th className="py-3 px-4">Chuyến xe</th>
-                <th className="py-3 px-4">Trạng thái</th>
-                <th className="py-3 px-4 text-right">Thao tác</th>
+                <th className="py-3 px-4 whitespace-nowrap">Tổng tiền</th>
+                <th className="py-3 px-4 whitespace-nowrap">Chuyến xe</th>
+                <th className="py-3 px-4 whitespace-nowrap">Trạng thái</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -191,7 +191,7 @@ export default function DistributorOrdersPage() {
                       </p>
                     </td>
                     <td className="py-3.5 px-4 text-gray-600">{order.deliverySlot || "Linh hoạt"}</td>
-                    <td className="py-3.5 px-4 font-bold text-gray-900">{currency(order.total)}</td>
+                    <td className="py-3.5 px-4 font-bold text-gray-900 whitespace-nowrap">{currency(order.total)}</td>
                     <td className="py-3.5 px-4">
                       <div className="flex flex-col gap-1.5">
                         {linkedShipments.map((sh) => (
@@ -209,9 +209,9 @@ export default function DistributorOrdersPage() {
                         {canAssignShipment && (
                           <Link
                             href={`/dashboard/distributor/shipments?order=${encodeURIComponent(order.orderCode)}`}
-                            className="inline-flex w-fit items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                            className="inline-flex w-fit items-center gap-1 whitespace-nowrap px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold"
                           >
-                            <Truck size={12} />
+                            <Truck size={12} className="shrink-0" />
                             {linkedShipments.length > 0
                               ? `+ Chuyến kho #${linkedShipments.length + 1}`
                               : "Tạo chuyến"}
@@ -222,10 +222,10 @@ export default function DistributorOrdersPage() {
                         )}
                       </div>
                     </td>
-                    <td className="py-3.5 px-4"><span className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${status.className}`}>{status.label}</span></td>
-                    <td className="py-3.5 px-4 text-right">
-                      <Link href={`/dashboard/distributor/orders/${encodeURIComponent(order.orderCode)}`} className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:underline">
-                        <Eye size={13} /> Chi tiết
+                    <td className="py-3.5 px-4 whitespace-nowrap"><span className={`inline-flex whitespace-nowrap px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${status.className}`}>{status.label}</span></td>
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <Link href={`/dashboard/distributor/orders/${encodeURIComponent(order.orderCode)}`} className="inline-flex items-center justify-end gap-1 whitespace-nowrap text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:underline">
+                        <Eye size={13} className="shrink-0" /> Chi tiết
                       </Link>
                     </td>
                   </tr>

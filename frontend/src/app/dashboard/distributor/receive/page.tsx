@@ -910,5 +910,17 @@ export default function DistributorReceivePage() {
 }
 
 function Input({ label, value, onChange, placeholder, required, type = "text" }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; required?: boolean; type?: "text" | "tel" }) {
-  return <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">{label}</span><input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} required={required} className="field" /></label>;
+  return (
+    <label className="block space-y-1">
+      <span className="block text-[11px] font-bold text-gray-600">{label}</span>
+      <input
+        type={type}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        required={required}
+        className="w-full h-10 rounded-xl border border-gray-200 bg-white px-3 text-xs text-gray-900 outline-none focus:border-amber-600 focus:ring-4 focus:ring-amber-600/10"
+      />
+    </label>
+  );
 }
