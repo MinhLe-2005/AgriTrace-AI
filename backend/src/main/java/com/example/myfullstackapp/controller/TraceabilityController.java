@@ -68,7 +68,7 @@ public class TraceabilityController {
 
     @GetMapping
     public ResponseEntity<List<TraceabilityRecord>> getAllRecords() {
-        return ResponseEntity.ok(traceabilityRecordRepository.findAll());
+        return ResponseEntity.ok(traceabilityChainService.prioritizeRecords(traceabilityRecordRepository.findAll()));
     }
 
     @GetMapping("/{batchCode}")

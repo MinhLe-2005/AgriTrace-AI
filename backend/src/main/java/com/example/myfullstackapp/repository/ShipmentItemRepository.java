@@ -38,7 +38,6 @@ public interface ShipmentItemRepository extends JpaRepository<ShipmentItem, Long
     BigDecimal sumActivePlannedQuantityByOrderItemIdAndLotCode(
             @Param("orderItemId") Long orderItemId,
             @Param("lotCode") String lotCode);
-
     @Query("""
             select si from ShipmentItem si
             join fetch si.shipment s
