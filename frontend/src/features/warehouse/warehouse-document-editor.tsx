@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Camera, CheckCircle2, Plus, Search, Trash2, X } from "lucide-react";
 import { warehouseService as service } from "@/services/warehouse.service";
@@ -130,7 +130,7 @@ export function WarehouseDocumentEditor({
   );
   const [checkingFefo, setCheckingFefo] = useState(false);
   const [manualLotCodes, setManualLotCodes] = useState<Record<number, string>>({});
-  const [confirmOnSubmit, setConfirmOnSubmit] = useState(true);
+  const confirmOnSubmitRef = useRef(true);
   const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
 
   const lotQuery = useQuery({
@@ -455,7 +455,7 @@ export function WarehouseDocumentEditor({
       ? shipmentCode.trim() || inboundLots.find((lot) => inboundIds.has(lot.id))?.shipmentCode
       : undefined;
     const isSameWarehouseTransfer = type === "TRANSFER" && target === warehouseId;
-    const shouldConfirmNow = confirmOnSubmit;
+    const shouldConfirmNow = confirmOnSubmitRef.current;
     let completedDoc: WarehouseDocument | null = null;
     const payload = {
       note,
@@ -767,7 +767,7 @@ export function WarehouseDocumentEditor({
           const capacityKg = (selectedLocation?.capacityTons ?? 0) * 1000;
           const delta = count
             ? (line.quantityKg ?? 0) - (selectedBalance?.quantityKg ?? 0)
-            : issue
+            : issue || type === "DISPOSAL"
               ? -(line.quantityKg ?? 0)
               : (line.quantityKg ?? 0);
           const expectedStock = (selectedBalance?.quantityKg ?? 0) + delta;
@@ -1074,7 +1074,11 @@ export function WarehouseDocumentEditor({
                               ? "Số dư mới (kg)"
                               : type === "INBOUND"
                                 ? "Thực nhận đạt chuẩn (kg)"
-                                : "Số lượng chuyển (kg)"}{" "}
+                                : type === "DISPOSAL"
+                                  ? "Số lượng xuất hủy (kg)"
+                                  : type === "RETURN_IN"
+                                    ? "Số lượng hoàn nhập (kg)"
+                                    : "Số lượng chuyển (kg)"}{" "}
                         <span className="text-rose-600">*</span>
                       </label>
                       {type === "INBOUND" &&
@@ -1521,7 +1525,9 @@ export function WarehouseDocumentEditor({
               disabled={
                 busy || readingLot || checkingFefo || (issue && !lots.length)
               }
-              onClick={() => setConfirmOnSubmit(false)}
+              onClick={() => {
+                confirmOnSubmitRef.current = false;
+              }}
             >
               Lưu nháp
             </Button>
@@ -1532,7 +1538,9 @@ export function WarehouseDocumentEditor({
               disabled={
                 busy || readingLot || checkingFefo || (issue && !lots.length)
               }
-              onClick={() => setConfirmOnSubmit(true)}
+              onClick={() => {
+                confirmOnSubmitRef.current = true;
+              }}
             >
               {checkingFefo
                 ? "Đang kiểm tra FEFO…"

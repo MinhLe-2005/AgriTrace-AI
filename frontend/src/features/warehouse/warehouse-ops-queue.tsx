@@ -647,6 +647,18 @@ export function WarehouseOpsQueue({
   const runBulkAction = async (kind: "PREPARE" | "PACK" | "SHIP") => {
     const targets = selectedOrders.filter((o) => getOrderActionKind(o) === kind);
     if (targets.length === 0) return;
+    if (kind === "SHIP") {
+      const first = targets[0];
+      if (!onShipOrder || !first.packingDocumentId) return;
+      if (targets.length > 1) {
+        toast.info(
+          `Bàn giao xe cần xác nhận biên bản riêng từng đơn. Đang mở biên bản cho #${first.orderCode}.`
+        );
+      }
+      await onShipOrder(first.packingDocumentId, first.orderCode, first.shipmentCode);
+      setSelectedOrderCodes((prev) => prev.filter((c) => c !== first.orderCode));
+      return;
+    }
     setBulkBusy(true);
     let ok = 0;
     try {
@@ -656,14 +668,11 @@ export function WarehouseOpsQueue({
           res = await onPrepareOrder(order.id, order.orderCode);
         } else if (kind === "PACK" && onPackOrder && order.activeReservationId) {
           res = await onPackOrder(order.activeReservationId, order.orderCode);
-        } else if (kind === "SHIP" && onShipOrder && order.packingDocumentId) {
-          res = await onShipOrder(order.packingDocumentId, order.orderCode, order.shipmentCode);
         }
         if (res) ok++;
       }
-      if (ok > 0) {
-        const verb =
-          kind === "PREPARE" ? "chuẩn bị" : kind === "PACK" ? "đóng hàng" : "bàn giao xe";
+      if (ok > 0 && targets.length > 1) {
+        const verb = kind === "PREPARE" ? "chuẩn bị" : "đóng hàng";
         toast.success(`Đã ${verb} thành công ${ok}/${targets.length} đơn.`);
       }
       setSelectedOrderCodes([]);

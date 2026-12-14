@@ -408,7 +408,7 @@ export function WarehouseManager() {
   const pickupShipments = useQuery({
     queryKey: ["warehouse", id, "pickup-shipments"],
     queryFn: () => service.pickupShipments(id),
-    enabled: enabled && tab === "Tổng quan",
+    enabled: enabled && (tab === "Tổng quan" || tab === "Chứng từ & FEFO"),
     retry: false,
   });
   const pendingOrders = useQuery({
@@ -455,7 +455,9 @@ export function WarehouseManager() {
           destination: s.destination,
           temperatureC: s.temperatureC,
           status: s.status,
-          orderCodes: s.orderCodes,
+          orderCodes: Array.isArray(s.orderCodes)
+            ? s.orderCodes.join(", ")
+            : s.orderCodes,
         });
       }
     }
@@ -471,6 +473,9 @@ export function WarehouseManager() {
           destination: s.destination,
           temperatureC: s.temperatureC,
           status: s.status,
+          orderCodes: Array.isArray(s.orderCodes)
+            ? s.orderCodes.join(", ")
+            : s.orderCodes,
         });
       }
     }
@@ -3193,6 +3198,7 @@ export function WarehouseManager() {
       )}
       {handoverTarget && (
         <WarehouseHandoverModal
+          key={`${handoverTarget.mode}-${handoverTarget.orderCode}-${handoverTarget.documentId ?? handoverTarget.reservationId ?? ""}`}
           target={handoverTarget}
           warehouseName={warehouse?.name || "Kho lạnh"}
           shipmentOptions={handoverShipmentOptions}

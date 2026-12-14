@@ -254,6 +254,34 @@ public class WarehouseCustomerOrderSyncService {
 
         List<StockReservation> orderReservations = reservationRepository.findByOrderId(orderId);
         for (StockReservation res : orderReservations) {
+            boolean hasDispatchedLine =
+                    res.getLines() != null
+                            && res.getLines().stream()
+                                    .anyMatch(
+                                            line ->
+                                                    line.getDispatchedKg() != null
+                                                            && line.getDispatchedKg().signum() > 0);
+            boolean alreadyDispatched =
+                    res.getStatus() == StockReservation.Status.CONSUMED || hasDispatchedLine;
+            if (alreadyDispatched) {
+                throw new ConflictException(
+                        "Đơn hàng #"
+                                + order.getOrderCode()
+                                + " đã xuất kho một phần hoặc toàn bộ hàng, không thể hủy trực tiếp từ Kho.");
+            }
+            boolean ownedByAnotherWarehouse =
+                    res.getWarehouseId() != null
+                            && !warehouseId.equals(res.getWarehouseId())
+                            && res.getStatus() == StockReservation.Status.ACTIVE;
+            if (ownedByAnotherWarehouse) {
+                throw new ConflictException(
+                        "Đơn hàng #"
+                                + order.getOrderCode()
+                                + " đang được kho khác giữ hàng và xử lý, kho hiện tại không có quyền hủy.");
+            }
+        }
+
+        for (StockReservation res : orderReservations) {
             List<WarehouseDocument> drafts =
                     documentRepository.findByReservationIdAndStatus(
                             res.getId(), WarehouseDocument.Status.DRAFT);

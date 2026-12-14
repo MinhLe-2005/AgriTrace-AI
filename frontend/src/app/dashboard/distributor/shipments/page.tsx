@@ -109,6 +109,7 @@ export default function DistributorShipmentsPage() {
   const [status, setStatus] = useState<"ALL" | ShipmentStatus>("ALL");
   const [isCreating, setIsCreating] = useState(false);
   const [form, setForm] = useState<CreateShipmentInput>(initialShipmentForm);
+  const [orderCodesInput, setOrderCodesInput] = useState("");
   const [prefilledOrder, setPrefilledOrder] = useState<ApiOrder | null>(null);
   const [approvedLots, setApprovedLots] = useState<ApiHarvestLot[]>([]);
   const [destinations, setDestinations] = useState<
@@ -168,7 +169,9 @@ export default function DistributorShipmentsPage() {
         const prep = summary?.warehousePreparation?.[order.orderCode];
         const prepWarehouse = prep?.warehouses?.[0];
         setPrefilledOrder(order);
-        setForm(shipmentFormFromOrder(order, prepWarehouse));
+        const nextForm = shipmentFormFromOrder(order, prepWarehouse);
+        setForm(nextForm);
+        setOrderCodesInput(nextForm.orderCodes.join(", "));
         setIsCreating(true);
       })
       .catch(() => undefined);
@@ -307,6 +310,7 @@ export default function DistributorShipmentsPage() {
     }
     setIsCreating(false);
     setForm(initialShipmentForm);
+    setOrderCodesInput("");
     setPrefilledOrder(null);
   }
 
@@ -324,6 +328,7 @@ export default function DistributorShipmentsPage() {
                 ...initialShipmentForm,
                 dispatchTime: currentLocalDateTimeInput(),
               });
+              setOrderCodesInput("");
               void refreshWarehouseDirectory();
               setIsCreating(true);
             }}
@@ -546,17 +551,19 @@ export default function DistributorShipmentsPage() {
               </Field>
               <Field label="Mã đơn hàng">
                 <input
-                  value={form.orderCodes.join(", ")}
+                  value={prefilledOrder ? form.orderCodes.join(", ") : orderCodesInput}
                   readOnly={Boolean(prefilledOrder)}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    setOrderCodesInput(raw);
                     updateForm(
                       "orderCodes",
-                      event.target.value
+                      raw
                         .split(",")
                         .map((item) => item.trim())
                         .filter(Boolean)
-                    )
-                  }
+                    );
+                  }}
                   placeholder="AGRI-8841, AGRI-8842"
                   className="field read-only:bg-gray-50 read-only:text-gray-500"
                 />
