@@ -4,6 +4,7 @@ import { Award, Bell, BookOpen, CheckCheck, ChevronDown, FileText, Gift, HelpCir
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { authService } from "@/services/auth.service";
 import { catalogService } from "@/services/catalog.service";
@@ -19,6 +20,7 @@ import { cn } from "@/utils/cn";
 export function MainNavbar() {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user, clearSession, refreshToken, updateUser } = useAuthStore();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
@@ -37,10 +39,11 @@ export function MainNavbar() {
   const unreadNotifs = notifications.filter((n) => !n.read);
   const cartCount = useCartStore((s) => s.items.reduce((sum, it) => sum + it.qty, 0));
 
-  // Sync isolated cart whenever logged in user changes or logs out
+  // Sync isolated cart & notifications whenever logged in user changes or logs out
   useEffect(() => {
-    const owner = user?.id ? `user:${user.id}` : user?.email ? `email:${user.email}` : "guest";
+    const owner = user?.id ? `user:${user.id}` : user?.email ? `email:${user.email.toLowerCase()}` : "guest";
     useCartStore.getState().syncUser(owner);
+    useNotificationStore.getState().syncUser(owner);
   }, [user?.id, user?.email]);
 
   const handleMouseEnter = (key: string) => {
@@ -64,7 +67,11 @@ export function MainNavbar() {
       /* ignore */
     }
     clearSession();
-    useNotificationStore.setState({ notifications: [] });
+    setMyVerification(null);
+    setUnpaidCount(0);
+    useNotificationStore.getState().syncUser("guest");
+    useCartStore.getState().syncUser("guest");
+    queryClient.clear();
     setUserOpen(false);
     setMobileOpen(false);
     toast.info("Đã đăng xuất thành công.");
@@ -130,9 +137,11 @@ export function MainNavbar() {
   // Sync live notifications from user orders, vouchers, and verification
   useEffect(() => {
     if (!user) {
+      setUnpaidCount(0);
       return;
     }
     let mounted = true;
+    setUnpaidCount(0);
     (async () => {
       try {
         const [ordersRes, vouchersRes] = await Promise.all([

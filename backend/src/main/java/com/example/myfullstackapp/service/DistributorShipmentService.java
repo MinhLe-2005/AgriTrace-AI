@@ -745,6 +745,12 @@ public class DistributorShipmentService {
         if (shipment.getDestinationWarehouseId() != null || isLinkedWarehouseReceipt(shipment) || (splitCodes(shipment.getOrderCodes()).isEmpty()
                 && optionalText(shipment.getLotCode()) != null && !linked(shipment, WarehouseDocument.Type.OUTBOUND)))
             throw new ConflictException("Chuyến chở hàng về kho phải được kho đích xác nhận bằng phiếu nhập.");
+        if ("PREPARING".equals(shipment.getStatus())) {
+            throw new ConflictException("Chuyến chưa xuất phát. Hãy cập nhật sang IN_TRANSIT rồi DELIVERED trước khi lập biên nhận.");
+        }
+        if ("IN_TRANSIT".equals(shipment.getStatus())) {
+            throw new ConflictException("Chuyến đang vận chuyển. Hãy xác nhận đã giao (DELIVERED) trước khi lập biên nhận.");
+        }
         assertStatusTransition(shipment.getStatus(), "RECEIVED");
         // fix(PR-76 Bug3): validate receive items before processing
         if (request.items() != null && !request.items().isEmpty() && shipmentItemRepository != null) {

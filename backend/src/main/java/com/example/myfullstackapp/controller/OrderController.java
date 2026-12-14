@@ -68,13 +68,19 @@ public class OrderController {
             Authentication authentication
     ) {
         boolean loggedIn = isLoggedIn(authentication);
+        if (!loggedIn) {
+            return ResponseEntity.ok(List.of());
+        }
         boolean manager = canManageDistribution(authentication);
-        if ((email == null || email.isBlank()) && (!loggedIn || manager)) {
+        if (manager && (email == null || email.isBlank())) {
             List<Order> all = orderRepository.findAllByOrderByCreatedAtDesc();
             enrichOrderItemLots(all);
             return ResponseEntity.ok(all);
         }
-        String targetEmail = (email == null || email.isBlank()) ? authentication.getName() : email.trim();
+        // Regular users can only read their own orders; managers may filter by ?email=
+        String targetEmail = (manager && email != null && !email.isBlank())
+                ? email.trim()
+                : authentication.getName();
         List<Order> list = orderRepository.findByUserEmailOrderByCreatedAtDesc(targetEmail);
         enrichOrderItemLots(list);
         return ResponseEntity.ok(list);

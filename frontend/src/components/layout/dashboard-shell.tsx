@@ -40,11 +40,15 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { LoadingSkeleton } from "@/components/ui/states";
 import { DistributorChatUnreadBadge } from "@/components/distributor/distributor-chat-unread-badge";
+import { useDistributorChatUnreadCount } from "@/features/distributor/distributor-chat-unread-store";
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/auth-store";
+import { useCartStore } from "@/stores/cart-store";
+import { useNotificationStore } from "@/stores/notification-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 
@@ -148,6 +152,7 @@ function SidebarNavItems({
   const searchParams = useSearchParams();
   const currentTab = searchParams.get("tab");
   const currentAction = searchParams.get("action");
+  const distributorUnread = useDistributorChatUnreadCount();
 
   return (
     <>
@@ -176,6 +181,7 @@ function SidebarNavItems({
                   !(pathname === "/dashboard/farmer" && ["messages", "reviews"].includes(currentTab))));
         const Icon = item.icon;
         const showGroup = item.group && item.group !== navItems[index - 1]?.group;
+        const hasUnreadDistributorChat = item.badge === "distributor-chat" && distributorUnread > 0;
         return (
           <Fragment key={item.href}>
             {showGroup && (
@@ -191,10 +197,12 @@ function SidebarNavItems({
             <Link
               href={item.href}
               onClick={onSelect}
-              className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534] ${
+              className={`group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#166534] ${
                 active
                   ? "bg-[#166534] text-white font-bold shadow-sm"
-                  : "text-stone-600 hover:bg-stone-100/90 hover:text-stone-900"
+                  : hasUnreadDistributorChat
+                    ? "bg-rose-50/70 font-extrabold text-stone-950 hover:bg-rose-100/70"
+                    : "font-semibold text-stone-600 hover:bg-stone-100/90 hover:text-stone-900"
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
@@ -223,6 +231,7 @@ function SidebarNavItems({
 export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { user, hasHydrated, clearSession, refreshToken } = useAuthStore();
 
@@ -282,6 +291,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       /* ignore */
     }
     clearSession();
+    useNotificationStore.getState().syncUser("guest");
+    useCartStore.getState().syncUser("guest");
+    queryClient.clear();
     toast.info("Đã đăng xuất thành công.");
     router.replace("/");
   }
@@ -303,11 +315,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   const rawName = user.name || "";
   const cleanedName = rawName.replace(/\s*demo/gi, "").trim();
-  const displayName = cleanedName && cleanedName.toLowerCase() !== "demo"
-    ? (cleanedName === "Nông dân" || cleanedName === "Quản trị viên" || cleanedName === "Thủ kho" || cleanedName === "Nhà phân phối"
-        ? `Lê Quang Minh (${roleLabel})`
-        : cleanedName)
-    : `Lê Quang Minh (${roleLabel})`;
+  const displayName =
+    cleanedName && cleanedName.toLowerCase() !== "demo"
+      ? cleanedName
+      : user.email || roleLabel;
 
   // Lựa chọn Menu Navigation theo đúng vai trò thực tế
   let navItems = customerNavigation;

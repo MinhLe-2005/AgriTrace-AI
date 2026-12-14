@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { useAuthStore } from "./auth-store";
 import type { ApiOrder, ApiVoucher } from "@/services/catalog.service";
 import type { VerificationRequest } from "@/types/verification";
 
@@ -17,9 +18,14 @@ export type NotificationItem = {
 };
 
 type NotificationStore = {
+  activeOwnerId: string;
+  notificationsByOwner: Record<string, NotificationItem[]>;
+  readIdsByOwner: Record<string, string[]>;
+  dismissedIdsByOwner: Record<string, string[]>;
   notifications: NotificationItem[];
   readIds: string[];
   dismissedIds: string[];
+  syncUser: (ownerId?: string | null) => void;
   addNotification: (item: {
     id?: string;
     title: string;
@@ -39,19 +45,57 @@ type NotificationStore = {
   deleteNotification: (id: string) => void;
 };
 
-const initialNotifications: NotificationItem[] = [];
+function resolveCurrentOwnerId(): string {
+  if (typeof window === "undefined") return "guest";
+  try {
+    const user = useAuthStore.getState().user;
+    if (user?.id) return `user:${user.id}`;
+    if (user?.email) return `email:${user.email.toLowerCase()}`;
+  } catch {
+    // ignore
+  }
+  return "guest";
+}
 
 export const useNotificationStore = create<NotificationStore>()(
   persist(
-    (set) => ({
-      notifications: initialNotifications,
+    (set, get) => ({
+      activeOwnerId: "guest",
+      notificationsByOwner: {},
+      readIdsByOwner: {},
+      dismissedIdsByOwner: {},
+      notifications: [],
       readIds: [],
       dismissedIds: [],
+
+      syncUser: (explicitOwnerId) => {
+        const ownerId = explicitOwnerId || resolveCurrentOwnerId();
+        const state = get();
+        const nextNotifs = ownerId === "guest" ? [] : state.notificationsByOwner[ownerId] || [];
+        const nextRead = ownerId === "guest" ? [] : state.readIdsByOwner[ownerId] || [];
+        const nextDismissed = ownerId === "guest" ? [] : state.dismissedIdsByOwner[ownerId] || [];
+        set({
+          activeOwnerId: ownerId,
+          notifications: nextNotifs,
+          readIds: nextRead,
+          dismissedIds: nextDismissed,
+        });
+      },
+
       addNotification: (item) =>
         set((state) => {
+          const ownerId = resolveCurrentOwnerId();
+          const baseList =
+            state.activeOwnerId === ownerId
+              ? state.notifications
+              : state.notificationsByOwner[ownerId] || [];
+          const baseRead =
+            state.activeOwnerId === ownerId
+              ? state.readIds
+              : state.readIdsByOwner[ownerId] || [];
           const newId = item.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          const filtered = state.notifications.filter((n) => n.id !== newId);
-          const readIdsSet = new Set(state.readIds || []);
+          const filtered = baseList.filter((n) => n.id !== newId);
+          const readIdsSet = new Set(baseRead || []);
           const isRead = readIdsSet.has(newId);
           const newNotif: NotificationItem = {
             id: newId,
@@ -63,32 +107,68 @@ export const useNotificationStore = create<NotificationStore>()(
             link: item.link,
             badge: item.badge,
           };
+          const nextNotifs = [newNotif, ...filtered];
           return {
-            notifications: [newNotif, ...filtered],
+            activeOwnerId: ownerId,
+            notifications: nextNotifs,
+            readIds: Array.from(readIdsSet),
+            notificationsByOwner: { ...state.notificationsByOwner, [ownerId]: nextNotifs },
           };
         }),
+
       syncFromLiveSystem: ({ orders, vouchers, verification }) =>
         set((state) => {
-          const readIdsSet = new Set(state.readIds || []);
-          const dismissedIdsSet = new Set(state.dismissedIds || []);
+          const ownerId = resolveCurrentOwnerId();
+          if (ownerId === "guest") {
+            return {
+              activeOwnerId: "guest",
+              notifications: [],
+              readIds: [],
+              dismissedIds: [],
+            };
+          }
 
-          // Filter out legacy items and dismissed ones
-          const currentList = (state.notifications || []).filter(
+          const baseList =
+            state.activeOwnerId === ownerId
+              ? state.notifications
+              : state.notificationsByOwner[ownerId] || [];
+          const baseRead =
+            state.activeOwnerId === ownerId
+              ? state.readIds
+              : state.readIdsByOwner[ownerId] || [];
+          const baseDismissed =
+            state.activeOwnerId === ownerId
+              ? state.dismissedIds
+              : state.dismissedIdsByOwner[ownerId] || [];
+
+          const readIdsSet = new Set(baseRead || []);
+          const dismissedIdsSet = new Set(baseDismissed || []);
+
+          const activeVerifyNotifId = verification
+            ? `notif-verify-${verification.id}-${verification.status}`
+            : null;
+          const activeOrderNotifIds = new Set(
+            (orders || []).slice(0, 8).map((ord) => `notif-order-${ord.orderCode || `DH-${ord.id}`}`)
+          );
+
+          // Prune stale verification/order notifications belonging to prior statuses or old accounts
+          const currentList = (baseList || []).filter(
             (n) =>
               n.id !== "notif-season-pricing" &&
               !n.title.includes("QĐ #88") &&
               !n.title.includes("Quyết định") &&
-              !dismissedIdsSet.has(n.id)
+              !dismissedIdsSet.has(n.id) &&
+              (!n.id.startsWith("notif-verify-") || n.id === activeVerifyNotifId) &&
+              (!n.id.startsWith("notif-order-") || activeOrderNotifIds.has(n.id))
           );
 
-          // Seed readIdsSet with any existing items that are already read
           currentList.forEach((n) => {
             if (n.read) readIdsSet.add(n.id);
           });
 
           const newItems: NotificationItem[] = [];
 
-          // 1. Sync live orders
+          // 1. Sync live orders for current account
           if (orders && orders.length > 0) {
             orders.slice(0, 5).forEach((ord) => {
               const code = ord.orderCode || `DH-${ord.id}`;
@@ -162,11 +242,10 @@ export const useNotificationStore = create<NotificationStore>()(
               });
           }
 
-          // 3. Sync partner verification status
-          if (verification) {
-            const notifId = `notif-verify-${verification.id}-${verification.status}`;
-            if (!dismissedIdsSet.has(notifId)) {
-              const existing = currentList.find((n) => n.id === notifId);
+          // 3. Sync partner verification status for current account
+          if (verification && activeVerifyNotifId) {
+            if (!dismissedIdsSet.has(activeVerifyNotifId)) {
+              const existing = currentList.find((n) => n.id === activeVerifyNotifId);
               if (!existing) {
                 const roleTitle =
                   verification.type === "FARMER"
@@ -190,9 +269,9 @@ export const useNotificationStore = create<NotificationStore>()(
                   message = `${verification.decisionReason || "Hồ sơ chưa được phê duyệt. Bạn có thể chỉnh sửa và nộp lại."} Bấm để xem chi tiết.`;
                   badge = "Chưa duyệt";
                 }
-                const isRead = readIdsSet.has(notifId);
+                const isRead = readIdsSet.has(activeVerifyNotifId);
                 newItems.push({
-                  id: notifId,
+                  id: activeVerifyNotifId,
                   title,
                   message,
                   type: "system",
@@ -206,43 +285,64 @@ export const useNotificationStore = create<NotificationStore>()(
           }
 
           const combined = newItems.length === 0 ? currentList : [...newItems, ...currentList];
+          const nextReadArr = Array.from(readIdsSet);
           return {
-            readIds: Array.from(readIdsSet),
+            activeOwnerId: ownerId,
+            readIds: nextReadArr,
+            dismissedIds: baseDismissed,
             notifications: combined,
+            notificationsByOwner: { ...state.notificationsByOwner, [ownerId]: combined },
+            readIdsByOwner: { ...state.readIdsByOwner, [ownerId]: nextReadArr },
           };
         }),
+
       markAsRead: (id) =>
         set((state) => {
+          const ownerId = resolveCurrentOwnerId();
           const readIdsSet = new Set(state.readIds || []);
           readIdsSet.add(id);
+          const nextReadArr = Array.from(readIdsSet);
+          const nextNotifs = state.notifications.map((n) => (n.id === id ? { ...n, read: true } : n));
           return {
-            readIds: Array.from(readIdsSet),
-            notifications: state.notifications.map((n) =>
-              n.id === id ? { ...n, read: true } : n
-            ),
+            readIds: nextReadArr,
+            notifications: nextNotifs,
+            readIdsByOwner: { ...state.readIdsByOwner, [ownerId]: nextReadArr },
+            notificationsByOwner: { ...state.notificationsByOwner, [ownerId]: nextNotifs },
           };
         }),
+
       markAllAsRead: () =>
         set((state) => {
+          const ownerId = resolveCurrentOwnerId();
           const readIdsSet = new Set(state.readIds || []);
           state.notifications.forEach((n) => readIdsSet.add(n.id));
+          const nextReadArr = Array.from(readIdsSet);
+          const nextNotifs = state.notifications.map((n) => ({ ...n, read: true }));
           return {
-            readIds: Array.from(readIdsSet),
-            notifications: state.notifications.map((n) => ({ ...n, read: true })),
+            readIds: nextReadArr,
+            notifications: nextNotifs,
+            readIdsByOwner: { ...state.readIdsByOwner, [ownerId]: nextReadArr },
+            notificationsByOwner: { ...state.notificationsByOwner, [ownerId]: nextNotifs },
           };
         }),
+
       deleteNotification: (id) =>
         set((state) => {
+          const ownerId = resolveCurrentOwnerId();
           const dismissedIdsSet = new Set(state.dismissedIds || []);
           dismissedIdsSet.add(id);
+          const nextDismissedArr = Array.from(dismissedIdsSet);
+          const nextNotifs = state.notifications.filter((n) => n.id !== id);
           return {
-            dismissedIds: Array.from(dismissedIdsSet),
-            notifications: state.notifications.filter((n) => n.id !== id),
+            dismissedIds: nextDismissedArr,
+            notifications: nextNotifs,
+            dismissedIdsByOwner: { ...state.dismissedIdsByOwner, [ownerId]: nextDismissedArr },
+            notificationsByOwner: { ...state.notificationsByOwner, [ownerId]: nextNotifs },
           };
         }),
     }),
     {
-      name: "agritrace-notifications-v8",
+      name: "agritrace-notifications-v9",
     }
   )
 );

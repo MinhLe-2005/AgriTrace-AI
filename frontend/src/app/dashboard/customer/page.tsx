@@ -364,8 +364,8 @@ function CustomerDashboardContent() {
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (user?.avatarUrl) setAvatarPreview(user.avatarUrl);
-  }, [user?.avatarUrl]);
+    setAvatarPreview(user?.avatarUrl || null);
+  }, [user?.email, user?.avatarUrl]);
 
   async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -407,9 +407,21 @@ function CustomerDashboardContent() {
   const totalLoyaltyPoints = loyaltyProfile?.currentPoints ?? 0;
 
   useEffect(() => {
+    if (!user?.email) {
+      setOrders([]);
+      setSavedVouchers([]);
+      setLoyaltyProfile(null);
+      setUsedVoucherCodes([]);
+      setSelectedOrder(null);
+      return;
+    }
+    setOrders([]);
+    setSelectedOrder(null);
+    setLoyaltyProfile(null);
     async function loadSupabaseCustomerData() {
       try {
-        const targetEmail = user?.email || "customer@gmail.com";
+        const targetEmail = user?.email;
+        if (!targetEmail) return;
         const [apiOrders, walletVouchers, apiVouchers, apiLoyalty, usedCodes] = await Promise.all([
           catalogService.getOrders(targetEmail),
           catalogService.getWalletVouchers(targetEmail),
@@ -418,9 +430,7 @@ function CustomerDashboardContent() {
           catalogService.getUsedVouchers(targetEmail),
         ]);
         setUsedVoucherCodes(usedCodes || []);
-        if (apiLoyalty) {
-          setLoyaltyProfile(apiLoyalty);
-        }
+        setLoyaltyProfile(apiLoyalty || null);
         if (apiOrders && apiOrders.length > 0) {
           // Sort so newest orders (with createdAt or highest id) are ALWAYS at the top (never buried under NULL createdAt legacy rows)
           const toTimestamp = (value?: string | null) => {
@@ -805,18 +815,24 @@ function CustomerDashboardContent() {
 
   useEffect(() => {
     let cancelled = false;
+    if (!user?.email) {
+      setReviewedOrders({});
+      setReviewedItemKeys({});
+      return;
+    }
+    const emailKey = user.email.trim().toLowerCase();
     let localMap: Record<string, boolean> = {};
     let localItemsMap: Record<string, boolean> = {};
     try {
-      const saved = localStorage.getItem("agri_reviewed_orders");
+      const saved = localStorage.getItem(`agri_reviewed_orders_${emailKey}`);
       if (saved) localMap = JSON.parse(saved);
-      const savedItems = localStorage.getItem("agri_reviewed_items");
+      const savedItems = localStorage.getItem(`agri_reviewed_items_${emailKey}`);
       if (savedItems) localItemsMap = JSON.parse(savedItems);
     } catch {}
     setReviewedOrders(localMap);
     setReviewedItemKeys(localItemsMap);
 
-    const targetEmail = user?.email || "customer@gmail.com";
+    const targetEmail = user.email;
     reviewService
       .getMyReviews(targetEmail)
       .then((reviews) => {
@@ -1240,7 +1256,8 @@ function CustomerDashboardContent() {
       const nextItemMap = { ...reviewedItemKeys, [itemKey]: true };
       setReviewedItemKeys(nextItemMap);
       try {
-        localStorage.setItem("agri_reviewed_items", JSON.stringify(nextItemMap));
+        const emailKey = (user?.email || "guest").trim().toLowerCase();
+        localStorage.setItem(`agri_reviewed_items_${emailKey}`, JSON.stringify(nextItemMap));
       } catch {}
 
       const nextUnreviewed = reviewOrderItems.find(
@@ -1305,10 +1322,10 @@ function CustomerDashboardContent() {
 
   useEffect(() => {
     const defaultAddr = addresses.find((a) => a.isDefault) || addresses[0];
-    setFullName((prev) => prev || user?.name || "");
-    setPhone((prev) => prev || user?.phone || defaultAddr?.receiverPhone || "");
-    setAddress((prev) => prev || user?.address || defaultAddr?.address || "");
-  }, [user?.name, user?.phone, user?.address, addresses]);
+    setFullName(user?.name || "");
+    setPhone(user?.phone || defaultAddr?.receiverPhone || "");
+    setAddress(user?.address || defaultAddr?.address || "");
+  }, [user?.email, user?.name, user?.phone, user?.address, addresses]);
 
   // Change Password form state
   const [currentPassword, setCurrentPassword] = useState("");

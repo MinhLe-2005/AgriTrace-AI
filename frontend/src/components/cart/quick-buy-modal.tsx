@@ -44,11 +44,9 @@ export function QuickBuyModal({
 
   const [qty, setQty] = useState(initialQty);
   const [stockOverflowPrompt, setStockOverflowPrompt] = useState<StockOverflowPrompt | null>(null);
-  const [receiverName, setReceiverName] = useState(user?.name || "Lê Quang Minh");
-  const [receiverPhone, setReceiverPhone] = useState(user?.phone || "0988776655");
-  const [receiverAddress, setReceiverAddress] = useState(
-    user?.address || "Số 123 Cầu Giấy, Phường Dịch Vọng, Quận Cầu Giấy, Hà Nội"
-  );
+  const [receiverName, setReceiverName] = useState(user?.name || "");
+  const [receiverPhone, setReceiverPhone] = useState(user?.phone || "");
+  const [receiverAddress, setReceiverAddress] = useState(user?.address || "");
   const [deliveryNote, setDeliveryNote] = useState("");
 
   const [selectedDiscountVoucher, setSelectedDiscountVoucher] = useState<AppliedVoucher | null>(null);
@@ -95,9 +93,9 @@ export function QuickBuyModal({
       setIsViewingTerms(false);
       setHasCopiedContent(false);
 
-      if (user?.name) setReceiverName(user.name);
-      if (user?.phone) setReceiverPhone(user.phone);
-      if (user?.address) setReceiverAddress(user.address);
+      setReceiverName(user?.name || "");
+      setReceiverPhone(user?.phone || "");
+      setReceiverAddress(user?.address || "");
 
       const targetEmail = user?.email || undefined;
       Promise.all([

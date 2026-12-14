@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { userKeys } from "@/hooks/use-users";
 import { verificationsService } from "@/services/verifications.service";
+import { useAuthStore } from "@/stores/auth-store";
 import type { VerificationSubmission } from "@/types/verification";
 
 export const verificationKeys = { all: ["verifications"] as const };
@@ -11,7 +12,13 @@ export function useVerifications() {
 }
 
 export function useMyVerifications() {
-  return useQuery({ queryKey: [...verificationKeys.all, "mine"], queryFn: verificationsService.listMine });
+  const user = useAuthStore((s) => s.user);
+  const scope = user?.id || user?.email || "anon";
+  return useQuery({
+    queryKey: [...verificationKeys.all, "mine", scope],
+    queryFn: verificationsService.listMine,
+    enabled: Boolean(user),
+  });
 }
 
 export function useVerificationSubmission() {

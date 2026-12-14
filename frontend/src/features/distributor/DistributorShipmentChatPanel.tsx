@@ -27,7 +27,6 @@ type PendingMessage = {
 };
 
 const DELIVERY_CONFIRMATION_TIMEOUT_MS = 10_000;
-const REST_RECOVERY_DELAY_MS = 1_500;
 
 function newClientMessageId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -184,22 +183,38 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
     []
   );
 
-  const awaitConfirmation = useCallback((payload: SendMessagePayload, recoverFromHistory = false) => {
+  /**
+   * STOMP's publish call only confirms that the frame was handed to the
+   * browser socket; it does not prove that the server persisted it or that
+   * this tab received its post-commit echo.  Recover through REST with the
+   * same clientMessageId so the backend's idempotency rule returns the
+   * existing row instead of creating a duplicate.
+   */
+  const recoverViaRest = useCallback(async (payload: SendMessagePayload) => {
+    try {
+      const recovered = await distributorChatService.sendMessageFallback(shipmentCode, payload);
+      setMessages((current) => mergeDistributorChatMessages(current, recovered));
+      const timer = confirmationTimers.current.get(payload.clientMessageId);
+      if (timer !== undefined) window.clearTimeout(timer);
+      confirmationTimers.current.delete(payload.clientMessageId);
+      setPending((current) => current.filter((item) => item.clientMessageId !== payload.clientMessageId));
+    } catch (error) {
+      markPendingFailed(
+        payload.clientMessageId,
+        getApiErrorMessage(error, "Không thể gửi tin nhắn đến máy chủ.")
+      );
+    }
+  }, [markPendingFailed, shipmentCode]);
+
+  const awaitConfirmation = useCallback((payload: SendMessagePayload) => {
     const timer = window.setTimeout(() => {
       confirmationTimers.current.delete(payload.clientMessageId);
-      setPending((current) => current.map((item) => (
-        item.clientMessageId === payload.clientMessageId && item.status === "sending"
-          ? { ...item, status: "failed", error: "Chưa nhận được xác nhận từ máy chủ." }
-          : item
-      )));
+      // A live STOMP connection can still lose its subscription or post-commit
+      // echo.  REST is the reliable fallback even when `connected` is true.
+      void recoverViaRest(payload);
     }, DELIVERY_CONFIRMATION_TIMEOUT_MS);
     confirmationTimers.current.set(payload.clientMessageId, timer);
-    if (recoverFromHistory) {
-      // REST has persisted successfully. Give the post-commit WS echo a brief
-      // chance, then recover via history without ever appending its response.
-      window.setTimeout(() => void loadHistory(), REST_RECOVERY_DELAY_MS);
-    }
-  }, [loadHistory]);
+  }, [recoverViaRest]);
 
   const deliver = useCallback(async (payload: SendMessagePayload) => {
     if (connected && publish(shipmentCode, payload)) {
@@ -207,15 +222,8 @@ export function DistributorShipmentChatPanel({ shipmentCode }: { shipmentCode: s
       return;
     }
 
-    try {
-      await distributorChatService.sendMessageFallback(shipmentCode, payload);
-      // Do not add the REST response directly. The WS echo (or a history
-      // recovery) supplies the authoritative database ID and deduplicates it.
-      awaitConfirmation(payload, true);
-    } catch (error) {
-      markPendingFailed(payload.clientMessageId, getApiErrorMessage(error, "Không thể gửi tin nhắn."));
-    }
-  }, [awaitConfirmation, connected, markPendingFailed, publish, shipmentCode]);
+    await recoverViaRest(payload);
+  }, [awaitConfirmation, connected, publish, recoverViaRest, shipmentCode]);
 
   async function sendMessage(event?: React.FormEvent<HTMLFormElement>, retry?: PendingMessage) {
     event?.preventDefault();
