@@ -112,6 +112,22 @@ public class StockReservationController {
                         warehouseId, id, request.reason(), actorName));
     }
 
+    @PostMapping("/orders/{orderId}/reject")
+    public ApiResponse<WarehouseCustomerOrderSyncService.RejectOrderResult> rejectOpenOrder(
+            @PathVariable UUID warehouseId,
+            @PathVariable long orderId,
+            @Valid @RequestBody RejectOrderRequest request,
+            Principal actor) {
+        if (customerOrderSync == null) {
+            throw new IllegalStateException("Dịch vụ đồng bộ hủy đơn khách hàng chưa sẵn sàng.");
+        }
+        String actorName = actor != null ? actor.getName() : "warehouse";
+        return ApiResponse.ok(
+                "Đã hủy đơn hàng do thiếu hàng và thông báo cho Khách hàng",
+                customerOrderSync.rejectOpenOrderFromWarehouse(
+                        warehouseId, orderId, request.reason(), actorName));
+    }
+
     @GetMapping("/unit-conversions")
     public ApiResponse<List<UnitConversionView>> conversions(@PathVariable UUID warehouseId) {
         return ApiResponse.ok("Measured unit conversions retrieved", weights.list(warehouseId));

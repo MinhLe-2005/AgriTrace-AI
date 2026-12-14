@@ -420,7 +420,8 @@ export function WarehouseManager() {
     retry: false,
   });
   const [rejectOrderTarget, setRejectOrderTarget] = useState<{
-    reservationId: string;
+    reservationId?: string;
+    orderId?: number;
     orderLabel: string;
   } | null>(null);
   const [rejectOrderReason, setRejectOrderReason] = useState("");
@@ -1432,6 +1433,13 @@ export function WarehouseManager() {
                   });
                   return true;
                 }}
+                onRejectOpenOrder={(orderId, orderCode) => {
+                  setRejectOrderReason("");
+                  setRejectOrderTarget({
+                    orderId,
+                    orderLabel: `#${orderCode}`,
+                  });
+                }}
                 onResolveDefectReport={(
                   lotCode,
                   note,
@@ -2061,7 +2069,15 @@ export function WarehouseManager() {
                   setRejectOrderReason("");
                   setRejectOrderTarget({
                     reservationId: r.id,
+                    orderId: r.orderId,
                     orderLabel: r.orderCode ? "#" + r.orderCode : String(r.orderId),
+                  });
+                }}
+                onRejectOpenOrder={(orderId, orderLabel) => {
+                  setRejectOrderReason("");
+                  setRejectOrderTarget({
+                    orderId,
+                    orderLabel,
                   });
                 }}
               />
@@ -2701,12 +2717,18 @@ export function WarehouseManager() {
               if (!rejectOrderReason.trim()) return;
               const ok = await run(
                 () =>
-                  service.rejectOrder(
-                    id,
-                    rejectOrderTarget.reservationId,
-                    rejectOrderReason.trim()
-                  ),
-                `Đã hủy đơn ${rejectOrderTarget.orderLabel} và thông báo cho khách hàng.`
+                  rejectOrderTarget.reservationId
+                    ? service.rejectOrder(
+                        id,
+                        rejectOrderTarget.reservationId,
+                        rejectOrderReason.trim()
+                      )
+                    : service.rejectOpenOrder(
+                        id,
+                        rejectOrderTarget.orderId!,
+                        rejectOrderReason.trim()
+                      ),
+                `Đã hủy đơn ${rejectOrderTarget.orderLabel} và cập nhật thông báo sang Khách hàng.`
               );
               if (ok) {
                 setRejectOrderTarget(null);
@@ -2715,8 +2737,27 @@ export function WarehouseManager() {
             }}
           >
             <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
-              Đơn <strong>{rejectOrderTarget.orderLabel}</strong> sẽ chuyển Đã hủy, giải phóng giữ hàng FEFO và gửi thông báo hoàn tiền/lý do tới khách hàng.
+              Đơn <strong>{rejectOrderTarget.orderLabel}</strong> sẽ chuyển sang trạng thái <strong>Đã hủy</strong>, giải phóng toàn bộ hàng đã giữ (nếu có) và tự động cập nhật lý do / thông báo hoàn tiền sang trang Khách hàng.
             </p>
+            <div className="space-y-1.5 text-xs">
+              <span className="block font-semibold text-[#576B60]">Chọn nhanh lý do:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "Kho tạm hết tồn khả dụng cho sản phẩm trong đơn",
+                  "Lô hàng không đạt kiểm định KCS (cách ly chất lượng)",
+                  "Không đủ hàng nguyên đơn và không kịp điều chuyển liên kho",
+                ].map((tpl) => (
+                  <button
+                    key={tpl}
+                    type="button"
+                    onClick={() => setRejectOrderReason(tpl)}
+                    className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-1 text-[11px] font-medium text-[#16261E] hover:border-rose-300 hover:bg-rose-50"
+                  >
+                    {tpl}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label className="block space-y-1 text-xs">
               <span className="font-semibold text-[#16261E]">
                 Lý do từ chối gửi khách hàng *

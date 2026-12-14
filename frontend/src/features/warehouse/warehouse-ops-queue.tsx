@@ -79,6 +79,7 @@ interface Props {
     orderCode: string,
     shipmentCode?: string | null
   ) => Promise<boolean>;
+  onRejectOpenOrder?: (orderId: number, orderCode: string) => void;
   onResolveDefectReport?: (
     lotCode: string,
     note: string,
@@ -369,6 +370,7 @@ export function WarehouseOpsQueue({
   onPrepareOrder,
   onPackOrder,
   onShipOrder,
+  onRejectOpenOrder,
   onResolveDefectReport,
   onReceiveTransfer,
   onOpenDocument,
@@ -922,7 +924,30 @@ export function WarehouseOpsQueue({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
-                {pickupShipments.slice(0, 8).map((s) => (
+                {pickupShipments.slice(0, 8).map((s) => {
+                  const firstOrderCode = (s.orderCodes || "")
+                    .split(/[,;\s]+/)
+                    .map((c) => c.replace(/^#/, "").trim())
+                    .find(Boolean);
+                  const matchedOrder = firstOrderCode
+                    ? pendingOrders.find(
+                        (o) => o.orderCode.toUpperCase() === firstOrderCode.toUpperCase()
+                      )
+                    : undefined;
+                  const matchedRes = firstOrderCode
+                    ? reservations.find(
+                        (r) =>
+                          (r.status === "ACTIVE" || r.status === "PARTIALLY_CONSUMED") &&
+                          r.orderCode?.toUpperCase() === firstOrderCode.toUpperCase()
+                      )
+                    : undefined;
+                  const readyToLoad =
+                    !s.handedOver &&
+                    (!!matchedOrder?.packingDocumentId ||
+                      matchedOrder?.preparationStatus === "DISPATCHED" ||
+                      matchedOrder?.preparationStatus === "PARTIALLY_DISPATCHED" ||
+                      !!matchedRes);
+                  return (
                   <tr key={s.id} className="hover:bg-[#FBF9F5]">
                     <td className="px-3 py-3 align-top">
                       <button
@@ -931,7 +956,11 @@ export function WarehouseOpsQueue({
                           setShipmentPreview({
                             shipmentCode: s.shipmentCode,
                             direction: "OUTBOUND",
-                            statusLabel: s.handedOver ? "Đã bàn giao" : "Chờ bàn giao",
+                            statusLabel: s.handedOver
+                              ? "Đã bàn giao"
+                              : readyToLoad
+                                ? "Sẵn sàng lên xe"
+                                : "Chờ kho đóng hàng",
                             driverName: s.driverName,
                             driverPhone: s.driverPhone,
                             vehicleNumber: s.vehicleNumber,
@@ -981,27 +1010,27 @@ export function WarehouseOpsQueue({
                         className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           s.handedOver
                             ? "bg-emerald-100 text-[#166534]"
-                            : "bg-amber-100 text-amber-900"
+                            : readyToLoad
+                              ? "bg-sky-100 text-sky-900"
+                              : "bg-amber-100 text-amber-900"
                         }`}
                       >
-                        {s.handedOver ? "Đã bàn giao" : "Chờ bàn giao"}
+                        {s.handedOver
+                          ? "Đã bàn giao"
+                          : readyToLoad
+                            ? "Sẵn sàng lên xe"
+                            : "Chờ kho đóng hàng"}
                       </span>
                     </td>
                     <td className="px-3 py-3 text-right align-top">
                       {!s.handedOver ? (
                         <Button
                           size="sm"
-                          variant="secondary"
+                          variant={readyToLoad ? "primary" : "secondary"}
                           className="h-7 whitespace-nowrap px-2.5 text-[11px]"
-                          onClick={() => {
-                            const firstOrder = (s.orderCodes || "")
-                              .split(/[,;\s]+/)
-                              .map((c) => c.replace(/^#/, "").trim())
-                              .find(Boolean);
-                            onJumpOrders(firstOrder, s.shipmentCode);
-                          }}
+                          onClick={() => onJumpOrders(firstOrderCode, s.shipmentCode)}
                         >
-                          Xuất &amp; Bàn giao
+                          {readyToLoad ? "Xác nhận lên xe" : "Chuẩn bị & Đóng hàng"}
                         </Button>
                       ) : (
                         <span className="whitespace-nowrap text-[11px] font-medium text-[#166534]">
@@ -1010,7 +1039,8 @@ export function WarehouseOpsQueue({
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2542,13 +2572,31 @@ export function WarehouseOpsQueue({
               </div>
 
               <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4DFD5] bg-white px-5 py-3">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setDetailOrderCode(null)}
-                >
-                  Đóng
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setDetailOrderCode(null)}
+                  >
+                    Đóng
+                  </Button>
+                  {canOperate &&
+                    onRejectOpenOrder &&
+                    detailOrder.preparationStatus !== "HANDED_OVER" &&
+                    !isShipping && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="border-rose-200 text-rose-700 hover:bg-rose-50"
+                        onClick={() => {
+                          setDetailOrderCode(null);
+                          onRejectOpenOrder(detailOrder.id, detailOrder.orderCode);
+                        }}
+                      >
+                        Hủy đơn (thiếu hàng)
+                      </Button>
+                    )}
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {detailOrder.packingDocumentId && canOperate && onShipOrder ? (
                     <Button

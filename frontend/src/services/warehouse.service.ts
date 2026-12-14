@@ -98,6 +98,10 @@ export const warehouseService = {
       path(id) + "/reservations/" + reservationId + "/reject-order",
       { reason }
     ),
+  rejectOpenOrder: (id: string, orderId: number, reason: string) =>
+    post<RejectOrderResult>(path(id) + "/orders/" + orderId + "/reject", {
+      reason,
+    }),
   resolveDefectReport: (
     id: string,
     lotCode: string,

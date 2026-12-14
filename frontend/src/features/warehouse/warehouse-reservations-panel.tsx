@@ -102,6 +102,7 @@ interface Props {
   onReconcile: (r: Reservation) => void;
   onRelease: (r: Reservation) => void;
   onRejectOrder: (r: Reservation) => void;
+  onRejectOpenOrder?: (orderId: number, orderLabel: string) => void;
 }
 
 export function WarehouseReservationsPanel({
@@ -122,6 +123,7 @@ export function WarehouseReservationsPanel({
   onReconcile,
   onRelease,
   onRejectOrder,
+  onRejectOpenOrder,
 }: Props) {
   const [viewBucket, setViewBucket] = useState<"WORK" | "HISTORY">("WORK");
   const [workFilter, setWorkFilter] = useState<"ALL" | "ACTIVE" | "REPREPARE">("ALL");
@@ -851,22 +853,51 @@ export function WarehouseReservationsPanel({
                                         Nhập lô mới
                                       </Button>
                                     )}
+                                    {onRejectOpenOrder && (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-7 whitespace-nowrap border-rose-200 px-2.5 text-[11px] text-rose-700 hover:bg-rose-50"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          onRejectOpenOrder(g.orderId, g.orderLabel)
+                                        }
+                                      >
+                                        Hủy đơn
+                                      </Button>
+                                    )}
                                   </div>
                                 </div>
                               );
                             }
                             return (
-                              <Button
-                                size="sm"
-                                className="h-8 whitespace-nowrap bg-amber-600 px-3 text-xs text-white hover:bg-amber-700"
-                                disabled={busy || !warehouseActive}
-                                title="Mở bảng xem trước lô & kệ lấy hàng trước khi giữ hàng"
-                                onClick={() =>
-                                  onOpenReserveModal(g.orderCode || String(g.orderId))
-                                }
-                              >
-                                Xem lô &amp; Chuẩn bị
-                              </Button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <Button
+                                  size="sm"
+                                  className="h-8 whitespace-nowrap bg-amber-600 px-3 text-xs text-white hover:bg-amber-700"
+                                  disabled={busy || !warehouseActive}
+                                  title="Mở bảng xem trước lô & kệ lấy hàng trước khi giữ hàng"
+                                  onClick={() =>
+                                    onOpenReserveModal(g.orderCode || String(g.orderId))
+                                  }
+                                >
+                                  Xem lô &amp; Chuẩn bị
+                                </Button>
+                                {onRejectOpenOrder && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    className="h-8 whitespace-nowrap border-rose-200 px-2.5 text-xs text-rose-700 hover:bg-rose-50"
+                                    disabled={busy}
+                                    title="Hủy đơn do thiếu hàng & thông báo cho khách hàng"
+                                    onClick={() =>
+                                      onRejectOpenOrder(g.orderId, g.orderLabel)
+                                    }
+                                  >
+                                    Hủy đơn
+                                  </Button>
+                                )}
+                              </div>
                             );
                           })() : (
                             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-[#576B60]">

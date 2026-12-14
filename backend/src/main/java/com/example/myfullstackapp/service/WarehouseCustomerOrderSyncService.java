@@ -215,6 +215,72 @@ public class WarehouseCustomerOrderSyncService {
                 notifiedEmail);
     }
 
+    /**
+     * Allows warehouse staff to reject/cancel an open customer order directly by orderId
+     * (even before any reservation exists, e.g., out of stock or quality hold), updating the
+     * customer Order to CANCELLED, releasing any active reservations, cancelling draft outbound
+     * documents, recording an OrderMessage, and emailing the customer.
+     */
+    @Transactional
+    public RejectOrderResult rejectOpenOrderFromWarehouse(
+            UUID warehouseId, long orderId, String reason, String actor) {
+        String cleanReason = reason == null ? "" : reason.trim();
+        if (cleanReason.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Vui lòng nhập rõ lý do từ chối / hủy đơn để thông báo cho Khách hàng.");
+        }
+        String warehouseName = inventory.requireWarehouse(warehouseId).getName();
+        Order order =
+                orderRepository
+                        .findById(orderId)
+                        .orElseThrow(
+                                () ->
+                                        new ResourceNotFoundException(
+                                                "Không tìm thấy đơn hàng tương ứng."));
+        String currentStatus = OrderStatusRules.normalize(order.getStatus());
+        if ("SHIPPING".equals(currentStatus)
+                || "DELIVERED".equals(currentStatus)
+                || "CANCELLED".equals(currentStatus)
+                || "REFUNDED".equals(currentStatus)) {
+            throw new ConflictException(
+                    "Đơn hàng #"
+                            + order.getOrderCode()
+                            + " đang ở trạng thái "
+                            + currentStatus
+                            + ", không thể hủy từ Kho.");
+        }
+
+        boolean wasPaid = "PAID".equals(currentStatus) || order.getPaidAt() != null;
+
+        List<StockReservation> orderReservations = reservationRepository.findByOrderId(orderId);
+        for (StockReservation res : orderReservations) {
+            List<WarehouseDocument> drafts =
+                    documentRepository.findByReservationIdAndStatus(
+                            res.getId(), WarehouseDocument.Status.DRAFT);
+            for (WarehouseDocument draft : drafts) {
+                draft.setStatus(WarehouseDocument.Status.CANCELLED);
+                documentRepository.save(draft);
+            }
+        }
+
+        String fullCancelReason = "[Kho " + warehouseName + " từ chối xuất] " + cleanReason;
+        orderCancellationService.applyCancellation(order, fullCancelReason);
+        Order savedOrder = orderRepository.save(order);
+
+        saveOrderMessage(savedOrder, warehouseName, actor, "WAREHOUSE_REJECTED", fullCancelReason);
+        String notifiedEmail =
+                sendCustomerEmail(
+                        savedOrder, warehouseName, false, cleanReason, null, null, wasPaid);
+
+        return new RejectOrderResult(
+                savedOrder.getId(),
+                savedOrder.getOrderCode(),
+                savedOrder.getStatus(),
+                savedOrder.getCancelReason(),
+                warehouseName,
+                notifiedEmail);
+    }
+
     private void saveOrderMessage(
             Order order, String warehouseName, String actor, String messageType, String body) {
         if (orderMessageRepository == null || order.getOrderCode() == null) return;
