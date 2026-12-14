@@ -5,8 +5,6 @@ import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
-  ChevronLeft,
-  ChevronRight,
   FileText,
   Globe2,
   History,
@@ -16,9 +14,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
-  Search,
   Warehouse as WarehouseIcon,
-  X,
 } from "lucide-react";
 import { warehouseService as service } from "@/services/warehouse.service";
 import { warehouseHeatmapService } from "@/services/warehouse-heatmap.service";
@@ -52,7 +48,6 @@ import { WarehouseHeatmapPanel } from "./warehouse-heatmap";
 import { WarehouseOverviewPanel } from "./warehouse-overview-panel";
 import {
   DOC_TYPE_LABELS as labels,
-  ORDER_STATUS_LABELS,
   WarehouseErrorNotice as ErrorNotice,
   WarehouseStatusBadge as Status,
   WarehouseTable as Table,
@@ -67,6 +62,7 @@ import { WarehouseAlertsTab } from "./warehouse-alerts-tab";
 import { WarehouseMovementsTab } from "./warehouse-movements-tab";
 import { WarehouseVoucherPrintModal } from "./warehouse-voucher-print";
 import { WarehouseOpsQueue } from "./warehouse-ops-queue";
+import { WarehouseReservationsPanel } from "./warehouse-reservations-panel";
 import type {
   DocumentType,
   WarehouseDocument,
@@ -76,34 +72,7 @@ import type {
   Allocation,
   AlertAction,
   ReconcileReport,
-  Reservation,
 } from "@/types/warehouse";
-
-function normalizeSearch(text?: string | null) {
-  return (text ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[đĐ]/g, "d")
-    .toLowerCase()
-    .trim();
-}
-
-function canReprepareReservation(r: Reservation) {
-  const awaitingPayment = r.orderStatus === "PENDING_PAYMENT";
-  const remainingKg = r.lines.reduce(
-    (sum, line) => sum + line.quantityKg - (line.dispatchedKg ?? 0),
-    0
-  );
-  const openOrder = ["PENDING", "CONFIRMED", "PAID", "PROCESSING", "SHIPPING"].includes(
-    (r.orderStatus ?? "").toUpperCase()
-  );
-  return (
-    ["RELEASED", "EXPIRED"].includes(r.status) &&
-    openOrder &&
-    !awaitingPayment &&
-    remainingKg > 0.001
-  );
-}
 
 const tabs = [
   "Mạng lưới đa kho",
@@ -477,105 +446,6 @@ export function WarehouseManager() {
         })),
     [activeShipments.data]
   );
-  const [resSort, setResSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
-  const [resQuery, setResQuery] = useState("");
-  const [resStatusFilter, setResStatusFilter] = useState<
-    "ALL" | "ACTIVE" | "PARTIAL" | "CONSUMED" | "RELEASED_EXPIRED" | "NEEDS_REPREPARE"
-  >("ALL");
-  const [resPage, setResPage] = useState(1);
-  const RES_PAGE_SIZE = 12;
-
-  useEffect(() => {
-    setResPage(1);
-  }, [id, resQuery, resStatusFilter]);
-
-  const resLocationById = useMemo(
-    () => new Map((locations.data ?? []).map((loc) => [loc.id, loc])),
-    [locations.data]
-  );
-
-  const resCounts = useMemo(() => {
-    const list = reservations.data ?? [];
-    const counts = {
-      ALL: list.length,
-      ACTIVE: 0,
-      PARTIAL: 0,
-      CONSUMED: 0,
-      RELEASED_EXPIRED: 0,
-      NEEDS_REPREPARE: 0,
-    };
-    for (const r of list) {
-      if (r.status === "ACTIVE") counts.ACTIVE++;
-      else if (r.status === "PARTIALLY_CONSUMED") counts.PARTIAL++;
-      else if (r.status === "CONSUMED") counts.CONSUMED++;
-      else if (r.status === "RELEASED" || r.status === "EXPIRED") counts.RELEASED_EXPIRED++;
-      if (canReprepareReservation(r)) counts.NEEDS_REPREPARE++;
-    }
-    return counts;
-  }, [reservations.data]);
-
-  const sortedReservations = useMemo(() => {
-    const list = reservations.data ?? [];
-    const q = normalizeSearch(resQuery);
-    const filtered = list.filter((r) => {
-      const matchStatus =
-        resStatusFilter === "ALL" ||
-        (resStatusFilter === "ACTIVE" && r.status === "ACTIVE") ||
-        (resStatusFilter === "PARTIAL" && r.status === "PARTIALLY_CONSUMED") ||
-        (resStatusFilter === "CONSUMED" && r.status === "CONSUMED") ||
-        (resStatusFilter === "RELEASED_EXPIRED" &&
-          (r.status === "RELEASED" || r.status === "EXPIRED")) ||
-        (resStatusFilter === "NEEDS_REPREPARE" && canReprepareReservation(r));
-      if (!matchStatus) return false;
-      if (!q) return true;
-      const haystack = normalizeSearch(
-        [
-          r.id,
-          r.id.slice(0, 8),
-          r.orderCode ? `#${r.orderCode}` : "",
-          r.orderCode ?? "",
-          String(r.orderId),
-          r.status,
-          r.orderStatus ?? "",
-          ...r.lines.flatMap((line) => {
-            const loc = resLocationById.get(line.locationId);
-            return [
-              line.lotCode,
-              line.productName ?? "",
-              line.productId ?? "",
-              loc ? `${loc.code} ${loc.name}` : "",
-            ];
-          }),
-        ].join(" ")
-      );
-      return haystack.includes(q);
-    });
-    if (!resSort) return filtered;
-    return [...filtered].sort((a, b) => {
-      const av =
-        resSort.key === "expiresAt"
-          ? new Date(a.expiresAt).getTime()
-          : resSort.key === "remainingKg"
-            ? a.lines.reduce((sum, l) => sum + l.quantityKg - (l.dispatchedKg ?? 0), 0)
-            : a.status;
-      const bv =
-        resSort.key === "expiresAt"
-          ? new Date(b.expiresAt).getTime()
-          : resSort.key === "remainingKg"
-            ? b.lines.reduce((sum, l) => sum + l.quantityKg - (l.dispatchedKg ?? 0), 0)
-            : b.status;
-      if (av < bv) return resSort.dir === "asc" ? -1 : 1;
-      if (av > bv) return resSort.dir === "asc" ? 1 : -1;
-      return 0;
-    });
-  }, [reservations.data, resQuery, resStatusFilter, resSort, resLocationById]);
-
-  const totalResPages = Math.max(1, Math.ceil(sortedReservations.length / RES_PAGE_SIZE));
-  const safeResPage = Math.min(resPage, totalResPages);
-  const pagedReservations = useMemo(() => {
-    const start = (safeResPage - 1) * RES_PAGE_SIZE;
-    return sortedReservations.slice(start, start + RES_PAGE_SIZE);
-  }, [sortedReservations, safeResPage]);
   const alerts = useQuery({
     queryKey: ["warehouse", id, "alerts"],
     queryFn: () => service.alerts(id),
@@ -1968,126 +1838,6 @@ export function WarehouseManager() {
           )}
           {tab === "Chứng từ & FEFO" && docView === "fefo" && (
             <div className="space-y-3">
-              <div className="space-y-2.5 rounded-2xl border border-[#E4DFD5] bg-white p-3.5 shadow-2xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      className="h-8 text-xs"
-                      onClick={() => {
-                        setReservingOrderCode("");
-                        setReserving(true);
-                      }}
-                    >
-                      Chuẩn bị hàng cho đơn
-                    </Button>
-                    {!!expiredPaidOrders.data?.length && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReservingOrderCode("");
-                          setReserving(true);
-                        }}
-                        className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
-                      >
-                        {expiredPaidOrders.data.length} đơn đã thanh toán cần giữ lại hàng
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Search
-                        size={13}
-                        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[#576B60]"
-                      />
-                      <input
-                        type="text"
-                        value={resQuery}
-                        onChange={(e) => setResQuery(e.target.value)}
-                        placeholder="Tìm mã đơn, mã giữ, tên món, lô, kệ…"
-                        className="h-8 w-64 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] pl-8 pr-7 text-xs text-[#16261E] outline-none focus:border-[#166534] focus:bg-white sm:w-72"
-                      />
-                      {resQuery && (
-                        <button
-                          type="button"
-                          aria-label="Xóa từ khóa tìm kiếm"
-                          onClick={() => setResQuery("")}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#576B60] hover:bg-[#EFECE4] hover:text-[#16261E]"
-                        >
-                          <X size={12} />
-                        </button>
-                      )}
-                    </div>
-                    <span className="whitespace-nowrap rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#16261E]">
-                      {sortedReservations.length} / {resCounts.ALL} lượt giữ
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F4F1EA] pt-2.5">
-                  {(
-                    [
-                      { key: "ALL", label: "Tất cả", count: resCounts.ALL },
-                      { key: "ACTIVE", label: "Đang giữ", count: resCounts.ACTIVE },
-                      { key: "PARTIAL", label: "Xuất một phần", count: resCounts.PARTIAL },
-                      { key: "CONSUMED", label: "Đã xuất", count: resCounts.CONSUMED },
-                      {
-                        key: "RELEASED_EXPIRED",
-                        label: "Đã giải phóng / Hết hạn",
-                        count: resCounts.RELEASED_EXPIRED,
-                      },
-                      {
-                        key: "NEEDS_REPREPARE",
-                        label: "Cần chuẩn bị lại",
-                        count: resCounts.NEEDS_REPREPARE,
-                      },
-                    ] as const
-                  ).map((chip) => {
-                    const active = resStatusFilter === chip.key;
-                    const highlightWarn = chip.key === "NEEDS_REPREPARE" && chip.count > 0;
-                    return (
-                      <button
-                        key={chip.key}
-                        type="button"
-                        onClick={() => setResStatusFilter(chip.key)}
-                        className={
-                          "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition " +
-                          (active
-                            ? highlightWarn
-                              ? "border-amber-600 bg-amber-600 text-white"
-                              : "border-[#166534] bg-[#166534] text-white"
-                            : highlightWarn
-                              ? "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
-                              : "border-[#E4DFD5] bg-[#FBF9F5] text-[#576B60] hover:bg-[#F4F1EA] hover:text-[#16261E]")
-                        }
-                      >
-                        <span>{chip.label}</span>
-                        <span
-                          className={
-                            "rounded-full px-1.5 font-mono text-[10px] font-bold " +
-                            (active ? "bg-white/20 text-white" : "bg-white text-[#16261E]")
-                          }
-                        >
-                          {chip.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {(resQuery || resStatusFilter !== "ALL") && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setResQuery("");
-                        setResStatusFilter("ALL");
-                      }}
-                      className="ml-auto text-[11px] font-semibold text-[#166534] hover:underline"
-                    >
-                      Đặt lại bộ lọc
-                    </button>
-                  )}
-                </div>
-              </div>
               {allocation && (
                 <div className="space-y-2.5">
                   <Table
@@ -2127,341 +1877,122 @@ export function WarehouseManager() {
                   </Button>
                 </div>
               )}
-              <ErrorNotice error={reservations.error} />
-              <Table
-                head={[
-                  "Mã giữ",
-                  "Đơn / Mặt hàng",
-                  "Hết hạn",
-                  "Trạng thái",
-                  "Đã xuất / Còn lại (kg)",
-                  "Thao tác",
-                ]}
-                sortKeys={[undefined, undefined, "expiresAt", "status", "remainingKg", undefined]}
-                sort={resSort ?? undefined}
-                onSort={(key) =>
-                  setResSort((prev) =>
-                    prev?.key === key
-                      ? { key, dir: prev.dir === "asc" ? "desc" : "asc" }
-                      : { key, dir: "asc" }
+              <WarehouseReservationsPanel
+                warehouseId={id}
+                warehouseActive={!!warehouse?.active}
+                busy={busy}
+                reservations={reservations.data ?? []}
+                reservationsError={reservations.error}
+                locations={locations.data ?? []}
+                expiredPaidCount={expiredPaidOrders.data?.length ?? 0}
+                onOpenReserveModal={() => {
+                  setReservingOrderCode("");
+                  setReserving(true);
+                }}
+                onReprepareOrder={(orderId, orderLabel) =>
+                  run(
+                    () => service.prepareOrder(id, orderId),
+                    `Đơn ${orderLabel} đã được giữ hàng lại — sẵn sàng Xuất & Bàn giao.`
                   )
                 }
-                numericCols={[4]}
-                empty={!sortedReservations.length}
-              >
-                {pagedReservations.map((r) => {
-                  const awaitingPayment = r.orderStatus === "PENDING_PAYMENT";
-                  const reservationProducts = new Map<
-                    string,
-                    { name: string; quantityKg: number; lots: string[] }
-                  >();
-                  for (const line of r.lines) {
-                    const key = line.productId || line.productName || line.lotCode;
-                    const loc = resLocationById.get(line.locationId);
-                    const lotTag = loc ? `${line.lotCode} · ${loc.code}` : line.lotCode;
-                    const item = reservationProducts.get(key) ?? {
-                      name: line.productName || line.productId || line.lotCode,
-                      quantityKg: 0,
-                      lots: [],
-                    };
-                    item.quantityKg += line.quantityKg;
-                    if (lotTag && !item.lots.includes(lotTag)) item.lots.push(lotTag);
-                    reservationProducts.set(key, item);
-                  }
-                  const canPrepareAgain = canReprepareReservation(r);
-                  const orderLabelText = r.orderCode ? "#" + r.orderCode : String(r.orderId);
-                  return (
-                  <tr key={r.id}>
-                    <td className="font-mono text-xs text-[#576B60]">{r.id.slice(0, 8)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        title="Bấm để lọc nhanh tất cả lượt giữ của đơn này"
-                        onClick={() => setResQuery(r.orderCode || String(r.orderId))}
-                        className="font-semibold text-[#16261E] hover:text-[#166534] hover:underline"
-                      >
-                        {orderLabelText}
-                      </button>
-                      {!!reservationProducts.size && (
-                        <div className="mt-1 space-y-1">
-                          {[...reservationProducts.entries()].map(([key, item]) => (
-                            <div key={key} className="space-y-0.5">
-                              <p className="line-clamp-1 text-[11px] text-[#576B60]" title={item.name}>
-                                {item.name} · <strong className="font-mono text-[#16261E]">{quantity(item.quantityKg)} kg</strong>
-                              </p>
-                              {item.lots.length > 0 && (
-                                <div className="flex flex-wrap gap-1">
-                                  {item.lots.slice(0, 3).map((tag) => (
-                                    <span
-                                      key={tag}
-                                      className="inline-flex rounded border border-[#E4DFD5] bg-[#FBF9F5] px-1.5 py-0.2 font-mono text-[10px] text-[#576B60]"
-                                    >
-                                      {tag}
-                                    </span>
-                                  ))}
-                                  {item.lots.length > 3 && (
-                                    <span className="font-mono text-[10px] text-[#576B60]">
-                                      +{item.lots.length - 3}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {r.orderStatus && (
-                        <span
-                          className={
-                            "mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold " +
-                            (awaitingPayment
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-emerald-50 text-[#166534]")
-                          }
-                        >
-                          {ORDER_STATUS_LABELS[r.orderStatus.toUpperCase()] ?? r.orderStatus}
-                        </span>
-                      )}
-                    </td>
-                    <td className="text-xs text-[#576B60]">{time(r.expiresAt)}</td>
-                    <td>
-                      <Status value={r.status} />
-                    </td>
-                    <td className="text-right font-mono tabular-nums">
-                      {quantity(
-                        r.lines.reduce(
-                          (sum, l) => sum + (l.dispatchedKg ?? 0),
-                          0
-                        )
-                      )}
-                      {" / "}
-                      {quantity(
-                        r.lines.reduce(
-                          (sum, l) =>
-                            sum + l.quantityKg - (l.dispatchedKg ?? 0),
-                          0
-                        )
-                      )}
-                    </td>
-                    <td>
-                      {canPrepareAgain && (
-                        <Button
-                          size="sm"
-                          className="h-7 text-xs"
-                          disabled={busy || !warehouse?.active}
-                          onClick={() =>
-                            run(
-                              () => service.prepareOrder(id, r.orderId),
-                              `Đơn #${r.orderCode || r.orderId} đã được giữ hàng lại theo FEFO.`
-                            )
-                          }
-                        >
-                          Chuẩn bị lại
-                        </Button>
-                      )}
-                      {(r.status === "ACTIVE" ||
-                        r.status === "PARTIALLY_CONSUMED") && (
-                        <div className="flex flex-wrap gap-1.5">
-                          <Button
-                            size="sm"
-                            className="h-7 text-xs"
-                            disabled={busy || awaitingPayment || !warehouse?.active}
-                            title={
-                              awaitingPayment
-                                ? "Đơn chưa thanh toán"
-                                : undefined
+                onQuickHandover={(r) => {
+                  const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
+                  const defaultRef = "BB-" + (r.orderCode || r.orderId);
+                  setAction({
+                    title: "Xuất & Bàn giao " + orderLabel,
+                    fields: [
+                      {
+                        name: "reference",
+                        label: "Mã biên bản bàn giao",
+                        value: defaultRef,
+                      },
+                      {
+                        name: "shipmentCode",
+                        label: "Mã chuyến giao",
+                        placeholder: "Để trống theo chuyến đơn",
+                        optional: true,
+                        ...(shipmentOptions.length > 0
+                          ? {
+                              options: [
+                                { value: "", label: "— Theo chuyến của đơn —" },
+                                ...shipmentOptions,
+                              ],
                             }
-                            onClick={() => {
-                              const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
-                              const defaultRef = "BB-" + (r.orderCode || r.orderId);
-                              setAction({
-                                title: "Xuất & Bàn giao " + orderLabel,
-                                fields: [
-                                  {
-                                    name: "reference",
-                                    label: "Mã biên bản bàn giao",
-                                    value: defaultRef,
-                                  },
-                                  {
-                                    name: "shipmentCode",
-                                    label: "Mã chuyến giao",
-                                    placeholder: "Để trống theo chuyến đơn",
-                                    optional: true,
-                                    ...(shipmentOptions.length > 0
-                                      ? {
-                                          options: [
-                                            { value: "", label: "— Theo chuyến của đơn —" },
-                                            ...shipmentOptions,
-                                          ],
-                                        }
-                                      : {}),
-                                  },
-                                ],
-                                submit: (data) =>
-                                  service.quickOutboundHandover(id, {
-                                    reservationId: r.id,
-                                    reference: str(data, "reference") || defaultRef,
-                                    shipmentCode: str(data, "shipmentCode") || undefined,
-                                    note: "Xuất nhanh & bàn giao cho đơn " + orderLabel,
-                                  }),
-                              });
-                            }}
-                          >
-                            Xuất &amp; Bàn giao
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-7 text-xs"
-                            disabled={busy || awaitingPayment || !warehouse?.active}
-                            onClick={() => {
-                              const pendingLines = r.lines.filter(
-                                (l) => roundKg(l.quantityKg - (l.dispatchedKg ?? 0)) > 0
-                              );
-                              const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
-                              setAction({
-                                title: "Xuất kho đơn " + orderLabel,
-                                fields: pendingLines.map((l) => {
-                                  const rem = roundKg(l.quantityKg - (l.dispatchedKg ?? 0));
-                                  return {
-                                    name: "qty-" + l.balanceId,
-                                    label:
-                                      l.lotCode +
-                                      " · " +
-                                      locationLabel(l.locationId) +
-                                      " (tối đa " +
-                                      quantity(rem) +
-                                      " kg)",
-                                    type: "number",
-                                    min: 0,
-                                    step: 0.001,
-                                    max: rem,
-                                    value: rem,
-                                  };
-                                }),
-                                submit: (data) => {
-                                  const lines = pendingLines
-                                    .map((l) => ({
-                                      lotId: l.lotId,
-                                      locationId: l.locationId,
-                                      quantityKg: num(
-                                        data,
-                                        "qty-" + l.balanceId
-                                      ),
-                                    }))
-                                    .filter((l) => l.quantityKg > 0);
-                                  if (!lines.length)
-                                    throw new Error(
-                                      "Nhập ít nhất một lượng xuất lớn hơn 0."
-                                    );
-                                  return service.createDocument(
-                                    id,
-                                    "OUTBOUND",
-                                    {
-                                      reservationId: r.id,
-                                      note: "Xuất cho đơn " + orderLabel,
-                                      lines,
-                                    }
-                                  );
-                                },
-                              });
-                            }}
-                          >
-                            Lập phiếu xuất
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-7 text-xs"
-                            disabled={busy}
-                            onClick={() =>
-                              run(
-                                () => service.reconcile(id, r.id),
-                                "Đã phân bổ lại giữ hàng."
-                              )
-                            }
-                          >
-                            Phân bổ lại
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-7 text-xs"
-                            disabled={busy}
-                            onClick={() =>
-                              setPendingConfirm({
-                                title: "Giải phóng giữ hàng",
-                                description: `Giải phóng giữ hàng đơn ${r.orderCode ? "#" + r.orderCode : r.orderId} về tồn khả dụng?`,
-                                confirmLabel: "Giải phóng",
-                                onConfirm: () =>
-                                  run(
-                                    () => service.release(id, r.id),
-                                    "Đã giải phóng giữ hàng."
-                                  ),
-                              })
-                            }
-                          >
-                            Giải phóng
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={busy}
-                            className="h-7 border-rose-200 text-xs text-rose-700 hover:bg-rose-50"
-                            onClick={() => {
-                              setRejectOrderReason("");
-                              setRejectOrderTarget({
-                                reservationId: r.id,
-                                orderLabel: r.orderCode ? "#" + r.orderCode : String(r.orderId),
-                              });
-                            }}
-                          >
-                            Từ chối / Hủy đơn
-                          </Button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
+                          : {}),
+                      },
+                    ],
+                    submit: (data) =>
+                      service.quickOutboundHandover(id, {
+                        reservationId: r.id,
+                        reference: str(data, "reference") || defaultRef,
+                        shipmentCode: str(data, "shipmentCode") || undefined,
+                        note: "Xuất nhanh & bàn giao cho đơn " + orderLabel,
+                      }),
+                  });
+                }}
+                onCreateOutbound={(r) => {
+                  const pendingLines = r.lines.filter(
+                    (l) => roundKg(l.quantityKg - (l.dispatchedKg ?? 0)) > 0
                   );
-                })}
-              </Table>
-              {sortedReservations.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E4DFD5] bg-[#FBF9F5] px-4 py-2 text-[11px] text-[#576B60]">
-                  <span>
-                    Hiển thị{" "}
-                    <strong className="font-mono text-[#16261E]">
-                      {(safeResPage - 1) * RES_PAGE_SIZE + 1}–
-                      {Math.min(safeResPage * RES_PAGE_SIZE, sortedReservations.length)}
-                    </strong>{" "}
-                    / <strong className="font-mono text-[#16261E]">{sortedReservations.length}</strong> lượt giữ
-                  </span>
-                  {totalResPages > 1 && (
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={safeResPage <= 1}
-                        onClick={() => setResPage((p) => Math.max(1, p - 1))}
-                        className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-[#E4DFD5] bg-white px-2 font-semibold text-[#16261E] hover:bg-[#F4F1EA] disabled:opacity-40"
-                      >
-                        <ChevronLeft size={13} />
-                        Trước
-                      </button>
-                      <span className="px-2 font-mono font-semibold text-[#16261E]">
-                        {safeResPage} / {totalResPages}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={safeResPage >= totalResPages}
-                        onClick={() => setResPage((p) => Math.min(totalResPages, p + 1))}
-                        className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-[#E4DFD5] bg-white px-2 font-semibold text-[#16261E] hover:bg-[#F4F1EA] disabled:opacity-40"
-                      >
-                        Sau
-                        <ChevronRight size={13} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
+                  const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
+                  setAction({
+                    title: "Xuất kho đơn " + orderLabel,
+                    fields: pendingLines.map((l) => {
+                      const rem = roundKg(l.quantityKg - (l.dispatchedKg ?? 0));
+                      return {
+                        name: "qty-" + l.balanceId,
+                        label:
+                          l.lotCode +
+                          " · " +
+                          locationLabel(l.locationId) +
+                          " (tối đa " +
+                          quantity(rem) +
+                          " kg)",
+                        type: "number",
+                        min: 0,
+                        step: 0.001,
+                        max: rem,
+                        value: rem,
+                      };
+                    }),
+                    submit: (data) => {
+                      const lines = pendingLines
+                        .map((l) => ({
+                          lotId: l.lotId,
+                          locationId: l.locationId,
+                          quantityKg: num(data, "qty-" + l.balanceId),
+                        }))
+                        .filter((l) => l.quantityKg > 0);
+                      if (!lines.length)
+                        throw new Error("Nhập ít nhất một lượng xuất lớn hơn 0.");
+                      return service.createDocument(id, "OUTBOUND", {
+                        reservationId: r.id,
+                        note: "Xuất cho đơn " + orderLabel,
+                        lines,
+                      });
+                    },
+                  });
+                }}
+                onReconcile={(r) =>
+                  run(() => service.reconcile(id, r.id), "Đã phân bổ lại giữ hàng.")
+                }
+                onRelease={(r) =>
+                  setPendingConfirm({
+                    title: "Giải phóng giữ hàng",
+                    description: `Giải phóng giữ hàng đơn ${r.orderCode ? "#" + r.orderCode : r.orderId} về tồn khả dụng?`,
+                    confirmLabel: "Giải phóng",
+                    onConfirm: () =>
+                      run(() => service.release(id, r.id), "Đã giải phóng giữ hàng."),
+                  })
+                }
+                onRejectOrder={(r) => {
+                  setRejectOrderReason("");
+                  setRejectOrderTarget({
+                    reservationId: r.id,
+                    orderLabel: r.orderCode ? "#" + r.orderCode : String(r.orderId),
+                  });
+                }}
+              />
             </div>
           )}
           {tab === "Giám sát & Cảnh báo" && monitorView === "alerts" && (
