@@ -23,6 +23,23 @@ public class DistributorShipmentMessage {
     @Column(name = "shipment_code", nullable = false, length = 64)
     private String shipmentCode;
 
+    @Column(name = "order_code", length = 64)
+    private String orderCode;
+
+    @Column(name = "order_item_id")
+    private Long orderItemId;
+
+    @Column(name = "shipment_item_id")
+    private Long shipmentItemId;
+
+    @Column(name = "lot_code", length = 64)
+    private String lotCode;
+
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    @Column(name = "message_type", nullable = false, length = 32)
+    private DistributorShipmentMessageType messageType = DistributorShipmentMessageType.USER;
+
     @Column(name = "sender_id", nullable = false)
     private UUID senderId;
 

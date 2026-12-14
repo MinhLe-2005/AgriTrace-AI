@@ -16,6 +16,8 @@ public interface ShipmentItemRepository extends JpaRepository<ShipmentItem, Long
 
     Optional<ShipmentItem> findByShipmentIdAndQrCodeIgnoreCase(Long shipmentId, String qrCode);
 
+    Optional<ShipmentItem> findByIdAndShipmentId(Long id, Long shipmentId);
+
     boolean existsByShipmentIdAndOrderItemId(Long shipmentId, Long orderItemId);
 
     @Query("""
