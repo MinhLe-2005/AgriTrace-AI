@@ -62,12 +62,33 @@ function recipientFromDestination(destination: string) {
   };
 }
 
+function normalizedTransportStatus(value?: string | null) {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .trim()
+    .toUpperCase();
+}
+
+function isLotMoving(status?: string | null) {
+  const normalized = normalizedTransportStatus(status);
+  return normalized === "DANG VAN CHUYEN" || normalized === "IN_TRANSIT" || normalized === "IN TRANSIT";
+}
+
+function isLotDeliveredOrReceived(status?: string | null) {
+  const normalized = normalizedTransportStatus(status);
+  return normalized === "DELIVERED" || normalized === "RECEIVED" || normalized === "DA GIAO" || normalized === "DA GIAO KHO"
+    || normalized.startsWith("DA NHAP");
+}
+
 export default function DistributorReceivePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
   const [shipments, setShipments] = useState<DistributorShipment[]>([]);
   const [qrValue, setQrValue] = useState("");
+  const [qrPreviewUrl, setQrPreviewUrl] = useState<string | null>(null);
   const [selectedShipmentCode, setSelectedShipmentCode] = useState(searchParams.get("shipment") ?? "");
   const [receiverName, setReceiverName] = useState(user?.name ?? "");
   const [receiverPhone, setReceiverPhone] = useState(user?.phone ?? "");
@@ -144,6 +165,15 @@ export default function DistributorReceivePage() {
   }, [shipments]);
 
   const handleFarmerBatchPickup = async (lot: ApiHarvestLot) => {
+    const existingShipment = shipmentByLotCode.get(lot.code.toUpperCase());
+    if (existingShipment) {
+      toast.info(`Lô ${lot.code} đã được phân vào chuyến ${existingShipment.shipmentCode}; không tạo chuyến trùng.`);
+      return;
+    }
+    if (isLotMoving(lot.transportStatus) || isLotDeliveredOrReceived(lot.transportStatus)) {
+      toast.info(`Lô ${lot.code} đang ở trạng thái “${lot.transportStatus}”, không thể nhận lên xe lần nữa.`);
+      return;
+    }
     setIsPickingUpBatch(true);
     try {
       const driverName = user?.name || "Tài xế Chuỗi Lạnh AgriTrace";
@@ -165,9 +195,7 @@ export default function DistributorReceivePage() {
       const updated = await farmerService.driverPickup(lot.code, { driverName, destination });
       setFarmerBatches((prev) => prev.map((b) => (b.code === updated.code ? updated : b)));
 
-      const existingShipment = shipmentByLotCode.get(lot.code.toUpperCase());
-      if (!existingShipment) {
-        const origin = lot.farmName || lot.farmCode || "Nông trại nguồn gốc";
+      const origin = lot.farmName || lot.farmCode || "Nông trại nguồn gốc";
         const rawQty = Number(String(lot.qty ?? "").replace(",", "."));
         const rawUnit = (lot.unit || "kg").trim().toLowerCase();
         let effectiveQty = rawQty;
@@ -210,10 +238,7 @@ export default function DistributorReceivePage() {
           note: `Tài xế ${driverName} đã quét QR nhận lô ${lot.code} tại vườn, đang giao tới ${destination}.`,
         });
         setShipments((prev) => [inTransit, ...prev.filter((s) => s.shipmentCode !== inTransit.shipmentCode)]);
-        toast.success(`🚚 Đã nhận lô ${lot.code} và tạo chuyến ${inTransit.shipmentCode} (Đang vận chuyển)!`);
-      } else {
-        toast.success(`🚚 Đã cập nhật tiếp nhận lô ${lot.code} (chuyến ${existingShipment.shipmentCode}).`);
-      }
+      toast.success(`🚚 Đã nhận lô ${lot.code} và tạo chuyến ${inTransit.shipmentCode} (Đang vận chuyển)!`);
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, "Không thể tiếp nhận lô hàng"));
     } finally {
@@ -224,6 +249,14 @@ export default function DistributorReceivePage() {
   const selectedShipment = useMemo(
     () => shipments.find((shipment) => shipment.shipmentCode === selectedShipmentCode) ?? null,
     [selectedShipmentCode, shipments]
+  );
+  // A legacy shipment (without ShipmentItem rows) must first be marked
+  // DELIVERED. Item-based receipts may complete from IN_TRANSIT because the
+  // backend records the delivery event immediately before the item receipt.
+  const canConfirmReceipt = Boolean(
+    selectedShipment &&
+      (selectedShipment.status === "DELIVERED" ||
+        (selectedShipment.status === "IN_TRANSIT" && shipmentItems.length > 0))
   );
 
   const selectedShipmentDestination = selectedShipment?.destination;
@@ -334,15 +367,18 @@ export default function DistributorReceivePage() {
 
   function applyQrValue(value: string) {
     const rawVal = value.trim();
+    if (!rawVal) return;
+    const upperRaw = rawVal.toUpperCase();
     const shipmentCode = shipmentCodeFromQr(rawVal);
     const extractedLotCode = extractLotCodeFromQr(rawVal);
     setQrValue(rawVal);
     const matchedItem = shipmentItems.find(
       (item) =>
         (item.qrCode &&
-          (item.qrCode.trim().toUpperCase() === rawVal.toUpperCase() ||
+          (item.qrCode.trim().toUpperCase() === upperRaw ||
             item.qrCode.trim().toUpperCase() === extractedLotCode)) ||
-        (item.lotCode && item.lotCode.trim().toUpperCase() === extractedLotCode)
+        (item.lotCode && item.lotCode.trim().toUpperCase() === extractedLotCode) ||
+        (item.orderCode && item.orderCode.trim().toUpperCase() === upperRaw)
     );
     if (matchedItem) {
       setItemChecks((prev) => ({
@@ -363,14 +399,21 @@ export default function DistributorReceivePage() {
       toast.success(`Đã quét QR cho dòng ${matchedItem.productName || matchedItem.lotCode || matchedItem.id}.`);
       return;
     }
-    const found = shipments.find((shipment) => shipment.shipmentCode === shipmentCode);
+    const found = shipments.find(
+      (shipment) =>
+        shipment.shipmentCode.toUpperCase() === shipmentCode.toUpperCase() ||
+        shipment.orderCodes.some((code) => code.trim().toUpperCase() === upperRaw) ||
+        (shipment.lotCode &&
+          (shipment.lotCode.trim().toUpperCase() === upperRaw ||
+            shipment.lotCode.trim().toUpperCase() === extractedLotCode))
+    );
     if (found) {
       setSelectedShipmentCode(found.shipmentCode);
       toast.success(`Đã nhận diện chuyến ${found.shipmentCode}.`);
       return;
     }
     const foundBatch = farmerBatches.find(
-      (b) => b.code.toUpperCase() === extractedLotCode || b.code.toUpperCase() === rawVal.toUpperCase()
+      (b) => b.code.toUpperCase() === extractedLotCode || b.code.toUpperCase() === upperRaw
     );
     if (foundBatch) {
       setSelectedBatchCode(foundBatch.code);
@@ -378,32 +421,66 @@ export default function DistributorReceivePage() {
       document.getElementById(`farmer-lot-${foundBatch.code}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    toast.error(`Không tìm thấy chuyến hoặc lô ${rawVal}. Vui lòng kiểm tra mã QR.`);
+    toast.error(`Không tìm thấy chuyến, đơn hoặc lô ${rawVal}. Vui lòng kiểm tra mã QR.`);
+  }
+
+  function tryJsQrScaled(image: HTMLImageElement, maxSide: number, padding = 24): string | null {
+    const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+    const w = Math.max(1, Math.round(image.naturalWidth * scale));
+    const h = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w + padding * 2;
+    canvas.height = h + padding * 2;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return null;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, padding, padding, w, h);
+    const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+    const result = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "attemptBoth" });
+    return result?.data ?? null;
   }
 
   function decodeQrImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
+    event.target.value = "";
     if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setQrPreviewUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
     const image = new Image();
     const objectUrl = URL.createObjectURL(file);
-    image.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      const context = canvas.getContext("2d", { willReadFrequently: true });
-      if (!context) {
-        toast.error("Trình duyệt không hỗ trợ xử lý ảnh QR.");
+    image.onload = async () => {
+      try {
+        let decoded =
+          tryJsQrScaled(image, 1400, 24) ??
+          tryJsQrScaled(image, 800, 32) ??
+          tryJsQrScaled(image, 480, 24);
+
+        if (!decoded && typeof window !== "undefined" && "BarcodeDetector" in window) {
+          try {
+            const Detector = (window as unknown as {
+              BarcodeDetector: new (opts: { formats: string[] }) => {
+                detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>;
+              };
+            }).BarcodeDetector;
+            const detector = new Detector({ formats: ["qr_code"] });
+            const found = await detector.detect(image);
+            decoded = found.find((item) => item.rawValue)?.rawValue ?? null;
+          } catch {
+            // Fall through to error toast if native detector is unavailable
+          }
+        }
+
+        if (!decoded) {
+          toast.error("Không đọc được QR từ ảnh này. Hãy chọn ảnh rõ nét hơn hoặc nhập mã thủ công.");
+        } else {
+          applyQrValue(decoded);
+        }
+      } finally {
         URL.revokeObjectURL(objectUrl);
-        return;
-      }
-      context.drawImage(image, 0, 0);
-      const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
-      const result = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "dontInvert" });
-      URL.revokeObjectURL(objectUrl);
-      if (!result) {
-        toast.error("Không đọc được QR từ ảnh này. Hãy chọn ảnh rõ nét hơn hoặc nhập mã thủ công.");
-      } else {
-        applyQrValue(result.data);
       }
     };
     image.onerror = () => {
@@ -411,7 +488,6 @@ export default function DistributorReceivePage() {
       toast.error("Không thể mở ảnh QR đã chọn.");
     };
     image.src = objectUrl;
-    event.target.value = "";
   }
 
   async function receiveShipment(event: FormEvent<HTMLFormElement>) {
@@ -435,6 +511,14 @@ export default function DistributorReceivePage() {
     if (selectedShipment.status === "RECEIVED") {
       toast.info("Chuyến này đã được tiếp nhận. Đang mở lịch sử biên nhận.");
       router.push("/dashboard/distributor/history");
+      return;
+    }
+    if (!canConfirmReceipt) {
+      toast.error(
+        selectedShipment.status === "PREPARING"
+          ? "Chuyến chưa xuất phát. Hãy mở chi tiết chuyến và bấm “Xuất phát & Bật GPS” trước."
+          : "Chuyến cần được xác nhận đã giao trước khi lập biên nhận."
+      );
       return;
     }
 
@@ -519,13 +603,29 @@ export default function DistributorReceivePage() {
           <h2 className="font-bold text-sm text-gray-900 flex items-center gap-2"><QrCode size={18} className="text-amber-700" /> Quét / nhập mã QR</h2>
           <p className="text-xs text-gray-500 mt-1.5 leading-relaxed">Tải ảnh QR của chuyến hàng hoặc nhập chuỗi mã để hệ thống chọn đúng phiếu tiếp nhận.</p>
           <div className="mt-5 rounded-2xl border-2 border-dashed border-amber-200 bg-amber-50/50 p-6 text-center">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-white border border-amber-100 flex items-center justify-center text-amber-700"><ScanLine size={24} /></div>
-            <p className="text-xs font-bold text-amber-950 mt-3">Quét QR từ ảnh</p>
-            <p className="text-[11px] text-amber-800/70 mt-1">Hỗ trợ ảnh QR rõ nét của phiếu vận chuyển.</p>
-            <button type="button" onClick={() => fileInputRef.current?.click()} className="mt-4 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"><Upload size={14} /> Chọn ảnh QR</button>
+            {qrPreviewUrl ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={qrPreviewUrl}
+                  alt="Ảnh QR đã chọn"
+                  className="mx-auto h-32 w-32 rounded-xl border border-amber-200 bg-white object-contain p-1.5 shadow-xs"
+                />
+                <p className="text-xs font-bold text-emerald-800 mt-3">
+                  {qrValue ? `Đã quét mã: ${qrValue}` : "Ảnh QR đã chọn"}
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="mx-auto w-12 h-12 rounded-2xl bg-white border border-amber-100 flex items-center justify-center text-amber-700"><ScanLine size={24} /></div>
+                <p className="text-xs font-bold text-amber-950 mt-3">Quét QR từ ảnh</p>
+                <p className="text-[11px] text-amber-800/70 mt-1">Hỗ trợ ảnh QR rõ nét của phiếu vận chuyển.</p>
+              </>
+            )}
+            <button type="button" onClick={() => fileInputRef.current?.click()} className="mt-4 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"><Upload size={14} /> {qrPreviewUrl ? "Chọn ảnh QR khác" : "Chọn ảnh QR"}</button>
             <input ref={fileInputRef} onChange={decodeQrImage} type="file" accept="image/*" className="hidden" />
           </div>
-          <div className="relative mt-4"><QrCode size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={qrValue} onChange={(event) => setQrValue(event.target.value)} onBlur={(event) => event.target.value && applyQrValue(event.target.value)} placeholder="Ví dụ: AGRITRACE-SHIP-9016" className="w-full h-10 pl-9 pr-3 rounded-xl border border-gray-200 bg-gray-50 text-xs outline-none focus:bg-white focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10" /></div>
+          <div className="relative mt-4"><QrCode size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={qrValue} onChange={(event) => setQrValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); applyQrValue(qrValue); } }} placeholder="Nhập mã chuyến (SHIP-...), mã đơn (AGRI-...) hoặc mã lô" className="w-full h-10 pl-9 pr-3 rounded-xl border border-gray-200 bg-gray-50 text-xs outline-none focus:bg-white focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10" /></div>
           <button type="button" onClick={() => qrValue && applyQrValue(qrValue)} className="mt-2 text-xs font-bold text-amber-700 hover:underline">Xác nhận mã đã nhập</button>
           <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 p-3 text-[11px] text-blue-900 flex items-start gap-2"><Camera size={15} className="shrink-0 mt-0.5" />Để dùng camera trực tiếp, hãy mở mã QR bằng thiết bị có camera hoặc tải ảnh QR vào khung này. Mã QR được xử lý ngay trên trình duyệt.</div>
         </section>
@@ -535,6 +635,13 @@ export default function DistributorReceivePage() {
           <form onSubmit={receiveShipment} className="p-5 space-y-4">
             <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">Chuyến hàng *</span><select value={selectedShipmentCode} onChange={(event) => setSelectedShipmentCode(event.target.value)} className="field"><option value="">Chọn chuyến hàng giao khách</option>{shipments.filter((shipment) => shipment.status !== "CANCELLED" && !shipment.destinationWarehouseId).map((shipment) => <option key={shipment.shipmentCode} value={shipment.shipmentCode}>{shipment.shipmentCode} — {shipment.destination}</option>)}</select></label>
             {selectedShipment ? <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 text-xs"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-mono font-bold text-amber-900">{selectedShipment.shipmentCode}</p><p className="font-semibold text-gray-900 mt-1">{selectedShipment.productSummary}</p></div><ShipmentStatusBadge status={selectedShipment.status} /></div><div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-gray-600"><p>Điểm giao: <strong className="text-gray-800">{selectedShipment.destination}</strong></p><p>Tài xế: <strong className="text-gray-800">{selectedShipment.driverName}</strong></p><p>Lô: <strong className="font-mono text-gray-800">{selectedShipment.lotCode || "—"}</strong></p><p>Nhiệt độ hiện tại: <strong className="text-blue-700">{shipmentTemperature(selectedShipment)}</strong></p></div><Link href={`/dashboard/distributor/shipments/${encodeURIComponent(selectedShipment.shipmentCode)}`} className="inline-block mt-3 text-[11px] font-bold text-amber-700 hover:underline">Xem hành trình trước khi nhận →</Link></div> : <div className="rounded-xl border border-dashed border-gray-200 p-5 text-center text-xs text-gray-500">Chưa có chuyến nào được chọn.</div>}
+            {selectedShipment && !canConfirmReceipt && selectedShipment.status !== "RECEIVED" && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-950">
+                <p className="font-bold">Chưa thể lập biên nhận cho chuyến đang {selectedShipment.status === "PREPARING" ? "chuẩn bị" : "vận chuyển"}.</p>
+                <p className="mt-1 text-amber-900">Cần theo đúng luồng: Chuẩn bị → Xuất phát → Đã giao → Tiếp nhận.</p>
+                <Link href={`/dashboard/distributor/shipments/${encodeURIComponent(selectedShipment.shipmentCode)}`} className="mt-2 inline-block font-extrabold text-amber-800 underline">Mở chuyến để cập nhật trạng thái</Link>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><Input label="Người tiếp nhận *" value={receiverName} onChange={setReceiverName} placeholder="Họ và tên người nhận" required /><Input label="Số điện thoại *" value={receiverPhone} onChange={setReceiverPhone} placeholder="09xx xxx xxx" required type="tel" /></div>
             <label className="block space-y-1"><span className="text-[11px] font-bold text-gray-600">Ghi chú biên nhận</span><textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} placeholder="Ví dụ: Nhận đủ hàng, bao bì nguyên vẹn, nhiệt độ đạt yêu cầu." className="field h-auto py-2 resize-y" /></label>
             <DeliveryProofPicker
@@ -763,11 +870,11 @@ export default function DistributorReceivePage() {
               </div>
             )}
             <button
-              disabled={isReceiving || !selectedShipment || loadingItems || Boolean(itemsLoadError) || hasChecklistBlockingErrors}
+              disabled={isReceiving || !selectedShipment || !canConfirmReceipt || loadingItems || Boolean(itemsLoadError) || hasChecklistBlockingErrors}
               className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
             >
               <CheckCircle2 size={15} />
-              {isReceiving ? "Đang xác nhận..." : "Xác nhận tiếp nhận hàng"}
+              {isReceiving ? "Đang xác nhận..." : canConfirmReceipt ? "Xác nhận tiếp nhận hàng" : "Cần cập nhật hành trình trước"}
             </button>
           </form>
         </section>
@@ -810,10 +917,11 @@ export default function DistributorReceivePage() {
           {farmerBatches
             .filter((b) => b.status === "Đã duyệt xuất kho")
             .map((lot) => {
-              const isMoving = lot.transportStatus === "Đang vận chuyển";
-              const isAtDest = lot.transportStatus === "Đã nhập kho đích";
+              const isMoving = isLotMoving(lot.transportStatus);
+              const isAtDest = isLotDeliveredOrReceived(lot.transportStatus);
               const isHighlighted = selectedBatchCode.toUpperCase() === lot.code.toUpperCase();
               const linkedShipment = shipmentByLotCode.get(lot.code.toUpperCase());
+              const alreadyAllocated = Boolean(linkedShipment) || isMoving || isAtDest;
 
               return (
                 <div
@@ -876,7 +984,7 @@ export default function DistributorReceivePage() {
                     ) : isAtDest ? (
                       <div className="w-full flex items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
-                          <CheckCircle2 size={12} /> Đã giao kho đích
+                          <CheckCircle2 size={12} /> {lot.transportStatus || "Đã giao kho đích"}
                         </span>
                         {linkedShipment && (
                           <Link
@@ -887,10 +995,20 @@ export default function DistributorReceivePage() {
                           </Link>
                         )}
                       </div>
+                    ) : linkedShipment ? (
+                      <div className="w-full flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-amber-800">Đã phân vào chuyến</span>
+                        <Link
+                          href={`/dashboard/distributor/shipments/${encodeURIComponent(linkedShipment.shipmentCode)}`}
+                          className="text-[11px] font-bold text-amber-700 hover:underline"
+                        >
+                          {linkedShipment.shipmentCode} →
+                        </Link>
+                      </div>
                     ) : (
                       <button
                         type="button"
-                        disabled={isPickingUpBatch}
+                        disabled={isPickingUpBatch || alreadyAllocated}
                         onClick={() => handleFarmerBatchPickup(lot)}
                         className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                       >

@@ -8,6 +8,10 @@ import { ShipmentStatusBadge, shipmentDate } from "@/components/distributor/dist
 import { EmptyState, ErrorState, LoadingSkeleton } from "@/components/ui/states";
 import type { ShipmentConversation } from "@/features/distributor/chat-types";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
+import {
+  decrementDistributorChatUnreadCount,
+  setDistributorChatUnreadCount,
+} from "@/features/distributor/distributor-chat-unread-store";
 import type { ShipmentStatus } from "@/features/distributor/types";
 import { useDistributorChatSocket } from "@/features/distributor/useDistributorChatSocket";
 import { distributorChatService } from "@/services/distributor-chat.service";
@@ -27,6 +31,10 @@ function orderByLatestMessage(conversations: ShipmentConversation[]) {
     const secondTime = second.lastMessageTime ? new Date(second.lastMessageTime).getTime() : 0;
     return secondTime - firstTime;
   });
+}
+
+function totalUnread(conversations: ShipmentConversation[]) {
+  return conversations.reduce((total, conversation) => total + Math.max(0, conversation.unreadCount || 0), 0);
 }
 
 function ConversationContent({ conversation }: { conversation: ShipmentConversation }) {
@@ -94,6 +102,9 @@ export function DistributorChatInbox({
       const sorted = orderByLatestMessage(response);
       setConversations(sorted);
       onConversationsChange?.(sorted);
+      // The Sidebar is mounted outside this page. Keep its badge in the same
+      // state as the Inbox as soon as the list is refreshed.
+      if (!query.trim() && !unreadOnly) setDistributorChatUnreadCount(totalUnread(sorted));
       setError(null);
     } catch {
       setError("Không thể tải hộp thư vận chuyển. Vui lòng thử lại.");
@@ -139,6 +150,29 @@ export function DistributorChatInbox({
     `group block w-full rounded-2xl border p-4 shadow-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
       selected ? "border-amber-400 bg-amber-50/70 shadow-sm" : "border-gray-200 bg-white hover:border-amber-300 hover:shadow-sm"
     }`;
+
+  const selectConversation = useCallback((conversation: ShipmentConversation) => {
+    const selected = conversation.unreadCount > 0
+      ? { ...conversation, unreadCount: 0 }
+      : conversation;
+    onConversationSelect?.(selected);
+    if (conversation.unreadCount <= 0) return;
+
+    // Clear the badge immediately for a responsive Inbox, then let the API
+    // mark every incoming message of this shipment as read.  A failed request
+    // reloads the authoritative count rather than leaving a false local state.
+    const next = conversations
+      .map((current) => current.shipmentCode === conversation.shipmentCode
+        ? { ...current, unreadCount: 0 }
+        : current)
+      .filter((current) => !unreadOnly || current.unreadCount > 0);
+    setConversations(next);
+    onConversationsChange?.(next);
+    decrementDistributorChatUnreadCount(conversation.unreadCount);
+    void distributorChatService.markMessagesRead(conversation.shipmentCode).catch(() => {
+      void loadInbox();
+    });
+  }, [conversations, loadInbox, onConversationSelect, onConversationsChange, unreadOnly]);
 
   return (
     <div className="space-y-4">
@@ -204,7 +238,7 @@ export function DistributorChatInbox({
                 <button
                   key={conversation.shipmentCode}
                   type="button"
-                  onClick={() => onConversationSelect(conversation)}
+                  onClick={() => selectConversation(conversation)}
                   aria-pressed={selected}
                   className={rowClass(selected)}
                 >
