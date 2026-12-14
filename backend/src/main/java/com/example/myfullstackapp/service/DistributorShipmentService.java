@@ -59,6 +59,7 @@ public class DistributorShipmentService {
 
     private final ShipmentRepository shipmentRepository;
     private final ShipmentTrackingEventRepository trackingEventRepository;
+    private final DistributorShipmentChatService shipmentChatService;
     private final ShipmentReceiptRepository shipmentReceiptRepository;
     private final OrderRepository orderRepository;
     private final HarvestLotRepository harvestLotRepository;
@@ -94,6 +95,12 @@ public class DistributorShipmentService {
     @org.springframework.context.annotation.Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DistributorQrService distributorQrService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CodReconciliationService codReconciliationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ColdChainIncidentService coldChainIncidentService;
 
 
     @Transactional
@@ -230,6 +237,45 @@ public class DistributorShipmentService {
                 .filter(shipment -> "DELIVERED".equals(shipment.getStatus()) || "RECEIVED".equals(shipment.getStatus()))
                 .sorted(Comparator.comparing(Shipment::getActualArrival, Comparator.nullsLast(Comparator.reverseOrder())))
                 .map(this::toResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<DistributorProductResponse> products(String actorEmail, boolean isAdmin) {
+        if (shipmentItemRepository == null) return List.of();
+        return shipmentItemRepository.findVisibleForDistributorProducts(actorEmail, isAdmin).stream()
+                .map(si -> {
+                    OrderItem oi = si.getOrderItem();
+                    Order order = oi == null ? null : oi.getOrder();
+                    Shipment s = si.getShipment();
+                    Warehouse wh = si.getSourceWarehouse();
+                    String lotCode = si.getLotCode();
+                    String expiryDate = lotCode == null || lotCode.isBlank()
+                            ? null
+                            : harvestLotRepository.findByCodeIgnoreCase(lotCode.trim())
+                                    .map(HarvestLot::getExpiryDate)
+                                    .orElse(null);
+                    String fulfillmentStatus = oi != null && oi.getFulfillmentStatus() != null
+                            ? oi.getFulfillmentStatus().name()
+                            : OrderItemFulfillmentStatus.PENDING_WAREHOUSE.name();
+                    return new DistributorProductResponse(
+                            si.getProductId(),
+                            oi != null ? oi.getName() : "Sản phẩm",
+                            lotCode,
+                            s != null ? s.getShipmentCode() : null,
+                            order != null ? order.getOrderCode() : null,
+                            fulfillmentStatus,
+                            si.getItemStatus().name(),
+                            resolveTemperatureRequirement(si.getProductId()),
+                            expiryDate,
+                            wh != null ? wh.getName() : (s != null ? s.getOrigin() : null),
+                            resolveTraceabilityUrl(lotCode, si.getQrCode()),
+                            oi != null ? oi.getOrigin() : null,
+                            oi != null ? oi.getCert() : null,
+                            si.getPlannedQuantity(),
+                            si.getUnit()
+                    );
+                })
                 .toList();
     }
 
@@ -586,6 +632,7 @@ public class DistributorShipmentService {
         if (("DELIVERED".equals(eventStatus) || "RECEIVED".equals(eventStatus)) && shipment.getActualArrival() == null) shipment.setActualArrival(now);
         recordEvent(shipment, request.location().trim(), request.temperatureC(), request.humidityPercent(),
                 request.latitude(), request.longitude(), request.accuracyMeters(), eventStatus, optionalText(request.note()), proofPhotoUrl, now);
+        createTemperatureAlerts(shipment, request.temperatureC(), optionalText(request.note()));
         if ("INCIDENT".equals(eventStatus) && !isAdmin) {
             notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED,
                     "Distributor báo sự cố", "Chuyến " + shipment.getShipmentCode() + ": " + Optional.ofNullable(optionalText(request.note())).orElse("Cần kiểm tra ngay."), shipment.getShipmentCode());
@@ -793,6 +840,13 @@ public class DistributorShipmentService {
             item.setReceivedAt(receivedAt);
             shipmentItemRepository.save(item);
             refreshOrderItemFulfillment(item.getOrderItem());
+            if ((nextStatus == ShipmentItemStatus.PARTIAL || nextStatus == ShipmentItemStatus.DAMAGED)
+                    && coldChainIncidentService != null) {
+                coldChainIncidentService.createFromReceiveLine(item, lineProofPhoto, issueNote);
+            }
+            if (shipmentChatService != null) {
+                shipmentChatService.createReceiptIncident(shipment, item);
+            }
         }
 
         ShipmentReceipt receipt = shipmentReceiptRepository.findByShipmentId(shipment.getId())
@@ -982,15 +1036,18 @@ public class DistributorShipmentService {
                     String target = itemDerivedStatus.get();
                     order.setStatus(target);
                     if ("DELIVERED".equals(target)) {
-                        completeDeliveredOrder(order, proofPhotoUrl);
+                        completeDeliveredOrder(order, shipment, proofPhotoUrl);
                     } else if (proofPhotoUrl != null && "PARTIAL".equals(target)) {
                         order.setDeliveryProofPhotoUrl(proofPhotoUrl);
+                        if (codReconciliationService != null) {
+                            codReconciliationService.ensureForCodDelivery(order, shipment);
+                        }
                     }
                 } else if (warehouseOrders.hasUndeliveredWarehousePortions(order.getId(), shipment.getId())) {
                     order.setStatus("SHIPPING");
                 } else {
                     order.setStatus(next);
-                    completeDeliveredOrder(order, proofPhotoUrl);
+                    completeDeliveredOrder(order, shipment, proofPhotoUrl);
                 }
             }
             if (optionalText(shipment.getDriverName()) != null) order.setDriverName(shipment.getDriverName());
@@ -1577,7 +1634,7 @@ public class DistributorShipmentService {
                 item.setItemStatus(ShipmentItemStatus.IN_TRANSIT);
             } else if ("CANCELLED".equals(shipmentStatus)) {
                 item.setItemStatus(ShipmentItemStatus.CANCELLED);
-                // fix(PR-75): clear outbound line link so the lot can be re-allocated to a new shipment
+                // Unlink the outbound document line so the item can be re-allocated to a new shipment.
                 if (warehouseDocumentLineRepository != null) {
                     List<Long> singletonId = List.of(item.getId());
                     for (WarehouseDocumentLine line : warehouseDocumentLineRepository.findWithDocumentByShipmentItemIds(singletonId)) {
@@ -1623,6 +1680,34 @@ public class DistributorShipmentService {
         }
     }
 
+    private void completeDeliveredOrder(Order order, Shipment shipment, String proofPhotoUrl) {
+        if (proofPhotoUrl != null) {
+            order.setDeliveryProofPhotoUrl(proofPhotoUrl);
+        }
+        if ("COD".equalsIgnoreCase(order.getPaymentMethod()) && codReconciliationService != null) {
+            // Do not auto-mark COD as paid on shipment delivery; create reconciliation record instead.
+            codReconciliationService.ensureForCodDelivery(order, shipment);
+        } else {
+            if (order.getPaidAt() == null) {
+                order.setPaidAt(LocalDateTime.now());
+            }
+            if (order.getPaymentRef() == null && "COD".equalsIgnoreCase(order.getPaymentMethod())) {
+                order.setPaymentRef("COD-PAID-" + order.getOrderCode());
+            }
+        }
+        if (loyaltyService != null) {
+            int basePts = com.example.myfullstackapp.service.LoyaltyService.resolveOrderBasePoints(order);
+            if (basePts > 0) {
+                loyaltyService.awardOrderPoints(
+                        order.getUserEmail(),
+                        order.getTotal() != null ? order.getTotal() : 0L,
+                        order.getOrderCode(),
+                        basePts
+                );
+            }
+        }
+    }
+
     private String resolveTemperatureRequirement(String productId) {
         // Return null when no data is available rather than fabricating a default value.
         if (productRepository == null || productId == null || productId.isBlank()) return null;
@@ -1635,6 +1720,65 @@ public class DistributorShipmentService {
                     .orElse(null);
         } catch (RuntimeException ignored) {
             return null;
+        }
+    }
+
+    private static final java.util.regex.Pattern TEMP_RANGE_PATTERN = java.util.regex.Pattern.compile(
+            "([+-]?\\d+(?:[.,]\\d+)?)\\s*(?:°\\s*[CFcf]|C|c)?\\s*(?:[-–~]|đến|to)\\s*([+-]?\\d+(?:[.,]\\d+)?)");
+    private static final java.util.regex.Pattern TEMP_SINGLE_PATTERN = java.util.regex.Pattern.compile(
+            "([+-]?\\d+(?:[.,]\\d+)?)");
+
+    private void createTemperatureAlerts(Shipment shipment, Double measuredTemperature, String note) {
+        if (measuredTemperature == null || shipmentItemRepository == null || shipmentChatService == null) return;
+        List<ShipmentItem> items = shipmentItemRepository.findByShipmentIdOrderByIdAsc(shipment.getId());
+        if (items.isEmpty()) return;
+
+        Map<String, String> requirementsByProductId = new HashMap<>();
+        if (productRepository != null) {
+            List<String> cleanIds = items.stream()
+                    .map(ShipmentItem::getProductId)
+                    .filter(Objects::nonNull)
+                    .map(String::trim)
+                    .filter(id -> !id.isBlank())
+                    .map(id -> id.regionMatches(true, 0, "SKU:", 0, 4) ? id.substring(4) : id)
+                    .distinct()
+                    .toList();
+            if (!cleanIds.isEmpty()) {
+                try {
+                    for (Product product : productRepository.findAllById(cleanIds)) {
+                        if (product.getId() != null && product.getTemperature() != null && !product.getTemperature().isBlank()) {
+                            requirementsByProductId.put(product.getId(), product.getTemperature());
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+
+        for (ShipmentItem item : items) {
+            String cleanId = item.getProductId() == null ? null : item.getProductId().trim();
+            if (cleanId != null && cleanId.regionMatches(true, 0, "SKU:", 0, 4)) cleanId = cleanId.substring(4);
+            String requirement = cleanId == null ? null : requirementsByProductId.get(cleanId);
+            if (requirement == null) requirement = resolveTemperatureRequirement(item.getProductId());
+            if (requirement == null) continue;
+
+            double min;
+            double max;
+            java.util.regex.Matcher rangeMatcher = TEMP_RANGE_PATTERN.matcher(requirement);
+            if (rangeMatcher.find()) {
+                double a = Double.parseDouble(rangeMatcher.group(1).replace(',', '.'));
+                double b = Double.parseDouble(rangeMatcher.group(2).replace(',', '.'));
+                min = Math.min(a, b);
+                max = Math.max(a, b);
+            } else {
+                java.util.regex.Matcher singleMatcher = TEMP_SINGLE_PATTERN.matcher(requirement);
+                if (!singleMatcher.find()) continue;
+                min = Double.parseDouble(singleMatcher.group(1).replace(',', '.'));
+                max = min;
+            }
+            if (measuredTemperature < min || measuredTemperature > max) {
+                shipmentChatService.createTemperatureAlert(shipment, item, measuredTemperature, requirement, note);
+            }
         }
     }
 

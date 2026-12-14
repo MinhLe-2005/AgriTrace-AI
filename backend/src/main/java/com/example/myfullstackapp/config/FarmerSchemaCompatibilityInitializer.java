@@ -100,6 +100,13 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                     st.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_distributor_shipment_messages_sender_client_message "
                             + "ON distributor_shipment_messages (lower(sender_email), client_message_id) "
                             + "WHERE client_message_id IS NOT NULL");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS order_code VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS order_item_id BIGINT");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS lot_code VARCHAR(64)");
+                    st.execute("ALTER TABLE IF EXISTS distributor_shipment_messages ADD COLUMN IF NOT EXISTS message_type VARCHAR(32) NOT NULL DEFAULT 'USER'");
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_chat_messages_shipment_item ON distributor_shipment_messages(shipment_item_id)");
+                    st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_chat_messages_lot ON distributor_shipment_messages(lot_code)");
                     // Flyway is disabled in the normal dev profile. Keep the
                     // per-line shipment schema available for existing databases
                     // instead of relying on ddl-auto to infer indexes/checks.
@@ -147,6 +154,8 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                         st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_at TIMESTAMPTZ");
                         st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_by_shipment_item_id BIGINT");
                         st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_qr_codes_shipment_item ON agri_distributor_qr_codes(shipment_item_id)");
+                        st.execute("CREATE TABLE IF NOT EXISTS agri_cod_reconciliations (id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES agri_orders(id), shipment_id BIGINT NOT NULL REFERENCES agri_shipments(id), expected_amount BIGINT NOT NULL DEFAULT 0, collected_amount BIGINT NOT NULL DEFAULT 0, handed_over_amount BIGINT NOT NULL DEFAULT 0, discrepancy_amount BIGINT NOT NULL DEFAULT 0, status VARCHAR(32) NOT NULL DEFAULT 'PENDING_COLLECTION', evidence TEXT, verified_by VARCHAR(254), verified_at TIMESTAMPTZ, note VARCHAR(1000), created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT uk_cod_reconciliation_order_shipment UNIQUE (order_id, shipment_id))");
+                        st.execute("CREATE TABLE IF NOT EXISTS agri_cold_chain_incidents (id BIGSERIAL PRIMARY KEY, incident_code VARCHAR(64) NOT NULL UNIQUE, shipment_item_id BIGINT NOT NULL REFERENCES agri_shipment_items(id), lot_code VARCHAR(64), order_item_id BIGINT NOT NULL REFERENCES agri_order_items(id), order_id BIGINT NOT NULL REFERENCES agri_orders(id), cod_reconciliation_id BIGINT REFERENCES agri_cod_reconciliations(id), return_shipment_id BIGINT REFERENCES agri_shipments(id), incident_type VARCHAR(32) NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'OPEN', evidence TEXT, issue_note VARCHAR(1000), decision VARCHAR(32), reviewed_by VARCHAR(254), reviewed_at TIMESTAMPTZ, inventory_adjustment_note VARCHAR(500), refund_amount BIGINT DEFAULT 0, closed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
                         // Do not invent a mapping for multi-order/multi-line legacy
                         // rows. planned_quantity_kg is always expressed in kg.
                         st.execute("INSERT INTO agri_shipment_items (shipment_id, order_item_id, product_id, lot_code, planned_quantity, unit, item_status, legacy_backfill, created_at, updated_at) "

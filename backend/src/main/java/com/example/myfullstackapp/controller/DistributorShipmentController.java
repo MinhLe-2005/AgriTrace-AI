@@ -57,6 +57,11 @@ public class DistributorShipmentController {
         return ApiResponse.ok("Shipment history retrieved", distributorShipmentService.history(actor(authentication), isAdmin(authentication)));
     }
 
+    @GetMapping("/products")
+    public ApiResponse<List<DistributorProductResponse>> products(Authentication authentication) {
+        return ApiResponse.ok("Distributor products retrieved", distributorShipmentService.products(actor(authentication), isAdmin(authentication)));
+    }
+
     @GetMapping("/shipments/{shipmentCode}")
     @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<ShipmentResponse> getShipment(@PathVariable String shipmentCode, Authentication authentication) {

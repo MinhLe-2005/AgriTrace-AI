@@ -53,7 +53,7 @@ class DistributorShipmentTasks6To9Test {
         products = mock(ProductRepository.class);
 
         service = new DistributorShipmentService(
-                shipments, trackingEvents, receipts, orders, mock(HarvestLotRepository.class),
+                shipments, trackingEvents, mock(DistributorShipmentChatService.class), receipts, orders, mock(HarvestLotRepository.class),
                 mock(ApplicationEventPublisher.class), mock(DistributorNotificationService.class),
                 warehouseOrders, mock(WarehouseDocumentRepository.class), warehouses,
                 warehouseLots, mock(StockMovementRepository.class));
