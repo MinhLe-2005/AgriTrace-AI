@@ -156,6 +156,14 @@ function prepStatusLabel(prepStatus: string, warehouses?: string | null) {
         badgeCls: "border-sky-200 bg-sky-50 text-sky-800",
         cls: "text-sky-800",
       };
+    case "HANDED_OVER_PENDING_VEHICLE":
+      return {
+        stage: 3,
+        shortLabel: "Đã bàn giao (chờ xe)",
+        text: `Đã bàn giao (chờ xe)${suffix}`,
+        badgeCls: "border-emerald-200 bg-emerald-50 text-[#166534]",
+        cls: "text-[#166534]",
+      };
     case "HANDED_OVER":
       return {
         stage: 3,
@@ -532,6 +540,19 @@ export function WarehouseOpsQueue({
     [pendingOrders]
   );
 
+  const isHandedOverHereWithoutShipment = (o: PendingWarehouseOrder) =>
+    o.preparationStatus === "DISPATCHED" &&
+    !o.packingDocumentId &&
+    !o.hasReservationInThisWarehouse &&
+    !!warehouseName &&
+    !!o.preparationWarehouses &&
+    o.preparationWarehouses
+      .split(",")
+      .some((n) => n.trim().toLowerCase() === warehouseName.trim().toLowerCase());
+
+  const effectivePrepStatus = (o: PendingWarehouseOrder) =>
+    isHandedOverHereWithoutShipment(o) ? "HANDED_OVER_PENDING_VEHICLE" : o.preparationStatus;
+
   const orderStageCounts = useMemo(() => {
     const counts = {
       ALL: scopedPendingOrders.length,
@@ -541,31 +562,30 @@ export function WarehouseOpsQueue({
       SHIPPING_OUT: 0,
     };
     for (const o of scopedPendingOrders) {
-      if (o.preparationStatus === "NOT_PREPARED") counts.NOT_PREPARED++;
-      else if (o.preparationStatus === "RESERVED") counts.PREPARING++;
-      else if (
-        o.preparationStatus === "DISPATCHED" ||
-        o.preparationStatus === "PARTIALLY_DISPATCHED"
-      ) {
+      const eff = effectivePrepStatus(o);
+      if (eff === "NOT_PREPARED") counts.NOT_PREPARED++;
+      else if (eff === "RESERVED") counts.PREPARING++;
+      else if (eff === "DISPATCHED" || eff === "PARTIALLY_DISPATCHED") {
         counts.PACKING++;
-      } else if (o.preparationStatus === "HANDED_OVER") {
+      } else if (eff === "HANDED_OVER" || eff === "HANDED_OVER_PENDING_VEHICLE") {
         counts.SHIPPING_OUT++;
       }
     }
     return counts;
-  }, [scopedPendingOrders]);
+  }, [scopedPendingOrders, warehouseName]);
 
   const filteredPendingOrders = useMemo(() => {
     const q = orderQuery.trim().toLowerCase();
     const list = scopedPendingOrders.filter((o) => {
+      const eff = effectivePrepStatus(o);
       const matchStage =
         orderStageFilter === "ALL" ||
-        (orderStageFilter === "NOT_PREPARED" && o.preparationStatus === "NOT_PREPARED") ||
-        (orderStageFilter === "PREPARING" && o.preparationStatus === "RESERVED") ||
+        (orderStageFilter === "NOT_PREPARED" && eff === "NOT_PREPARED") ||
+        (orderStageFilter === "PREPARING" && eff === "RESERVED") ||
         (orderStageFilter === "PACKING" &&
-          (o.preparationStatus === "DISPATCHED" ||
-            o.preparationStatus === "PARTIALLY_DISPATCHED")) ||
-        (orderStageFilter === "SHIPPING_OUT" && o.preparationStatus === "HANDED_OVER");
+          (eff === "DISPATCHED" || eff === "PARTIALLY_DISPATCHED")) ||
+        (orderStageFilter === "SHIPPING_OUT" &&
+          (eff === "HANDED_OVER" || eff === "HANDED_OVER_PENDING_VEHICLE"));
       const matchQuery =
         !q ||
         o.orderCode.toLowerCase().includes(q) ||
@@ -1108,7 +1128,7 @@ export function WarehouseOpsQueue({
                 <tbody className="divide-y divide-[#EFECE4]">
                   {pagedPendingOrders.map((order) => {
                     const prep = prepStatusLabel(
-                      order.preparationStatus,
+                      effectivePrepStatus(order),
                       order.preparationWarehouses
                     );
                     const availBadge = stockAvailabilityBadge(order.stockAvailabilityHere);
