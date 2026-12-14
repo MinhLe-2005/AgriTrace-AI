@@ -526,7 +526,9 @@ export default function DashboardRedirectPage() {
           {/* Action Footer */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E4DFD5]/70">
             <p className="text-xs text-stone-500">
-              Bạn có thể quay lại trang mua sắm nông sản hoặc kiểm tra lại trạng thái khi Admin đã duyệt.
+              {latestRequest.status === "APPROVED"
+                ? "Hồ sơ của bạn đã được phê duyệt. Bạn có thể vào cổng đối tác để bắt đầu làm việc."
+                : "Trong thời gian chờ Ban Quản Trị xét duyệt, bạn vẫn có thể mua sắm nông sản bình thường."}
             </p>
             <div className="flex flex-wrap items-center gap-2.5">
               <Link
@@ -536,15 +538,17 @@ export default function DashboardRedirectPage() {
                 <ShoppingBag size={14} />
                 <span>Tiếp tục mua sắm</span>
               </Link>
-              <button
-                type="button"
-                disabled={refreshing}
-                onClick={() => void syncStatus(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#166534] hover:bg-[#14532d] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <span>Vào cổng đối tác (Nếu đã duyệt)</span>
-                <ArrowRight size={14} />
-              </button>
+              {latestRequest.status === "APPROVED" && (
+                <button
+                  type="button"
+                  disabled={refreshing}
+                  onClick={() => void syncStatus(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#166534] hover:bg-[#14532d] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <span>Vào cổng đối tác</span>
+                  <ArrowRight size={14} />
+                </button>
+              )}
             </div>
           </div>
         </div>
