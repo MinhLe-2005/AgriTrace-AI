@@ -363,6 +363,50 @@ public class WarehouseOrderQuery {
     }
 
     public boolean hasCompleteHandover(Long orderId, Long shipmentId) {
+        // ShipmentItem is the source of truth for shipments that allocate only
+        // part of an order (or split one order over multiple trips).  The legacy
+        // reservation-based calculation below compares against every allocation
+        // at a warehouse, which can incorrectly block this shipment because a
+        // different trip's reservation is still there.
+        Map<String, BigDecimal> shipmentDemand = new HashMap<>();
+        jdbc.query("""
+                select si.product_id, sum(si.planned_quantity)
+                from agri_shipment_items si
+                join agri_order_items oi on oi.id=si.order_item_id
+                where oi.order_id=? and si.shipment_id=?
+                  and si.item_status <> 'CANCELLED'
+                group by si.product_id
+                """, rs -> {
+                    BigDecimal val = rs.getBigDecimal(2);
+                    if (val != null && val.signum() > 0)
+                        shipmentDemand.put(rs.getString(1), val);
+                }, orderId, shipmentId);
+        if (!shipmentDemand.isEmpty()) {
+            Map<String, BigDecimal> shipmentHandover = new HashMap<>();
+            jdbc.query("""
+                    select si.product_id, sum(l.quantity_kg)
+                    from wh_documents d
+                    join wh_reservations r on r.id=d.reservation_id
+                    join wh_document_lines l on l.document_id=d.id
+                    join agri_shipment_items si on si.id=l.shipment_item_id
+                    join agri_order_items oi on oi.id=si.order_item_id
+                    where d.type='OUTBOUND' and d.status='HANDED_OVER'
+                      and r.order_id=? and d.handover_shipment_id=?
+                      and oi.order_id=? and si.shipment_id=?
+                      and si.item_status <> 'CANCELLED'
+                    group by si.product_id
+                    """, rs -> {
+                        BigDecimal val = rs.getBigDecimal(2);
+                        if (val != null && val.signum() > 0)
+                            shipmentHandover.put(rs.getString(1), val);
+                    }, orderId, shipmentId, orderId, shipmentId);
+            return shipmentDemand.entrySet().stream().allMatch(entry ->
+                    shipmentHandover.getOrDefault(entry.getKey(), BigDecimal.ZERO)
+                            .compareTo(entry.getValue()) >= 0);
+        }
+
+        // Older shipments do not have ShipmentItem rows, so keep their
+        // reservation and stock-balance based validation for compatibility.
         Map<String, BigDecimal> handedOver = new HashMap<>();
         Set<UUID> shipmentWarehouses = new HashSet<>();
         jdbc.query("""

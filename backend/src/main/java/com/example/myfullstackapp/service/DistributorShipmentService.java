@@ -1020,10 +1020,13 @@ public class DistributorShipmentService {
                 continue;
             }
             if (starting) {
-                if ((PayOSService.isPayos(order) && !PayOSService.isVerifiedPayos(order))
-                        || (!OrderStatusRules.canTransition(current, next)
-                            && !Set.of("PENDING", "PROCESSING", "SHIPPING").contains(current))
-                        || !warehouseOrders.hasCompleteHandover(order.getId(), shipment.getId()))
+                if (PayOSService.isPayos(order) && !PayOSService.isVerifiedPayos(order))
+                    throw new ConflictException("Đơn " + order.getOrderCode() + " chưa xác nhận thanh toán PayOS.");
+                if (!OrderStatusRules.canTransition(current, next)
+                        && !Set.of("PENDING", "PROCESSING", "SHIPPING").contains(current))
+                    throw new ConflictException("Đơn " + order.getOrderCode()
+                            + " đang ở trạng thái " + current + ", không thể chuyển sang đang vận chuyển.");
+                if (!warehouseOrders.hasCompleteHandover(order.getId(), shipment.getId()))
                     throw new ConflictException("Đơn " + order.getOrderCode() + " chưa đủ điều kiện bàn giao từ kho cho chuyến.");
                 canStart = true;
                 order.setStatus(next);
