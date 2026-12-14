@@ -911,17 +911,24 @@ function FarmerPortalContent() {
   const [formUnit, setFormUnit] = useState("kg");
   const [formCert, setFormCert] = useState("VietGAP");
   const [formCultivation, setFormCultivation] = useState("Quy trình an toàn VietGAP");
-  const [formTransportDest, setFormTransportDest] = useState("Kho Tổng Logistics TP.HCM");
+  const [formTransportDest, setFormTransportDest] = useState("Kho Lạnh Miền Trung - Đà Nẵng");
   const [warehouseDestinations, setWarehouseDestinations] = useState<WarehouseDestination[]>([]);
 
   useEffect(() => {
+    const ACTIVE_THREE_WAREHOUSES = new Set([
+      "Kho Lạnh Miền Trung - Đà Nẵng",
+      "Kho Lạnh Trung Tâm Đà Lạt Hub 01",
+      "Kho Phân Phối Sóng Thần HCM Hub 02",
+    ]);
     warehouseService
       .destinations()
       .then((list) => {
-        setWarehouseDestinations(list);
-        if (list.length > 0) {
+        const scoped = list.filter((w) => ACTIVE_THREE_WAREHOUSES.has(w.name.trim()));
+        const finalDests = scoped.length > 0 ? scoped : list;
+        setWarehouseDestinations(finalDests);
+        if (finalDests.length > 0) {
           setFormTransportDest((prev) =>
-            prev === "Kho Tổng Logistics TP.HCM" || !prev ? list[0].name : prev
+            prev === "Kho Lạnh Miền Trung - Đà Nẵng" || !prev ? finalDests[0].name : prev
           );
         }
       })
@@ -1773,7 +1780,7 @@ function FarmerPortalContent() {
         ? "Quy trình an toàn GlobalGAP"
         : "Quy trình an toàn VietGAP"
     );
-    setFormTransportDest(warehouseDestinations[0]?.name || "Kho Tổng Logistics TP.HCM");
+    setFormTransportDest(warehouseDestinations[0]?.name || "Kho Lạnh Miền Trung - Đà Nẵng");
     setIsBatchModalOpen(true);
   };
 
@@ -2559,6 +2566,9 @@ function FarmerPortalContent() {
     const isImported = inWarehouseRecord || effectiveTransport.startsWith("Đã nhập") || b.status === "Đang lưu kho lạnh";
     if (activeFilter === "Đã nhập kho") return isImported;
     if (activeFilter === "Đang vận chuyển") return !isImported && effectiveTransport === "Đang vận chuyển";
+    if (activeFilter === "Chờ vận chuyển") {
+      return !isImported && effectiveTransport !== "Đang vận chuyển" && b.status === "Đã duyệt xuất kho";
+    }
     if (activeFilter === "Chờ duyệt") return b.status === "Chờ duyệt xuất kho";
     return b.status === activeFilter;
   });
@@ -3171,7 +3181,7 @@ function FarmerPortalContent() {
 
                 {/* Bộ lọc trạng thái gọn theo quy trình 1 thanh duy nhất */}
                 <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-gray-200 text-xs flex-wrap">
-                  {["Tất cả", "Chờ duyệt", "Đang vận chuyển", "Đã nhập kho"].map((st) => {
+                  {["Tất cả", "Chờ duyệt", "Chờ vận chuyển", "Đang vận chuyển", "Đã nhập kho"].map((st) => {
                     const sel = activeFilter === st;
                     return (
                       <button
@@ -3294,7 +3304,20 @@ function FarmerPortalContent() {
                             const actualWarehouseLabel = Array.from(
                               new Set(matchedWarehouseLots.map((wl) => wl.warehouseName).filter(Boolean))
                             ).join(", ");
-                            const displayDestWarehouse = actualWarehouseLabel || b.transportDestination || "Kho phân phối";
+                            const normalizeLegacyWarehouseName = (name?: string) => {
+                              const raw = (name || "").trim();
+                              const lower = raw.toLowerCase();
+                              if (!raw) return "Kho Lạnh Miền Trung - Đà Nẵng";
+                              if (lower.includes("đà nẵng") || lower.includes("thanh khê")) {
+                                return "Kho Lạnh Miền Trung - Đà Nẵng";
+                              }
+                              if (lower.includes("đà lạt")) return "Kho Lạnh Trung Tâm Đà Lạt Hub 01";
+                              if (lower.includes("tổng logistics") || lower.includes("sóng thần") || lower.includes("hcm")) {
+                                return "Kho Phân Phối Sóng Thần HCM Hub 02";
+                              }
+                              return raw;
+                            };
+                            const displayDestWarehouse = actualWarehouseLabel || normalizeLegacyWarehouseName(b.transportDestination);
                             const rawNormalizedTransport = normalizeTransportStatus(b.transportStatus);
                             const normalizedTransport = inWarehouseRecord
                               ? "Đã nhập kho đích"
@@ -6415,9 +6438,9 @@ function FarmerPortalContent() {
                     </>
                   ) : (
                     <>
-                      <option value="Kho Tổng Logistics TP.HCM">Kho Tổng Logistics TP.HCM</option>
-                      <option value="Kho Lạnh Phân Phối Hà Nội">Kho Lạnh Phân Phối Hà Nội</option>
-                      <option value="Kho Phân Phối Đà Nẵng">Kho Phân Phối Đà Nẵng</option>
+                      <option value="Kho Lạnh Miền Trung - Đà Nẵng">[KHO-DN01] Kho Lạnh Miền Trung - Đà Nẵng</option>
+                      <option value="Kho Lạnh Trung Tâm Đà Lạt Hub 01">Kho Lạnh Trung Tâm Đà Lạt Hub 01</option>
+                      <option value="Kho Phân Phối Sóng Thần HCM Hub 02">Kho Phân Phối Sóng Thần HCM Hub 02</option>
                       <option value="Lưu tại kho bảo quản nông trại">Lưu tại kho bảo quản nông trại</option>
                     </>
                   )}
