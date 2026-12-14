@@ -1,4 +1,4 @@
--- Per-line fulfilment is independent from the aggregate agri_orders.status.
+﻿-- Per-line fulfilment is independent from the aggregate agri_orders.status.
 ALTER TABLE agri_order_items
     ADD COLUMN IF NOT EXISTS fulfillment_status VARCHAR(32) NOT NULL DEFAULT 'PENDING_WAREHOUSE';
 

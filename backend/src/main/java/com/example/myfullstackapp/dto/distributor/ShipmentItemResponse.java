@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record ShipmentItemResponse(
-        Long shipmentItemId,
+        Long id,
         Long orderId,
         String orderCode,
         Long orderItemId,

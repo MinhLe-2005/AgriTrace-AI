@@ -72,7 +72,7 @@ export type ShipmentItemStatus =
   | "CANCELLED";
 
 export type DistributorShipmentItem = {
-  shipmentItemId: number;
+  id: number;
   orderId?: number | null;
   orderCode?: string | null;
   orderItemId: number;

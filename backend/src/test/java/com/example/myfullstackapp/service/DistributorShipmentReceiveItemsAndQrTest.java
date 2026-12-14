@@ -143,6 +143,84 @@ class DistributorShipmentReceiveItemsAndQrTest {
         ShipmentResponse retryResp = shipmentService.receiveItems("SHIP-3ITEMS", validReq, "distA@example.com", false);
         assertEquals("RECEIVED", retryResp.status());
         verify(receipts, times(1)).save(any());
+        // IN_TRANSIT -> DELIVERED -> RECEIVED records DELIVERED event before RECEIVED
+        verify(trackingEvents, atLeast(2)).save(any());
+    }
+
+    @Test
+    void task10_and_task11_rejectsExpiredInactiveReusedQrAndInvalidPayloads() {
+        Shipment sA = Shipment.builder().id(1L).shipmentCode("SHIP-ERR").orderCodes("ORD-11")
+                .distributorEmail("distA@example.com").status("DELIVERED").build();
+        ShipmentItem si1 = ShipmentItem.builder().id(2001L).shipment(sA).productId("1").lotCode("LOT-1").qrCode("QR-1")
+                .plannedQuantity(new BigDecimal("10.000")).unit("kg").itemStatus(ShipmentItemStatus.IN_TRANSIT).build();
+        ShipmentItem si2 = ShipmentItem.builder().id(2002L).shipment(sA).productId("1").lotCode("LOT-1").qrCode("QR-SHARED")
+                .plannedQuantity(new BigDecimal("5.000")).unit("kg").itemStatus(ShipmentItemStatus.IN_TRANSIT).build();
+
+        when(shipments.findByShipmentCodeIgnoreCase("SHIP-ERR")).thenReturn(Optional.of(sA));
+        when(shipments.findByCodeForUpdate("SHIP-ERR")).thenReturn(Optional.of(sA));
+        when(shipmentItems.findByShipmentIdOrderByIdAsc(1L)).thenReturn(List.of(si1, si2));
+
+        // Inactive QR
+        when(qrCodes.findByCode("QR-INACTIVE")).thenReturn(Optional.of(DistributorQrCode.builder()
+                .code("QR-INACTIVE").batchCode("LOT-1").shipmentCode("SHIP-ERR").shipmentItemId(2001L)
+                .generatedBy("distA@example.com").active(false).build()));
+        assertThrows(ConflictException.class,
+                () -> qrService.validateAndConsumeForShipmentItem("QR-INACTIVE", si1, "distA@example.com", false));
+
+        // Expired QR
+        when(qrCodes.findByCode("QR-EXPIRED")).thenReturn(Optional.of(DistributorQrCode.builder()
+                .code("QR-EXPIRED").batchCode("LOT-1").shipmentCode("SHIP-ERR").shipmentItemId(2001L)
+                .generatedBy("distA@example.com").active(true).expiresAt(Instant.now().minusSeconds(60)).build()));
+        assertThrows(ConflictException.class,
+                () -> qrService.validateAndConsumeForShipmentItem("QR-EXPIRED", si1, "distA@example.com", false));
+
+        // QR already used on another item (generic/non-shipment-shared)
+        when(qrCodes.findByCode("QR-USED")).thenReturn(Optional.of(DistributorQrCode.builder()
+                .code("QR-USED").batchCode("LOT-1").generatedBy("distA@example.com").active(true)
+                .usedAt(Instant.now().minusSeconds(30)).usedByShipmentItemId(9999L).build()));
+        assertThrows(ConflictException.class,
+                () -> qrService.validateAndConsumeForShipmentItem("QR-USED", si1, "distA@example.com", false));
+
+        // Shared shipment-level QR works for two items of the same lot in the same shipment
+        DistributorQrCode sharedQr = DistributorQrCode.builder()
+                .code("QR-SHARED").batchCode("LOT-1").shipmentCode("SHIP-ERR").shipmentItemId(null)
+                .generatedBy("distA@example.com").active(true).build();
+        when(qrCodes.findByCode("QR-SHARED")).thenReturn(Optional.of(sharedQr));
+        qrService.validateAndConsumeForShipmentItem("QR-SHARED", si1, "distA@example.com", false);
+        qrService.validateAndConsumeForShipmentItem("QR-SHARED", si2, "distA@example.com", false);
+
+        // Missing item in payload
+        var missingReq = new ReceiveShipmentItemsRequest("Nguyễn Văn B", "0900000000", null, "Kiểm đếm", null,
+                List.of(new ReceiveShipmentItemsRequest.ReceiveItemLine(2001L, "QR-SHARED", new BigDecimal("10.000"), BigDecimal.ZERO, "DELIVERED", null, null)));
+        assertThrows(ConflictException.class,
+                () -> shipmentService.receiveItems("SHIP-ERR", missingReq, "distA@example.com", false));
+
+        // Duplicate shipmentItemId
+        var dupReq = new ReceiveShipmentItemsRequest("Nguyễn Văn B", "0900000000", null, "Kiểm đếm", null,
+                List.of(
+                        new ReceiveShipmentItemsRequest.ReceiveItemLine(2001L, "QR-SHARED", new BigDecimal("10.000"), BigDecimal.ZERO, "DELIVERED", null, null),
+                        new ReceiveShipmentItemsRequest.ReceiveItemLine(2001L, "QR-SHARED", new BigDecimal("5.000"), BigDecimal.ZERO, "DELIVERED", null, null)
+                ));
+        assertThrows(IllegalArgumentException.class,
+                () -> shipmentService.receiveItems("SHIP-ERR", dupReq, "distA@example.com", false));
+
+        // Received + damaged > planned
+        var overReq = new ReceiveShipmentItemsRequest("Nguyễn Văn B", "0900000000", null, "Kiểm đếm", null,
+                List.of(
+                        new ReceiveShipmentItemsRequest.ReceiveItemLine(2001L, "QR-SHARED", new BigDecimal("8.000"), new BigDecimal("3.000"), "DAMAGED", "Hỏng", "https://example.com/p.jpg"),
+                        new ReceiveShipmentItemsRequest.ReceiveItemLine(2002L, "QR-SHARED", new BigDecimal("5.000"), BigDecimal.ZERO, "DELIVERED", null, null)
+                ));
+        assertThrows(IllegalArgumentException.class,
+                () -> shipmentService.receiveItems("SHIP-ERR", overReq, "distA@example.com", false));
+
+        // Unknown itemStatus
+        var badStatusReq = new ReceiveShipmentItemsRequest("Nguyễn Văn B", "0900000000", null, "Kiểm đếm", null,
+                List.of(
+                        new ReceiveShipmentItemsRequest.ReceiveItemLine(2001L, "QR-SHARED", new BigDecimal("10.000"), BigDecimal.ZERO, "FOO", null, null),
+                        new ReceiveShipmentItemsRequest.ReceiveItemLine(2002L, "QR-SHARED", new BigDecimal("5.000"), BigDecimal.ZERO, "DELIVERED", null, null)
+                ));
+        assertThrows(IllegalArgumentException.class,
+                () -> shipmentService.receiveItems("SHIP-ERR", badStatusReq, "distA@example.com", false));
     }
 }
 

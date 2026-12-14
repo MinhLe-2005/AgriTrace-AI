@@ -120,13 +120,8 @@ public class DistributorQrService {
         if (cleanCode == null) {
             throw new IllegalArgumentException("Thiếu mã QR cho dòng hàng #" + item.getId());
         }
-        DistributorQrCode qrCode = qrCodeRepository.findByCode(cleanCode).orElse(null);
-        if (qrCode == null) {
-            if (optionalText(item.getQrCode()) != null && cleanCode.equalsIgnoreCase(item.getQrCode().trim())) {
-                return;
-            }
-            throw new ResourceNotFoundException("Không tìm thấy mã QR: " + cleanCode);
-        }
+        DistributorQrCode qrCode = qrCodeRepository.findByCode(cleanCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy mã QR: " + cleanCode));
         verifyAccessByShipment(qrCode, actorEmail, isAdmin);
         if (!qrCode.isActive()) {
             throw new ConflictException("Mã QR " + cleanCode + " đã bị vô hiệu hóa.");
@@ -149,7 +144,13 @@ public class DistributorQrService {
                 && !stripSku(qrCode.getProductId()).equalsIgnoreCase(stripSku(item.getProductId()))) {
             throw new ConflictException("Sản phẩm trên QR không khớp ShipmentItem.");
         }
-        if (qrCode.getUsedAt() != null && qrCode.getUsedByShipmentItemId() != null
+        boolean allowSharedShipmentQr = qrCode.getShipmentItemId() == null
+                && optionalText(qrCode.getShipmentCode()) != null
+                && shipmentCode != null
+                && shipmentCode.equalsIgnoreCase(qrCode.getShipmentCode().trim());
+        if (!allowSharedShipmentQr
+                && qrCode.getUsedAt() != null
+                && qrCode.getUsedByShipmentItemId() != null
                 && !qrCode.getUsedByShipmentItemId().equals(item.getId())) {
             throw new ConflictException("Mã QR " + cleanCode + " đã được sử dụng cho dòng hàng khác.");
         }
