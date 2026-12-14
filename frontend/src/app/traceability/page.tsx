@@ -818,7 +818,7 @@ function TracePage() {
                 <div className="flex flex-wrap gap-2">
                   {!isOperator && matchedProduct && (
                     <Link
-                      href={`/products/${encodeURIComponent(matchedProduct.id)}`}
+                      href={`/products?detail=${encodeURIComponent(matchedProduct.id)}`}
                       className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-emerald-950 shadow-sm transition-colors hover:bg-emerald-50"
                     >
                       <ShoppingBag size={14} />
