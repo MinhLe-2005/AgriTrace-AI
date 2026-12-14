@@ -52,11 +52,19 @@ function makeShipmentCode() {
   return `SHIP-${String(Date.now()).slice(-6)}`;
 }
 
-function shipmentFormFromOrder(order: ApiOrder): CreateShipmentInput {
+function shipmentFormFromOrder(
+  order: ApiOrder,
+  prepWarehouse?: { id: string; name: string; location?: string | null }
+): CreateShipmentInput {
   return {
     ...initialShipmentForm,
     orderCodes: [order.orderCode],
-    origin: order.items[0]?.origin || "Kho phân phối",
+    originWarehouseId: prepWarehouse?.id || undefined,
+    origin: prepWarehouse
+      ? prepWarehouse.location
+        ? `${prepWarehouse.name} — ${prepWarehouse.location}`
+        : prepWarehouse.name
+      : order.items[0]?.origin || "Kho phân phối",
     destination: [
       order.receiverName,
       order.receiverPhone,
@@ -131,11 +139,15 @@ export default function DistributorShipmentsPage() {
   useEffect(() => {
     if (!requestedOrderCode) return;
 
-    distributorService
-      .getOrder(requestedOrderCode)
-      .then((order) => {
+    Promise.all([
+      distributorService.getOrder(requestedOrderCode),
+      distributorService.getOrders().catch(() => null),
+    ])
+      .then(([order, summary]) => {
+        const prep = summary?.warehousePreparation?.[order.orderCode];
+        const prepWarehouse = prep?.warehouses?.[0];
         setPrefilledOrder(order);
-        setForm(shipmentFormFromOrder(order));
+        setForm(shipmentFormFromOrder(order, prepWarehouse));
         setIsCreating(true);
       })
       .catch(() => undefined);
