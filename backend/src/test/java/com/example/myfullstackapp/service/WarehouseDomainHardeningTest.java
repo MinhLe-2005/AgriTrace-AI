@@ -1066,6 +1066,7 @@ class WarehouseDomainHardeningTest {
                         balances,
                         inspections,
                         shipments,
+                        mock(ShipmentItemRepository.class),
                         orders,
                         farmer,
                         distShipments);
@@ -1203,6 +1204,7 @@ class WarehouseDomainHardeningTest {
                         balances,
                         inspections,
                         shipments,
+                        mock(ShipmentItemRepository.class),
                         orders,
                         farmer,
                         distShipments);
