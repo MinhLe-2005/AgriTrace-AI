@@ -23,6 +23,7 @@ import {
   PackageCheck,
   Printer,
   QrCode,
+  RefreshCw,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -320,6 +321,9 @@ function TracePage() {
   const records = useQuery({
     queryKey: ["trace-records"],
     queryFn: catalogService.getAllTraceability,
+    retry: 2,
+    refetchInterval: 20_000,
+    refetchIntervalInBackground: false,
   });
 
   const productsQuery = useQuery({
@@ -344,13 +348,15 @@ function TracePage() {
         seen.add(key);
         return true;
       })
-      .slice(0, 12);
+      .slice(0, 6);
   }, [records.data, isOperator]);
 
   const query = useQuery({
     queryKey: ["public-chain", code],
     enabled: !!code,
     retry: false,
+    refetchInterval: 8_000,
+    refetchIntervalInBackground: false,
     queryFn: async ({ signal }) =>
       (
         await api.get<Chain>(
@@ -375,6 +381,8 @@ function TracePage() {
     enabled: !!data,
     queryFn: () => farmerService.getLogs({ batchCode: data!.batchCode }),
     retry: false,
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
   });
 
   const tab = params.get("tab");
@@ -645,7 +653,7 @@ function TracePage() {
         {/* Empty Initial State: Visual Product Batch Showcase + 3-Step Guide */}
         {!code && !invalid && (
           <div className="space-y-5">
-            {visibleSuggestions.length > 0 && (
+            {visibleSuggestions.length > 0 ? (
               <section className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-base font-semibold text-foreground">
@@ -715,42 +723,42 @@ function TracePage() {
                   })}
                 </div>
               </section>
+            ) : (
+              <section className="bento-card grid gap-4 p-5 text-center sm:grid-cols-3 sm:text-left">
+                <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                  <Sprout className="text-primary" size={20} />
+                  <h2 className="text-sm font-semibold text-foreground">
+                    1. Nguồn gốc &amp; Canh tác
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Hiển thị nông trại sản xuất, chứng nhận VietGAP/GlobalGAP,
+                    ngày thu hoạch và nhật ký chăm sóc có minh chứng.
+                  </p>
+                </div>
+                <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                  <Thermometer className="text-teal-700" size={20} />
+                  <h2 className="text-sm font-semibold text-foreground">
+                    2. Bảo quản chuỗi lạnh
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {isOperator
+                      ? "Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ, độ ẩm kho trong suốt thời gian lưu lô."
+                      : "Xác thực nông sản được bảo quản đúng nhiệt độ tiêu chuẩn chuỗi lạnh để giữ độ tươi ngon và an toàn thực phẩm."}
+                  </p>
+                </div>
+                <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
+                  <Truck className="text-sky-700" size={20} />
+                  <h2 className="text-sm font-semibold text-foreground">
+                    3. Vận chuyển &amp; Giao nhận
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {isOperator
+                      ? "Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ hành trình và thời điểm giao hàng."
+                      : "Theo dõi hành trình xe lạnh giao hàng và xác nhận điểm bán tiếp nhận lô nông sản."}
+                  </p>
+                </div>
+              </section>
             )}
-
-            <section className="bento-card grid gap-4 p-5 text-center sm:grid-cols-3 sm:text-left">
-              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-                <Sprout className="text-primary" size={20} />
-                <h2 className="text-sm font-semibold text-foreground">
-                  1. Nguồn gốc &amp; Canh tác
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  Hiển thị nông trại sản xuất, chứng nhận VietGAP/GlobalGAP,
-                  ngày thu hoạch và nhật ký chăm sóc có minh chứng.
-                </p>
-              </div>
-              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-                <Thermometer className="text-teal-700" size={20} />
-                <h2 className="text-sm font-semibold text-foreground">
-                  2. Bảo quản chuỗi lạnh
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {isOperator
-                    ? "Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ, độ ẩm kho trong suốt thời gian lưu lô."
-                    : "Xác thực nông sản được bảo quản đúng nhiệt độ tiêu chuẩn chuỗi lạnh để giữ độ tươi ngon và an toàn thực phẩm."}
-                </p>
-              </div>
-              <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
-                <Truck className="text-sky-700" size={20} />
-                <h2 className="text-sm font-semibold text-foreground">
-                  3. Vận chuyển &amp; Giao nhận
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  {isOperator
-                    ? "Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ hành trình và thời điểm giao hàng."
-                    : "Theo dõi hành trình xe lạnh giao hàng và xác nhận điểm bán tiếp nhận lô nông sản."}
-                </p>
-              </div>
-            </section>
           </div>
         )}
 
@@ -826,6 +834,23 @@ function TracePage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      query.refetch();
+                      logs.refetch();
+                    }}
+                    title="Tự động đồng bộ mỗi 8 giây hoặc bấm để làm mới ngay"
+                    className="rounded-xl border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  >
+                    <RefreshCw
+                      size={13}
+                      className={query.isFetching ? "animate-spin" : ""}
+                    />
+                    <span>Đồng bộ trực tiếp</span>
+                  </Button>
                   {!isOperator && matchedProduct && (
                     <Link
                       href={`/products?detail=${encodeURIComponent(matchedProduct.id)}`}
