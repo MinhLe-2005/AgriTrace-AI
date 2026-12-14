@@ -32,6 +32,7 @@ public class AppProperties {
 
     @Data
     public static class Payos {
+        private String apiBaseUrl = "https://api-merchant.payos.vn";
         private String clientId = "";
         private String apiKey = "";
         private String checksumKey = "";

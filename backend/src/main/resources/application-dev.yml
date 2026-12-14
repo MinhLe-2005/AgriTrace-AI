@@ -14,7 +14,16 @@ spring:
       minimum-idle: 2
       connection-timeout: 30000
   flyway:
-    enabled: false
+    enabled: ${RAG_FLYWAY_ENABLED:true}
+    locations: classpath:db/rag-migration
+    default-schema: rag
+    schemas: rag
+    table: flyway_schema_history
+    create-schemas: true
+    clean-disabled: true
+    validate-on-migrate: true
+    placeholders:
+      rag_schema: rag
   jpa:
     show-sql: true
     hibernate:

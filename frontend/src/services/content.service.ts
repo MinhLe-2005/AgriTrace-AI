@@ -6,8 +6,8 @@ export type CampaignPayload = Omit<CampaignItem, "id" | "createdAt">;
 export type BlogPostPayload = Omit<AdminBlogPost, "id">;
 
 export const contentService = {
-  async listCampaigns(): Promise<CampaignItem[]> {
-    const res = await api.get<CampaignItem[]>("/campaigns");
+  async listCampaigns(includeInactive = false): Promise<CampaignItem[]> {
+    const res = await api.get<CampaignItem[]>(includeInactive ? "/campaigns/all" : "/campaigns");
     return res.data ?? [];
   },
   async createCampaign(payload: CampaignPayload): Promise<CampaignItem> {

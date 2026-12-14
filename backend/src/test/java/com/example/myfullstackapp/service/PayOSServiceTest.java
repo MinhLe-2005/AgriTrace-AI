@@ -81,6 +81,79 @@ class PayOSServiceTest {
         verifyNoInteractions(loyalty);
     }
 
+    @Test
+    void buildsVietQrImageForAlphanumericVirtualAccounts() {
+        String url = PayOSService.buildVietQrImageUrl("970422", "VQRQAOJHS5014", "LE QUANG MINH", 50_000L, "AGRI TEST1");
+        assertNotNull(url);
+        assertTrue(url.startsWith("https://img.vietqr.io/image/970422-VQRQAOJHS5014-compact2.png?amount=50000"));
+        assertNull(PayOSService.buildVietQrImageUrl("970422", "BAD ACCOUNT!", "LE QUANG MINH", 50_000L, "AGRI TEST1"));
+    }
+
+    @Test
+    void existingLinkFallsBackToPersistedPayosQrMetadata() throws Exception {
+        var order = Order.builder()
+                .id(25L)
+                .orderCode("AGRI-REOPEN25")
+                .userEmail("khach@agri.vn")
+                .total(40_000L)
+                .status("PENDING_PAYMENT")
+                .paymentMethod("PAYOS")
+                .payosOrderCode(250_000L)
+                .paymentLinkId(LINK)
+                .payosBin("970422")
+                .payosAccountNumber("VQRQAOJHS7818")
+                .payosAccountName("LE QUANG MINH")
+                .createdAt(LocalDateTime.now().minusMinutes(2))
+                .build();
+        com.fasterxml.jackson.databind.JsonNode existingPayload = mapper.createObjectNode()
+                .put("id", LINK)
+                .put("orderCode", 250_000L)
+                .put("amount", 40_000L)
+                .put("status", "PENDING");
+        var buildMethod = PayOSService.class.getDeclaredMethod(
+                "buildResponseFromProviderData",
+                Order.class, com.fasterxml.jackson.databind.JsonNode.class, String.class, String.class, String.class, long.class);
+        buildMethod.setAccessible(true);
+        var built = (com.example.myfullstackapp.dto.payment.PaymentLinkResponse) buildMethod.invoke(
+                null, order, existingPayload, LINK, "PENDING", "AGRI AGRIREOPEN25",
+                java.time.Instant.now().plusSeconds(1600).getEpochSecond());
+        assertNotNull(built.getQrCode());
+        assertTrue(built.getQrCode().contains("970422-VQRQAOJHS7818-compact2.png"));
+        assertEquals("MB Bank", built.getBankName());
+        assertEquals("VQRQAOJHS7818", built.getAccountNumber());
+        assertEquals("LE QUANG MINH", built.getAccountName());
+    }
+
+    @Test
+    void detectsLegacyOrdersNeedingQrMetadataRecoverySafely() {
+        var legacyOrder = Order.builder()
+                .id(30L)
+                .orderCode("AGRI-3N8QN4LU")
+                .total(40_000L)
+                .status("PENDING_PAYMENT")
+                .paymentMethod("PAYOS")
+                .payosOrderCode(300_000L)
+                .paymentLinkId(LINK)
+                .build();
+        var pendingWithoutBin = mapper.createObjectNode()
+                .put("id", LINK)
+                .put("orderCode", 300_000L)
+                .put("amount", 40_000L)
+                .put("amountPaid", 0L)
+                .put("status", "PENDING");
+        assertTrue(PayOSService.needsQrMetadataRecovery(legacyOrder, pendingWithoutBin));
+
+        var partialPaid = mapper.createObjectNode()
+                .put("id", LINK)
+                .put("amountPaid", 10_000L)
+                .put("status", "PENDING");
+        assertFalse(PayOSService.needsQrMetadataRecovery(legacyOrder, partialPaid));
+
+        legacyOrder.setPayosBin("970422");
+        legacyOrder.setPayosAccountNumber("VQRQAOJHS7818");
+        assertFalse(PayOSService.needsQrMetadataRecovery(legacyOrder, pendingWithoutBin));
+    }
+
     private AppProperties configuration() {
         var properties = new AppProperties();
         properties.getPayos().setChecksumKey(CHECKSUM);

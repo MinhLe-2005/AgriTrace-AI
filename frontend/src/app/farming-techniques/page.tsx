@@ -1,24 +1,6 @@
 "use client";
 
-import {
-  AlertCircle,
-  BookOpen,
-  Calendar,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Droplet,
-  FileText,
-  Filter,
-  Leaf,
-  MapPin,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Sun,
-  Thermometer,
-} from "lucide-react";
-import Image from "next/image";
+import { CheckCircle2, Clock, Droplet, Leaf, MapPin, Search, ShieldCheck, Sparkles, Thermometer } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";

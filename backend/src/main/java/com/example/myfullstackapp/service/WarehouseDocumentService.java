@@ -36,6 +36,7 @@ public class WarehouseDocumentService {
     private final StockBalanceRepository balances;
     private final QualityInspectionRepository inspections;
     private final ShipmentRepository shipments;
+    private final ShipmentItemRepository shipmentItems;
     private final OrderRepository orders;
     private final FarmerWarehouseInventoryService farmerInventory;
     private final DistributorShipmentService distributorShipments;
@@ -1006,6 +1007,7 @@ public class WarehouseDocumentService {
             if (!attachable)
                 throw new ConflictException("Chỉ bổ sung chuyến cho phiếu xuất đã bàn giao hoặc phiếu đang chuyển kho.");
             document.setHandoverShipment(shipmentForHandover(document, code));
+            linkShipmentItemsToOutboundLines(document);
             var saved = documents.saveAndFlush(document);
             publishHandover(saved, actor);
             return view(saved);
@@ -1020,6 +1022,7 @@ public class WarehouseDocumentService {
         }
         Shipment shipment = shipmentForHandover(document, input.shipmentCode());
         if (shipment != null) document.setHandoverShipment(shipment);
+        linkShipmentItemsToOutboundLines(document);
         document.setHandoverReference(input.reference().trim());
         document.setHandoverBy(actor);
         document.setHandedOverAt(Instant.now());
@@ -1135,6 +1138,68 @@ public class WarehouseDocumentService {
         if ("CANCELLED".equalsIgnoreCase(shipment.getStatus()))
             throw new ConflictException("Chuyến giao đã bị hủy, không thể bàn giao.");
         return shipment;
+    }
+
+    /**
+     * New shipment-item flows may only leave the warehouse through their
+     * reserved outbound lines.  This method intentionally does nothing for a
+     * legacy shipment without ShipmentItem rows; historical documents remain
+     * readable while new allocations get an auditable document-line reference.
+     */
+    private void linkShipmentItemsToOutboundLines(WarehouseDocument document) {
+        if (document.getType() != Type.OUTBOUND || document.getHandoverShipment() == null) return;
+        List<ShipmentItem> items = shipmentItems.findByShipmentIdOrderByIdAsc(document.getHandoverShipment().getId());
+        if (items.isEmpty()) return;
+        if (document.getReservationId() == null)
+            throw new ConflictException("Chuyến theo dòng hàng phải dùng reservation xuất kho.");
+        var reservation = reservationService.get(document.getWarehouseId(), document.getReservationId());
+
+        // fix(PR-75): A shipment may carry items from multiple warehouses and multiple orders.
+        // Only link items that belong to THIS document's warehouse AND THIS document's order.
+        // Items belonging to other warehouses or other orders are simply skipped here;
+        // they will be linked when the respective outbound document is handed over.
+        List<ShipmentItem> relevantItems = items.stream()
+                .filter(item -> item.getSourceWarehouse() != null
+                        && document.getWarehouseId().equals(item.getSourceWarehouse().getId()))
+                .filter(item -> item.getOrderItem() != null
+                        && item.getOrderItem().getOrder() != null
+                        && reservation.getOrderId().equals(item.getOrderItem().getOrder().getId()))
+                .toList();
+
+        // No items belong to this warehouse+order combination: nothing to link (legacy path).
+        if (relevantItems.isEmpty()) return;
+
+        Map<String, WarehouseDocumentLine> linesByLot = new HashMap<>();
+        for (WarehouseDocumentLine line : document.getLines()) {
+            String lotCode = lots.get(line.getLotId()).lotCode();
+            if (lotCode == null || lotCode.isBlank())
+                throw new ConflictException("Dòng phiếu xuất không có mã lô hợp lệ.");
+            if (linesByLot.putIfAbsent(lotCode.trim().toUpperCase(Locale.ROOT), line) != null)
+                throw new ConflictException("Mỗi lô của chuyến theo dòng hàng phải có một dòng xuất kho riêng.");
+        }
+        for (ShipmentItem item : relevantItems) {
+            String key = item.getLotCode() == null ? "" : item.getLotCode().trim().toUpperCase(Locale.ROOT);
+            WarehouseDocumentLine line = linesByLot.remove(key);
+            if (line == null)
+                throw new ConflictException("Chứng từ xuất thiếu lô " + item.getLotCode() + " của ShipmentItem " + item.getId());
+            var lot = lots.get(line.getLotId());
+            if (!sameProduct(item.getProductId(), lot.productId()))
+                throw new ConflictException("Lô " + lot.lotCode() + " không thuộc sản phẩm của OrderItem.");
+            if (line.getQuantityKg().compareTo(item.getPlannedQuantity()) != 0)
+                throw new ConflictException("Số lượng dòng xuất phải khớp chính xác số đã phân bổ cho ShipmentItem " + item.getId());
+            line.setShipmentItem(item);
+            item.setItemStatus(ShipmentItemStatus.READY_FOR_PICKUP);
+        }
+        if (!linesByLot.isEmpty())
+            throw new ConflictException("Phiếu xuất có lô không thuộc ShipmentItem của chuyến.");
+    }
+
+    private boolean sameProduct(String itemProductId, String lotProductId) {
+        if (itemProductId == null || itemProductId.isBlank() || lotProductId == null || lotProductId.isBlank()) return false;
+        String item = itemProductId.trim();
+        String lot = lotProductId.trim();
+        if (lot.regionMatches(true, 0, "SKU:", 0, 4)) lot = lot.substring(4);
+        return item.equalsIgnoreCase(lot);
     }
 
     private void requireTransferDestination(Shipment shipment, UUID targetWarehouseId) {

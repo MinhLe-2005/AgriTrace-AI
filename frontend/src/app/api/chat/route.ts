@@ -12,6 +12,15 @@ import {
   resolveStorefrontProductPrice,
   type CampaignItem,
 } from "@/lib/campaign-pricing";
+import {
+  buildExtractiveRagReply,
+  buildRagPromptBlock,
+  fetchRagContext,
+  resolveRagChatMode,
+  selectGenerationRoute,
+  toAdminDiagnostics,
+  type RagSearchResponse,
+} from "@/lib/rag-chat";
 import type { WebPageContext } from "@/components/ai-chat/page-context";
 
 interface CatalogEntry {
@@ -463,7 +472,7 @@ function productActionLine(p: CatalogEntry): string {
   return `[[ACTION: ⚡ Mua ${shortName} (${p.currentPrice.toLocaleString("vi-VN")}đ) | /products?search=${query}&buy=${code}]]`;
 }
 
-function buildSystemInstruction(ctx: LiveStoreContext): string {
+function buildSystemInstruction(ctx: LiveStoreContext, ragContext?: RagSearchResponse | null): string {
   const inStockProducts = ctx.products.filter((p) => p.stockLeft > 0);
   const outOfStockProducts = ctx.products.filter((p) => p.stockLeft <= 0);
 
@@ -573,8 +582,8 @@ VOUCHER ĐANG MỞ HIỆN TẠI:
 ${voucherText}
 ${customerSection}
 ${lookupSection}
-
 ${FAQ_KNOWLEDGE_PROMPT}
+${ragContext !== undefined ? buildRagPromptBlock(ragContext) : ""}
 
 QUY TẮC NÚT HÀNH ĐỘNG (INTERACTIVE ACTION BUTTONS):
 - Chỉ gắn 1-3 nút điều hướng cuối câu trả lời KHI câu hỏi nằm trong phạm vi AgriTrace AI (nếu là câu từ chối \`[OUT_OF_SCOPE]\` hoặc \`[SECURITY_REFUSAL]\` thì KHÔNG tự ý gắn nút mua sản phẩm):
@@ -698,6 +707,10 @@ function guardChatRequest(userMessage: string, hasImage: boolean): { kind: "secu
     "giao hang",
     "xe lanh",
     "chuoi lanh",
+    "kho lanh",
+    "fefo",
+    "nhiet do",
+    "do am",
     "qr",
     "gs1",
     "truy xuat",
@@ -726,13 +739,52 @@ function guardChatRequest(userMessage: string, hasImage: boolean): { kind: "secu
     "ton kho",
     "con hang",
     "trang trai",
+    "nong trai",
     "nha vuon",
     "tai xe",
+    "thu kho",
+    "kho lanh",
+    "nhap kho",
+    "xuat kho",
+    "fefo",
+    "iot",
+    "pod",
+    "stomp",
+    "websocket",
+    "rag",
+    "tri thuc",
+    "phan quyen",
+    "rbac",
+    "kiem dich",
+    "kiem duyet",
+    "bien ban",
+    "damaged_kg",
+    "can han",
+    "chung nhan",
+    "nhat ky",
+    "lo thu hoach",
+    "van chuyen",
+    "phan phoi",
+    "admin_locked",
+    "self_locked",
+    "rollback",
     "hotline",
     "ho tro",
     "lien he",
     "faq",
     "chinh sach",
+    "msvt",
+    "ma so vung trong",
+    "chieu xa",
+    "thuy canh",
+    "brix",
+    "ky thuat trong",
+    "canh tac",
+    "meo",
+    "kien thuc",
+    "cam nang",
+    "blog",
+    "xuat khau",
     "xin chao",
     "chao",
     "hello",
@@ -1131,19 +1183,52 @@ export async function POST(req: NextRequest) {
     }
 
     const pageContext = sanitizePageContext(rawPageContext);
-
-    const liveContext = await fetchLiveStoreContext({
-      authToken,
-      userName,
-      lastUserMessage,
-      pageContext,
-    });
-
     const apiKey = resolveGeminiApiKey();
-    if (!apiKey) {
+    const ragMode = resolveRagChatMode();
+    const apiBase = resolveBackendApiBase();
+
+    const [liveContext, ragResult] = await Promise.all([
+      fetchLiveStoreContext({
+        authToken,
+        userName,
+        lastUserMessage,
+        pageContext,
+      }),
+      ragMode !== "off"
+        ? fetchRagContext({
+            apiBase,
+            query: lastUserMessage,
+            authToken,
+            topK: 5,
+            timeoutMs: 2500,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const adminDiagnostics = toAdminDiagnostics(ragResult, ragMode);
+    const activeRagContext = ragMode === "enabled" ? ragResult : null;
+    const totalRagMatches = activeRagContext?.chunks.length ?? 0;
+
+    // Generation policy router: RESTRICTED content must never be sent to external LLM (Gemini)
+    if (activeRagContext && selectGenerationRoute(activeRagContext) === "EXTRACTIVE_ONLY") {
       return NextResponse.json({
-        reply: buildSmartFallbackReply(lastUserMessage, liveContext, Boolean(latestImage)),
-        model: "agritrace-live-advisor",
+        reply: buildExtractiveRagReply(activeRagContext, "restricted_policy"),
+        model: "agritrace-rag-restricted-extractive",
+        ragMatchesCount: totalRagMatches,
+        ...(adminDiagnostics ? { ragDiagnostics: adminDiagnostics } : {}),
+      });
+    }
+
+    if (!apiKey) {
+      const fallbackReply =
+        activeRagContext?.hasEvidence && !/gia|ton kho|don hang|voucher|diem|agriclub|ship/i.test(normalizeVi(lastUserMessage))
+          ? buildExtractiveRagReply(activeRagContext, "gemini_fallback")
+          : buildSmartFallbackReply(lastUserMessage, liveContext, Boolean(latestImage));
+      return NextResponse.json({
+        reply: fallbackReply,
+        model: activeRagContext?.hasEvidence ? "agritrace-rag-fallback" : "agritrace-live-advisor",
+        ragMatchesCount: totalRagMatches,
+        ...(adminDiagnostics ? { ragDiagnostics: adminDiagnostics } : {}),
       });
     }
 
@@ -1161,23 +1246,34 @@ export async function POST(req: NextRequest) {
 
     const geminiResult = await callGeminiMultimodal({
       apiKey,
-      systemInstruction: buildSystemInstruction(liveContext),
+      systemInstruction: buildSystemInstruction(
+        liveContext,
+        ragMode === "enabled" ? activeRagContext : undefined
+      ),
       contents,
       temperature: 0.35,
-      maxOutputTokens: 1000,
+      maxOutputTokens: 2048,
       timeoutMs: 10000,
     });
 
     if (!geminiResult?.text) {
+      const fallbackReply =
+        activeRagContext?.hasEvidence && !/gia|ton kho|don hang|voucher|diem|agriclub|ship/i.test(normalizeVi(lastUserMessage))
+          ? buildExtractiveRagReply(activeRagContext, "gemini_fallback")
+          : buildSmartFallbackReply(lastUserMessage, liveContext, Boolean(latestImage));
       return NextResponse.json({
-        reply: buildSmartFallbackReply(lastUserMessage, liveContext, Boolean(latestImage)),
-        model: "agritrace-live-advisor",
+        reply: fallbackReply,
+        model: activeRagContext?.hasEvidence ? "agritrace-rag-fallback" : "agritrace-live-advisor",
+        ragMatchesCount: totalRagMatches,
+        ...(adminDiagnostics ? { ragDiagnostics: adminDiagnostics } : {}),
       });
     }
 
     return NextResponse.json({
       reply: finalizeAssistantReply(lastUserMessage, geminiResult.text, liveContext),
       model: geminiResult.model,
+      ...(adminDiagnostics ? { ragDiagnostics: adminDiagnostics } : {}),
+      ragMatchesCount: totalRagMatches,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal server error";

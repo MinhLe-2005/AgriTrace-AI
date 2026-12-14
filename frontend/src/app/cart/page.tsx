@@ -1,37 +1,6 @@
 "use client";
 
-import {
-  ArrowLeft,
-  ArrowRight,
-  Award,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  CreditCard,
-  ExternalLink,
-  Gift,
-  HelpCircle,
-  Info,
-  MapPin,
-  Minus,
-  Package,
-  Phone,
-  Plus,
-  QrCode,
-  RefreshCw,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Tag,
-  Thermometer,
-  Trash2,
-  Truck,
-  User,
-  Wallet,
-  Zap,
-} from "lucide-react";
-import Image from "next/image";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, CreditCard, MapPin, Minus, Phone, Plus, ShieldCheck, ShoppingBag, Sparkles, Trash2, Truck, User } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, useEffect, useRef, Suspense } from "react";
@@ -40,7 +9,9 @@ import {
   formatPaymentHoldClock,
   PAYMENT_HOLD_SECONDS,
 } from "@/lib/payment-hold";
-import { catalogService } from "@/services/catalog.service";
+import { catalogService, type ApiVoucher } from "@/services/catalog.service";
+import { ShopeeVoucherPicker } from "@/components/cart/shopee-voucher-picker";
+import { evaluateVoucher, type EvaluatedVoucher, type VoucherCategory } from "@/lib/voucher-rules";
 import { StockOverflowModal, type StockOverflowPrompt } from "@/components/cart/stock-overflow-modal";
 import { loyaltyService } from "@/services/loyalty.service";
 import { calculateAgriClubPoints } from "@/lib/loyalty-points";
@@ -59,30 +30,6 @@ type VoucherOption = {
   type: "freeship" | "discount";
   minOrder: number;
 };
-
-const availableVouchers: VoucherOption[] = [
-  {
-    code: "FREESHIP",
-    title: "Miễn Phí Giao Hàng Xe Lạnh (Giảm 25k)",
-    discount: 25000,
-    type: "freeship",
-    minOrder: 150000,
-  },
-  {
-    code: "AGRI30",
-    title: "Giảm 30% Đơn Hàng Nông Sản Đầu Tiên",
-    discount: 30000,
-    type: "discount",
-    minOrder: 100000,
-  },
-  {
-    code: "VIPGOLD",
-    title: "Đặc Quyền Hội Viên Vàng - Giảm 50k",
-    discount: 50000,
-    type: "discount",
-    minOrder: 300000,
-  },
-];
 
 function CartContent() {
   const searchParams = useSearchParams();
@@ -166,48 +113,47 @@ function CartContent() {
   const [paymentMethod, setPaymentMethod] = useState<"payos" | "cod">("payos");
   const [payosData, setPayosData] = useState<PaymentLinkResponse | null>(null);
   const [showPayosModal, setShowPayosModal] = useState(false);
-  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(1800); // 30 minutes = 1800s
   const subtotal = getSubtotal();
   const [usedVoucherCodes, setUsedVoucherCodes] = useState<string[]>([]);
-  const [walletVouchers, setWalletVouchers] = useState<VoucherOption[]>(availableVouchers);
+  const [apiVouchers, setApiVouchers] = useState<ApiVoucher[]>([]);
+  const [userTier, setUserTier] = useState<string>("BRONZE");
+  const [firstOrderEligible, setFirstOrderEligible] = useState<boolean>(true);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+  const [isValidatingVoucher, setIsValidatingVoucher] = useState(false);
   const [pointsMultiplier, setPointsMultiplier] = useState<number>(1.0);
 
   useEffect(() => {
-    const email = user?.email || "customer@gmail.com";
+    const email = user?.email || undefined;
     Promise.all([
-      catalogService.getUsedVouchers(email).catch(() => []),
-      catalogService.getWalletVouchers(user?.email).catch(() => []),
-      catalogService.getVouchers(user?.email).catch(() => []),
-      loyaltyService.getLoyaltyMe(user?.email).catch(() => null),
-    ]).then(([used, wallet, activeVouchers, loyalty]) => {
-      setUsedVoucherCodes(used || []);
+      catalogService.getVoucherEligibility(email).catch(() => null),
+      catalogService.getWalletVouchers(email).catch(() => []),
+      catalogService.getVouchers(email).catch(() => []),
+      loyaltyService.getLoyaltyMe(email).catch(() => null),
+    ]).then(([elig, wallet, activeVouchers, loyalty]) => {
+      if (elig) {
+        setUsedVoucherCodes(elig.usedCodes || []);
+        setUserTier(elig.userTier || "BRONZE");
+        setFirstOrderEligible(Boolean(elig.firstOrderEligible));
+      } else if (email) {
+        catalogService.getUsedVouchers(email).then(setUsedVoucherCodes).catch(() => {});
+      }
       if (loyalty?.pointsMultiplier) {
         setPointsMultiplier(loyalty.pointsMultiplier);
       }
-      const liveMerged = [...(wallet || []), ...(activeVouchers || [])];
-      if (liveMerged.length > 0) {
-        const map = new Map<string, VoucherOption>();
-        liveMerged.forEach((av) => {
-          const cleanCode = av.code.toUpperCase();
-          const isShip = cleanCode.includes("SHIP") || String(av.badge || "").toUpperCase().includes("FREESHIP");
-          const numDiscount = Number(String(av.discount || "").replace(/[^0-9]/g, "")) || (isShip ? 25000 : 10000);
-          const pctDiscount = String(av.discount || "").includes("%") ? Math.round((subtotal * numDiscount) / 100) : numDiscount;
-          const minNum = Number(String(av.minOrder || "0").replace(/[^0-9]/g, "")) || 0;
-          map.set(cleanCode, {
-            code: cleanCode,
-            title: av.ownerEmail ? `${av.title} (Voucher của bạn)` : av.title,
-            discount: pctDiscount,
-            type: isShip ? "freeship" : "discount",
-            minOrder: minNum,
-          });
-        });
-        setWalletVouchers(Array.from(map.values()));
-      } else {
-        setWalletVouchers([]);
+      if (loyalty?.tier && !elig?.userTier) {
+        setUserTier(loyalty.tier);
       }
+      const liveMerged = [...(wallet || []), ...(activeVouchers || [])];
+      const map = new Map<string, ApiVoucher>();
+      liveMerged.forEach((av) => {
+        if (av && av.code) {
+          map.set(av.code.toUpperCase(), av);
+        }
+      });
+      setApiVouchers(Array.from(map.values()));
     });
-  }, [user?.email, subtotal]);
+  }, [user?.email]);
 
   useEffect(() => {
     if (!showPayosModal) return;
@@ -235,20 +181,82 @@ function CartContent() {
   const [selectedDiscountVoucher, setSelectedDiscountVoucher] = useState<VoucherOption | null>(null);
   const [selectedFreeshipVoucher, setSelectedFreeshipVoucher] = useState<VoucherOption | null>(null);
   const selectedVoucher = selectedDiscountVoucher || selectedFreeshipVoucher;
-  function setSelectedVoucher(v: VoucherOption | null) {
-    if (!v) {
-      setSelectedDiscountVoucher(null);
-      setSelectedFreeshipVoucher(null);
-    } else if (v.type === "freeship") {
-      setSelectedFreeshipVoucher(v);
-    } else {
-      setSelectedDiscountVoucher(v);
+
+  // Re-evaluate already selected vouchers ONLY while customer is still editing Step 1
+  useEffect(() => {
+    if (showPayosModal || currentStep !== 1) return;
+    const itemsSnap = items.map((it) => ({ cert: it.cert, subtotal: it.price * it.qty }));
+    const ctx = {
+      subtotal,
+      shippingFee: items.length > 0 ? 25000 : 0,
+      items: itemsSnap,
+      userTier,
+      firstOrderEligible,
+      usedCodes: usedVoucherCodes,
+    };
+
+    if (selectedDiscountVoucher) {
+      const found = apiVouchers.find((v) => v.code.toUpperCase() === selectedDiscountVoucher.code.toUpperCase());
+      if (found) {
+        const ev = evaluateVoucher(found, ctx);
+        if (!ev.eligible) {
+          setSelectedDiscountVoucher(null);
+          toast.info(`Đã tự động gỡ mã ${ev.code}: ${ev.reasonText}`);
+        } else if (ev.estimatedDiscount !== selectedDiscountVoucher.discount) {
+          setSelectedDiscountVoucher((prev) => (prev ? { ...prev, discount: ev.estimatedDiscount } : null));
+        }
+      }
     }
-  }
-  const [customVoucherCode, setCustomVoucherCode] = useState("");
+    if (selectedFreeshipVoucher) {
+      const found = apiVouchers.find((v) => v.code.toUpperCase() === selectedFreeshipVoucher.code.toUpperCase());
+      if (found) {
+        const ev = evaluateVoucher(found, ctx);
+        if (!ev.eligible) {
+          setSelectedFreeshipVoucher(null);
+          toast.info(`Đã tự động gỡ mã ${ev.code}: ${ev.reasonText}`);
+        }
+      }
+    }
+  }, [items, subtotal, currentStep, showPayosModal, apiVouchers, userTier, firstOrderEligible, usedVoucherCodes, selectedDiscountVoucher, selectedFreeshipVoucher]);
 
   // Completed order info
   const [completedOrderId, setCompletedOrderId] = useState("AGRI-8849");
+  const expiredCartOrderHandledRef = useRef<string | null>(null);
+
+  // Auto-cancel unpaid QR order when 30-minute timer reaches 00:00
+  useEffect(() => {
+    if (!showPayosModal || !completedOrderId || paymentMethod !== "payos" || holdSecondsLeft > 0) return;
+    if (expiredCartOrderHandledRef.current === completedOrderId) return;
+    expiredCartOrderHandledRef.current = completedOrderId;
+
+    (async () => {
+      try {
+        const res = await paymentService.checkPaymentStatus(completedOrderId);
+        if (res?.status === "PAID") {
+          setShowPayosModal(false);
+          clearCart();
+          router.push(`/dashboard/customer?tab=orders&order=${completedOrderId}`);
+          return;
+        }
+        await catalogService.cancelOrder(
+          completedOrderId,
+          "Tự động hủy đơn do quá hạn thanh toán QR 30 phút",
+          receiverPhone
+        );
+      } catch {
+        // Backend scheduler also cancels overdue orders
+      } finally {
+        const targetEmail = user?.email || "customer@gmail.com";
+        const voucherCodesText = [selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code]
+          .filter(Boolean)
+          .join(" + ");
+        if (voucherCodesText) {
+          catalogService.unmarkVoucherUsedLocal(targetEmail, voucherCodesText);
+        }
+        catalogService.getUsedVouchers(targetEmail).then(setUsedVoucherCodes).catch(() => {});
+      }
+    })();
+  }, [showPayosModal, completedOrderId, paymentMethod, holdSecondsLeft, receiverPhone, user?.email, selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code, clearCart, router]);
 
   // Real-time automatic payment confirmation polling (Auto detect when money arrives)
   useEffect(() => {
@@ -283,6 +291,7 @@ function CartContent() {
     }, 2000);
 
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showPayosModal, completedOrderId, clearCart, router, addNotification]);
 
   const baseShippingFee = items.length > 0 ? 25000 : 0;
@@ -290,67 +299,34 @@ function CartContent() {
   const voucherDiscount = (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0) + (isFreeship ? baseShippingFee : 0);
   const shippingFee = isFreeship ? 0 : baseShippingFee;
   const total = Math.max(0, subtotal + (isFreeship ? 0 : baseShippingFee) - (selectedDiscountVoucher ? selectedDiscountVoucher.discount : 0));
-  const eligibleProductTotal = Math.max(0, total - shippingFee);
-  const pointsEarned = calculateAgriClubPoints(eligibleProductTotal, pointsMultiplier);
+  const pointsEarned = calculateAgriClubPoints(subtotal, pointsMultiplier);
 
-  async function handleSelectVoucher(v: VoucherOption) {
-    if (v.type === "freeship" && selectedFreeshipVoucher?.code === v.code) {
-      setSelectedFreeshipVoucher(null);
-      toast.info(`Đã bỏ áp dụng mã ${v.code}`);
-      return;
-    }
-    if (v.type === "discount" && selectedDiscountVoucher?.code === v.code) {
-      setSelectedDiscountVoucher(null);
-      toast.info(`Đã bỏ áp dụng mã ${v.code}`);
-      return;
-    }
-
-    if (usedVoucherCodes.includes(v.code.toUpperCase())) {
-      toast.error(`Mỗi tài khoản chỉ được sử dụng mã [${v.code}] 1 lần duy nhất. Bạn đã dùng mã này ở đơn trước.`);
-      return;
-    }
-
-    try {
-      const res = await catalogService.validateVoucher({
-        code: v.code,
-        subtotal,
-        email: user?.email || "customer@gmail.com",
-      });
-
-      if (!res.valid) {
-        toast.error(res.message);
-        return;
-      }
-
-      if (v.type === "freeship") {
-        setSelectedFreeshipVoucher(v);
-      } else {
-        setSelectedDiscountVoucher(v);
-      }
-      toast.success(res.message);
-    } catch {
-      toast.error("Không thể áp dụng mã ưu đãi.");
-    }
-  }
-
-  async function handleApplyCustomVoucher(e: React.FormEvent) {
-    e.preventDefault();
-    const clean = customVoucherCode.trim().toUpperCase();
+  async function applyVoucherCode(rawCode: string, eligibleSubForVoucher?: number) {
+    const clean = rawCode.trim().toUpperCase();
     if (!clean) return;
 
     if (usedVoucherCodes.includes(clean)) {
-      toast.error(`Mỗi tài khoản chỉ được sử dụng mã [${clean}] 1 lần duy nhất. Bạn đã dùng mã này ở đơn trước.`);
+      const msg = `Mỗi tài khoản chỉ được sử dụng mã [${clean}] 1 lần duy nhất. Bạn đã dùng mã này ở đơn trước.`;
+      setVoucherError(msg);
+      toast.error(msg);
       return;
     }
+
+    setIsValidatingVoucher(true);
+    setVoucherError(null);
+    const certList = Array.from(new Set(items.map((it) => it.cert).filter(Boolean))).join(",");
 
     try {
       const res = await catalogService.validateVoucher({
         code: clean,
         subtotal,
         email: user?.email || "customer@gmail.com",
+        certs: certList || undefined,
+        eligibleSubtotal: eligibleSubForVoucher && eligibleSubForVoucher > 0 ? eligibleSubForVoucher : subtotal,
       });
 
       if (!res.valid) {
+        setVoucherError(res.message);
         toast.error(res.message);
         return;
       }
@@ -361,22 +337,53 @@ function CartContent() {
           title: `Miễn Phí Vận Chuyển ${res.code}`,
           discount: res.discount || 25000,
           type: "freeship",
-          minOrder: 150000,
+          minOrder: res.minOrder || 0,
         });
       } else {
         setSelectedDiscountVoucher({
           code: res.code,
           title: `Mã Giảm Giá ${res.code}`,
-          discount: res.discount || 30000,
+          discount: res.discount || 0,
           type: "discount",
-          minOrder: 100000,
+          minOrder: res.minOrder || 0,
         });
       }
+      setVoucherError(null);
       toast.success(res.message);
-      setCustomVoucherCode("");
     } catch {
-      toast.error("Không thể xác thực mã giảm giá. Vui lòng thử lại!");
+      const msg = "Không thể xác thực mã giảm giá. Vui lòng thử lại!";
+      setVoucherError(msg);
+      toast.error(msg);
+    } finally {
+      setIsValidatingVoucher(false);
     }
+  }
+
+  async function handleSelectPickerVoucher(ev: EvaluatedVoucher) {
+    if (ev.category === "freeship" && selectedFreeshipVoucher?.code === ev.code) {
+      setSelectedFreeshipVoucher(null);
+      setVoucherError(null);
+      toast.info(`Đã bỏ áp dụng mã ${ev.code}`);
+      return;
+    }
+    if (ev.category === "discount" && selectedDiscountVoucher?.code === ev.code) {
+      setSelectedDiscountVoucher(null);
+      setVoucherError(null);
+      toast.info(`Đã bỏ áp dụng mã ${ev.code}`);
+      return;
+    }
+    await applyVoucherCode(ev.code, ev.eligibleSubtotal);
+  }
+
+  function handleRemoveVoucherCategory(category: VoucherCategory) {
+    if (category === "freeship") {
+      setSelectedFreeshipVoucher(null);
+      toast.info("Đã bỏ mã miễn phí vận chuyển.");
+    } else {
+      setSelectedDiscountVoucher(null);
+      toast.info("Đã bỏ mã giảm giá.");
+    }
+    setVoucherError(null);
   }
 
   function handleProceedToStep2() {
@@ -502,8 +509,6 @@ function CartContent() {
           type: "order",
           link: `/dashboard/customer?tab=orders&order=${code}`,
         });
-        toast.info(`Đã giữ hàng 30 phút cho đơn #${code}! Vui lòng quét mã VietQR.`);
-
         try {
           const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
           const payLink = await paymentService.createPayOSPaymentLink(
@@ -535,45 +540,6 @@ function CartContent() {
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Không thể tạo đơn hàng. Vui lòng kiểm tra lại.";
       toast.error(errMsg);
-    }
-  }
-
-  async function handleConfirmPayosPaid() {
-    if (holdSecondsLeft <= 0) {
-      toast.error("Mã QR đã hết hiệu lực 30 phút. Vui lòng tạo lại đơn mới.");
-      return;
-    }
-    setIsProcessingPayment(true);
-    try {
-      if (completedOrderId) {
-        const { status } = await paymentService.checkPaymentStatus(completedOrderId);
-        if (status !== "PAID") {
-          toast.info("payOS chưa xác nhận thanh toán cho đơn này.");
-          return;
-        }
-      }
-      addNotification({
-        id: `notif-paid-${completedOrderId}`,
-        title: `✅ Đã thanh toán VietQR đơn #${completedOrderId}`,
-        message: `Hệ thống đã nhận ${total.toLocaleString("vi-VN")}đ cho đơn #${completedOrderId}. Đơn hàng đã chuyển sang Chờ đóng gói kho lạnh!`,
-        type: "order",
-        link: `/dashboard/customer?tab=orders&order=${completedOrderId}`,
-      });
-      addNotification({
-        id: `notif-points-${completedOrderId}`,
-        title: `🎁 Tích điểm thành công: +${pointsEarned} điểm AgriClub!`,
-        message: `Chúc mừng! Bạn vừa được cộng +${pointsEarned} điểm thưởng từ đơn #${completedOrderId} vào Ví Hội Viên AgriClub!`,
-        type: "voucher",
-        link: `/dashboard/customer?tab=points`,
-      });
-      toast.success(`Thanh toán VietQR thành công & cộng +${pointsEarned} điểm AgriClub! Đang mở đơn #${completedOrderId}...`);
-      setShowPayosModal(false);
-      clearCart();
-      router.push(`/dashboard/customer?tab=orders&order=${completedOrderId}`);
-    } catch {
-      toast.error("Không thể xác nhận thanh toán.");
-    } finally {
-      setIsProcessingPayment(false);
     }
   }
 
@@ -846,70 +812,23 @@ function CartContent() {
                   Tóm Tắt Đơn Hàng
                 </h2>
 
-                {/* Voucher Selector Widget */}
-                <div className="space-y-2.5">
-                  <span className="text-xs font-semibold text-gray-700 flex items-center gap-1.5">
-                    <Tag size={13} className="text-emerald-700" />
-                    Mã ưu đãi áp dụng:
-                  </span>
-
-                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                    {walletVouchers.map((v) => {
-                      const isUsed = usedVoucherCodes.includes(v.code.toUpperCase());
-                      const isChosen =
-                        (v.type === "freeship" && selectedFreeshipVoucher?.code === v.code) ||
-                        (v.type === "discount" && selectedDiscountVoucher?.code === v.code);
-                      return (
-                        <div
-                          key={v.code}
-                          onClick={() => !isUsed && handleSelectVoucher(v)}
-                          className={cn(
-                            "p-2.5 rounded-xl border text-xs transition-all flex items-center justify-between",
-                            isUsed
-                              ? "bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed opacity-70"
-                              : isChosen
-                              ? "bg-emerald-50 border-emerald-600 text-emerald-900 font-semibold shadow-2xs cursor-pointer"
-                              : "bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100 cursor-pointer"
-                          )}
-                        >
-                          <div>
-                            <span className={cn("font-mono font-bold uppercase", isUsed && "line-through")}>
-                              {v.code}
-                            </span>
-                            {isUsed && (
-                              <span className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-200 text-gray-600">
-                                Đã dùng (1/1 lượt)
-                              </span>
-                            )}
-                            <span className="block text-[11px] text-gray-500 font-normal">
-                              {v.title}
-                            </span>
-                          </div>
-                          <span className={cn("font-bold", isUsed ? "text-gray-400 line-through" : "text-emerald-800")}>
-                            -{v.discount.toLocaleString("vi-VN")} đ
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Custom code form */}
-                  <form onSubmit={handleApplyCustomVoucher} className="flex gap-1.5 pt-1">
-                    <input
-                      type="text"
-                      value={customVoucherCode}
-                      onChange={(e) => setCustomVoucherCode(e.target.value)}
-                      placeholder="Mã voucher khác..."
-                      className="flex-1 h-9 px-3 text-xs uppercase font-medium rounded-xl border border-gray-200 bg-gray-50 focus:outline-none focus:bg-white focus:border-emerald-600"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3 h-9 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-semibold transition-colors"
-                    >
-                      Áp dụng
-                    </button>
-                  </form>
-                </div>
+                {/* Shopee-style Voucher Picker Widget */}
+                <ShopeeVoucherPicker
+                  vouchers={apiVouchers}
+                  subtotal={subtotal}
+                  shippingFee={baseShippingFee}
+                  items={items.map((it) => ({ cert: it.cert, subtotal: it.price * it.qty }))}
+                  userTier={userTier}
+                  firstOrderEligible={firstOrderEligible}
+                  usedCodes={usedVoucherCodes}
+                  selectedDiscountCode={selectedDiscountVoucher?.code ?? null}
+                  selectedFreeshipCode={selectedFreeshipVoucher?.code ?? null}
+                  onSelectVoucher={handleSelectPickerVoucher}
+                  onRemoveCategory={handleRemoveVoucherCategory}
+                  onApplyCustomCode={applyVoucherCode}
+                  isApplyingCode={isValidatingVoucher}
+                  customError={voucherError}
+                />
 
                 {/* Calculation lines */}
                 <div className="pt-3 border-t border-gray-100 space-y-2 text-xs">
@@ -931,7 +850,9 @@ function CartContent() {
 
                   {selectedVoucher && (
                     <div className="flex items-center justify-between text-emerald-700">
-                      <span>Voucher ({selectedVoucher.code}):</span>
+                      <span>
+                        Voucher ({[selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code].filter(Boolean).join(" + ")}):
+                      </span>
                       <span className="font-bold">-{voucherDiscount.toLocaleString("vi-VN")} đ</span>
                     </div>
                   )}
@@ -945,11 +866,18 @@ function CartContent() {
                 </div>
 
                 {/* Points Earned Info */}
-                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
-                  <Sparkles size={15} className="text-amber-600 shrink-0" />
-                  <span>
-                    Tích lũy <strong>+{pointsEarned} điểm thưởng</strong> hội viên khi hoàn tất.
-                  </span>
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <Sparkles size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span>
+                      Tích lũy <strong>+{pointsEarned} điểm thưởng</strong> hội viên khi hoàn tất.
+                    </span>
+                    <span className="block text-[11px] text-amber-800/85 mt-0.5 leading-snug">
+                      {pointsMultiplier > 1
+                        ? `Đã áp dụng hệ số hạng thành viên (×${pointsMultiplier}) theo giá trị sản phẩm.`
+                        : "Điểm được cộng tự động vào Ví AgriClub sau khi hoàn tất thanh toán."}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Next Step Button */}
@@ -1344,7 +1272,9 @@ function CartContent() {
                 </div>
                 {selectedVoucher && (
                   <div className="flex justify-between text-emerald-700">
-                    <span>Voucher ({selectedVoucher.code}):</span>
+                    <span>
+                      Voucher ({[selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code].filter(Boolean).join(" + ")}):
+                    </span>
                     <span className="font-bold">-{voucherDiscount.toLocaleString("vi-VN")} đ</span>
                   </div>
                 )}
@@ -1504,12 +1434,12 @@ function CartContent() {
                   <Clock size={16} className={holdSecondsLeft <= 0 ? "text-rose-600 shrink-0" : "text-amber-600 shrink-0"} />
                   <div>
                     <span className={holdSecondsLeft <= 0 ? "font-bold text-rose-950 block" : "font-bold text-amber-950 block"}>
-                      {holdSecondsLeft <= 0 ? "Đã hết hạn giữ hàng 30 phút" : "Giữ hàng tồn kho 30 phút"}
+                      {holdSecondsLeft <= 0 ? "Đã hết hạn 30 phút — Đơn đã tự hủy" : "Thời hạn chuyển khoản QR (30 phút)"}
                     </span>
                     <span className={holdSecondsLeft <= 0 ? "text-[11px] text-rose-700" : "text-[11px] text-amber-800"}>
                       {holdSecondsLeft <= 0
-                        ? "Mã QR hết hiệu lực, hệ thống tự nhả hàng kho lạnh"
-                        : "Đã thông báo đơn chờ lên chuông 🔔"}
+                        ? "Hàng giữ & mã ưu đãi (nếu còn hạn) đã được mở khóa lại"
+                        : "Quá 30 phút chưa thanh toán, đơn sẽ tự hủy và hoàn voucher"}
                     </span>
                   </div>
                 </div>
@@ -1586,15 +1516,10 @@ function CartContent() {
                     Xem đơn hàng & Đặt lại đơn mới
                   </button>
                 ) : (
-                  <>
-                    <button
-                      onClick={handleConfirmPayosPaid}
-                      disabled={isProcessingPayment}
-                      className="w-full py-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Sparkles size={15} />
-                      {isProcessingPayment ? "Đang xác thực giao dịch..." : "Kiểm tra thanh toán"}
-                    </button>
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-center text-emerald-800 font-medium">
+                      Hệ thống tự động xác nhận ngay sau khi nhận được chuyển khoản.
+                    </p>
                     <div className="flex gap-2">
                       {payosData.checkoutUrl && (
                         <a
@@ -1610,15 +1535,14 @@ function CartContent() {
                         onClick={() => {
                           setShowPayosModal(false);
                           clearCart();
-                          toast.info(`Đơn #${payosData.orderCode} đã được lưu tại mục Chờ thanh toán (Giữ hàng 30 phút).`);
                           router.push(`/dashboard/customer?tab=orders&order=${payosData.orderCode}`);
                         }}
                         className="flex-1 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold"
                       >
-                        ⏳ Thanh toán sau (Giữ 30p)
+                        Thanh toán sau (còn {formatCountdown(holdSecondsLeft)})
                       </button>
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
             </div>

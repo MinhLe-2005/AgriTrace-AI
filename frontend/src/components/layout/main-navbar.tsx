@@ -1,43 +1,13 @@
 "use client";
 
-import {
-  Award,
-  Bell,
-  BookOpen,
-  CheckCheck,
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  Gift,
-  HelpCircle,
-  KeyRound,
-  Leaf,
-  LogOut,
-  Menu,
-  PhoneCall,
-  QrCode,
-  RotateCcw,
-  Scale,
-  Shield,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Sprout,
-  Tag,
-  Truck,
-  User,
-  Warehouse,
-  X,
-  Zap,
-  Megaphone,
-  Flame,
-} from "lucide-react";
+import { Award, Bell, BookOpen, CheckCheck, ChevronDown, FileText, Gift, HelpCircle, KeyRound, Leaf, LogOut, Menu, PhoneCall, QrCode, Scale, Shield, ShieldCheck, ShoppingBag, Sparkles, Sprout, Tag, Truck, User, Warehouse, X, Flame } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
 
 import { authService } from "@/services/auth.service";
 import { catalogService } from "@/services/catalog.service";
+import { computePaymentRemainingSeconds } from "@/lib/payment-hold";
 import { verificationsService } from "@/services/verifications.service";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
@@ -54,6 +24,7 @@ export function MainNavbar() {
   const [userOpen, setUserOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [myVerification, setMyVerification] = useState<VerificationRequest | null>(null);
+  const [unpaidCount, setUnpaidCount] = useState(0);
 
   // Desktop Hover Mega Dropdowns state
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
@@ -153,6 +124,7 @@ export function MainNavbar() {
     return () => {
       mounted = false;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, user?.email, isSpecialRole, updateUser]);
 
   // Sync live notifications from user orders, vouchers, and verification
@@ -168,6 +140,13 @@ export function MainNavbar() {
           catalogService.getVouchers().catch(() => []),
         ]);
         if (mounted) {
+          const activeUnpaid = (ordersRes || []).filter(
+            (o) =>
+              (o.status || "").toUpperCase() === "PENDING_PAYMENT" &&
+              (o.paymentMethod || "").toUpperCase() === "PAYOS" &&
+              computePaymentRemainingSeconds(o.createdAt) > 0
+          ).length;
+          setUnpaidCount(activeUnpaid);
           syncFromLiveSystem({
             orders: ordersRes || [],
             vouchers: vouchersRes || [],
@@ -966,12 +945,22 @@ export function MainNavbar() {
                     </Link>
                   )}
                   <Link
-                    href="/dashboard/customer?tab=orders"
-                    className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors whitespace-nowrap shrink-0"
-                    title="Xem đơn mua của bạn"
+                    href={unpaidCount > 0 ? "/dashboard/customer?tab=orders" : "/dashboard/customer?tab=orders"}
+                    className={cn(
+                      "hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap shrink-0",
+                      unpaidCount > 0
+                        ? "text-amber-900 bg-amber-50 hover:bg-amber-100 border-amber-300"
+                        : "text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-200"
+                    )}
+                    title={unpaidCount > 0 ? `Bạn có ${unpaidCount} đơn chưa thanh toán` : "Xem đơn mua của bạn"}
                   >
                     <ShoppingBag size={14} strokeWidth={1.75} />
                     <span>Đơn Mua</span>
+                    {unpaidCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-black leading-none">
+                        {unpaidCount}
+                      </span>
+                    )}
                   </Link>
                 </div>
               )}

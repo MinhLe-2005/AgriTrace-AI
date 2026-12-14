@@ -1,5 +1,6 @@
 package com.example.myfullstackapp.dto.distributor;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -28,13 +29,14 @@ public record CreateShipmentRequest(
         @Email @Size(max = 254) String distributorEmail,
         UUID destinationWarehouseId,
         @DecimalMin("0.001") @Digits(integer = 13, fraction = 3) BigDecimal plannedQuantityKg,
-        UUID originWarehouseId
+        UUID originWarehouseId,
+        List<@Valid CreateShipmentItemRequest> items
 ) {
     public CreateShipmentRequest(String shipmentCode, List<String> orderCodes, String driverName,
             String driverPhone, String vehicleNumber, String origin, String destination, String productSummary,
             String lotCode, Double temperatureC, String dispatchTime, String estimatedArrival, String distributorEmail) {
         this(shipmentCode, orderCodes, driverName, driverPhone, vehicleNumber, origin, destination, productSummary,
-                lotCode, temperatureC, dispatchTime, estimatedArrival, distributorEmail, null, null, null);
+                lotCode, temperatureC, dispatchTime, estimatedArrival, distributorEmail, null, null, null, null);
     }
 
     public CreateShipmentRequest(String shipmentCode, List<String> orderCodes, String driverName,
@@ -43,6 +45,15 @@ public record CreateShipmentRequest(
             UUID destinationWarehouseId, BigDecimal plannedQuantityKg) {
         this(shipmentCode, orderCodes, driverName, driverPhone, vehicleNumber, origin, destination, productSummary,
                 lotCode, temperatureC, dispatchTime, estimatedArrival, distributorEmail,
-                destinationWarehouseId, plannedQuantityKg, null);
+                destinationWarehouseId, plannedQuantityKg, null, null);
+    }
+
+    public CreateShipmentRequest(String shipmentCode, List<String> orderCodes, String driverName,
+            String driverPhone, String vehicleNumber, String origin, String destination, String productSummary,
+            String lotCode, Double temperatureC, String dispatchTime, String estimatedArrival, String distributorEmail,
+            UUID destinationWarehouseId, BigDecimal plannedQuantityKg, UUID originWarehouseId) {
+        this(shipmentCode, orderCodes, driverName, driverPhone, vehicleNumber, origin, destination, productSummary,
+                lotCode, temperatureC, dispatchTime, estimatedArrival, distributorEmail,
+                destinationWarehouseId, plannedQuantityKg, originWarehouseId, null);
     }
 }

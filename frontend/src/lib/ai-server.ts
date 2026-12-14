@@ -6,12 +6,8 @@ export function resolveBackendApiBase(): string {
   return "http://localhost:8080/api/v1";
 }
 
-export function resolveGeminiApiKey(userApiKey?: string): string | null {
-  const rawKey =
-    userApiKey?.trim() ||
-    process.env.GEMINI_API_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim() ||
-    "";
+export function resolveGeminiApiKey(): string | null {
+  const rawKey = process.env.GEMINI_API_KEY?.trim() || "";
   if (!rawKey || (!rawKey.startsWith("AIza") && !rawKey.startsWith("AQ."))) {
     return null;
   }
@@ -99,7 +95,14 @@ export async function callGeminiMultimodal(options: {
         continue;
       }
       const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+        ? (data.candidates[0].content.parts as Array<{ text?: string; thought?: boolean }>)
+        : [];
+      const text = parts
+        .filter((p) => !p?.thought && typeof p?.text === "string")
+        .map((p) => p.text)
+        .join("")
+        .trim() || parts[0]?.text || "";
       if (text) {
         return { text, model };
       }

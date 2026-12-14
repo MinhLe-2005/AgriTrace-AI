@@ -1,20 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import {
-  X,
-  Send,
-  Image as ImageIcon,
-  CheckCheck,
-  AlertTriangle,
-  CheckCircle2,
-  XCircle,
-  Sparkles,
-  Headset,
-  ShieldCheck,
-  Store,
-  Flag,
-} from "lucide-react";
+import { X, Image as ImageIcon, Flag } from "lucide-react";
 import { orderChatService, type ChatChannel, type OrderMessage } from "@/services/order-chat.service";
 import type { ApiOrder } from "@/services/catalog.service";
 import { toast } from "@/stores/toast-store";
@@ -163,6 +150,7 @@ export function OrderChatDrawer({
           .catch(() => {});
       }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, orderCode, activeChannel]);
 
   useEffect(() => {

@@ -7,6 +7,8 @@ import org.hibernate.annotations.UpdateTimestamp;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -78,6 +80,14 @@ public class Shipment {
     private Instant dispatchTime;
     private Instant estimatedArrival;
     private Instant actualArrival;
+
+    /**
+     * Source of truth for shipment contents.  orderCodes is retained only for
+     * older clients that have not moved to ShipmentItem yet.
+     */
+    @OneToMany(mappedBy = "shipment", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<ShipmentItem> items = new ArrayList<>();
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)

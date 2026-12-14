@@ -3,18 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import {
-  Package,
-  Search,
-  Truck,
-  ShieldCheck,
-  CheckCircle2,
-  Clock,
-  ArrowRight,
-  ShoppingBag,
-  ExternalLink,
-  ChevronRight,
-} from "lucide-react";
+import { Package, Search, Truck, ShieldCheck } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
 import { DeliveryProofCard } from "@/components/common/DeliveryProofCard";
 import { catalogService, type ApiOrder, type OrderJourney } from "@/services/catalog.service";
@@ -43,6 +32,7 @@ function OrdersLookupContent() {
     if (initialCode) {
       handleLookup(initialCode);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCode]);
 
   async function handleLookup(codeToSearch?: string) {

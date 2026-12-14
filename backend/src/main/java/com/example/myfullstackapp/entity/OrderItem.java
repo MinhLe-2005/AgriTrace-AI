@@ -53,4 +53,13 @@ public class OrderItem {
 
     @Column(name = "lot_codes", length = 500)
     private String lotCodes;
+
+    /**
+     * Per-line fulfilment state.  Do not derive this from Order.status: an
+     * order can contain lines carried by different shipments.
+     */
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    @Column(name = "fulfillment_status", nullable = false, length = 32)
+    private OrderItemFulfillmentStatus fulfillmentStatus = OrderItemFulfillmentStatus.PENDING_WAREHOUSE;
 }

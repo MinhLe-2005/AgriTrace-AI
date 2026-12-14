@@ -9,6 +9,7 @@ import {
   CalendarRange,
   ClipboardList,
   Crown,
+  Database,
   ChevronRight,
   Gift,
   History,
@@ -111,6 +112,7 @@ const adminNavigation: NavItem[] = [
   { href: "/dashboard/admin?tab=events", label: "Quản Lý Sự Kiện & Mùa Vụ", icon: CalendarRange, group: "Marketing & Nội dung" },
   { href: "/dashboard/admin?tab=vouchers", label: "Quản Lý Voucher & Ưu Đãi", icon: Ticket, group: "Marketing & Nội dung" },
   { href: "/dashboard/admin?tab=blog", label: "Quản Trị Blog & Cẩm Nang", icon: BookOpen, group: "Marketing & Nội dung" },
+  { href: "/dashboard/admin/knowledge", label: "Kho Tri Thức AI (RAG)", icon: Database, group: "Hệ thống" },
   { href: "/dashboard/users", label: "Quản Lý Người Dùng", icon: Users, group: "Hệ thống" },
 ];
 
