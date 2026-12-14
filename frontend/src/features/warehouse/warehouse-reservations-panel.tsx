@@ -876,12 +876,12 @@ export function WarehouseReservationsPanel({
                                   size="sm"
                                   className="h-8 whitespace-nowrap bg-amber-600 px-3 text-xs text-white hover:bg-amber-700"
                                   disabled={busy || !warehouseActive}
-                                  title="Mở bảng xem trước lô & kệ lấy hàng trước khi giữ hàng"
+                                  title="Mở bảng số lượng & lô lấy hàng để cung cấp cho đơn"
                                   onClick={() =>
                                     onOpenReserveModal(g.orderCode || String(g.orderId))
                                   }
                                 >
-                                  Xem lô &amp; Chuẩn bị
+                                  Cung cấp hàng
                                 </Button>
                                 {onRejectOpenOrder && (
                                   <Button

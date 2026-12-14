@@ -208,7 +208,7 @@ interface ShipmentPreview {
   productSummary?: string | null;
 }
 
-type QueueTab = "orders" | "inbound" | "pickup" | "defects";
+type QueueTab = "orders" | "inbound" | "defects";
 
 function stockAvailabilityBadge(avail?: string | null) {
   if (avail === "FULL") {
@@ -360,7 +360,7 @@ export function WarehouseOpsQueue({
   alerts,
   incomingLots = [],
   defectReports = [],
-  pickupShipments = [],
+  pickupShipments: _pickupShipments = [],
   pendingOrders = [],
   warehouseNamesById,
   accessibleWarehouses = [],
@@ -502,14 +502,6 @@ export function WarehouseOpsQueue({
         tone: "bg-amber-100 text-amber-900",
       });
     }
-    if (pickupShipments.length > 0) {
-      list.push({
-        key: "pickup",
-        label: "Chuyến sắp lấy",
-        count: pickupShipments.length,
-        tone: "bg-sky-100 text-sky-900",
-      });
-    }
     if (defectReports.length > 0) {
       const disputedCount = defectReports.filter((d) => d.defectAckStatus === "DISPUTED").length;
       list.push({
@@ -520,7 +512,7 @@ export function WarehouseOpsQueue({
       });
     }
     return list;
-  }, [incomingLots.length, pendingOrders.length, pickupShipments.length, defectReports]);
+  }, [incomingLots.length, pendingOrders.length, defectReports]);
 
   const activeQueueTab: QueueTab | null = useMemo(() => {
     if (availableTabs.length === 0) return null;
@@ -888,157 +880,6 @@ export function WarehouseOpsQueue({
                         )}
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {activeQueueTab === "pickup" && pickupShipments.length > 0 && (
-        <div className="overflow-hidden rounded-2xl border border-sky-200/90 bg-white shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-100 bg-sky-50/50 px-4 py-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-sky-950">
-              <Truck size={15} className="text-sky-700" />
-              <span>Chuyến xe vận chuyển sắp lấy hàng ({pickupShipments.length})</span>
-            </div>
-            <Link
-              href="/dashboard/distributor/messages"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-800 hover:underline"
-            >
-              <MessageCircle size={12} />
-              Hộp thư điều phối
-            </Link>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-xs">
-              <thead>
-                <tr className="border-b border-[#EFECE4] bg-[#FBF9F5] text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
-                  <th className="px-3 py-2.5">Mã chuyến</th>
-                  <th className="px-3 py-2.5">Tài xế &amp; Xe</th>
-                  <th className="px-3 py-2.5">Đơn hàng &amp; Điểm giao</th>
-                  <th className="px-3 py-2.5">Nhiệt độ</th>
-                  <th className="px-3 py-2.5">Trạng thái</th>
-                  <th className="px-3 py-2.5 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EFECE4]">
-                {pickupShipments.slice(0, 8).map((s) => {
-                  const firstOrderCode = (s.orderCodes || "")
-                    .split(/[,;\s]+/)
-                    .map((c) => c.replace(/^#/, "").trim())
-                    .find(Boolean);
-                  const matchedOrder = firstOrderCode
-                    ? pendingOrders.find(
-                        (o) => o.orderCode.toUpperCase() === firstOrderCode.toUpperCase()
-                      )
-                    : undefined;
-                  const matchedRes = firstOrderCode
-                    ? reservations.find(
-                        (r) =>
-                          (r.status === "ACTIVE" || r.status === "PARTIALLY_CONSUMED") &&
-                          r.orderCode?.toUpperCase() === firstOrderCode.toUpperCase()
-                      )
-                    : undefined;
-                  const readyToLoad =
-                    !s.handedOver &&
-                    (!!matchedOrder?.packingDocumentId ||
-                      matchedOrder?.preparationStatus === "DISPATCHED" ||
-                      matchedOrder?.preparationStatus === "PARTIALLY_DISPATCHED" ||
-                      !!matchedRes);
-                  return (
-                  <tr key={s.id} className="hover:bg-[#FBF9F5]">
-                    <td className="px-3 py-3 align-top">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setShipmentPreview({
-                            shipmentCode: s.shipmentCode,
-                            direction: "OUTBOUND",
-                            statusLabel: s.handedOver
-                              ? "Đã bàn giao"
-                              : readyToLoad
-                                ? "Sẵn sàng lên xe"
-                                : "Chờ kho đóng hàng",
-                            driverName: s.driverName,
-                            driverPhone: s.driverPhone,
-                            vehicleNumber: s.vehicleNumber,
-                            temperatureC: s.temperatureC,
-                            origin: s.origin,
-                            destination: s.destination,
-                            orderCodes: s.orderCodes,
-                            productSummary: s.productSummary,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 whitespace-nowrap font-mono font-bold text-amber-800 hover:underline"
-                      >
-                        <Truck size={11} />
-                        {s.shipmentCode}
-                      </button>
-                      <p className="mt-0.5 text-[10px] text-[#576B60]">{s.productSummary}</p>
-                    </td>
-                    <td className="px-3 py-3 align-top">
-                      <p className="font-semibold text-[#16261E]">{s.driverName}</p>
-                      <p className="mt-0.5 font-mono text-[11px] text-[#576B60]">
-                        {s.vehicleNumber}
-                        {s.driverPhone ? ` · ${s.driverPhone}` : ""}
-                      </p>
-                    </td>
-                    <td className="px-3 py-3 align-top">
-                      {s.orderCodes && (
-                        <p className="font-mono text-[11px] font-semibold text-amber-800">
-                          {s.orderCodes}
-                        </p>
-                      )}
-                      <p className="mt-0.5 max-w-[230px] truncate text-[11px] text-[#576B60]">
-                        Đích: {s.destination}
-                      </p>
-                    </td>
-                    <td className="px-3 py-3 align-top">
-                      {s.temperatureC != null ? (
-                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800">
-                          <Thermometer size={11} />
-                          {s.temperatureC}°C
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-[#576B60]">—</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 align-top">
-                      <span
-                        className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          s.handedOver
-                            ? "bg-emerald-100 text-[#166534]"
-                            : readyToLoad
-                              ? "bg-sky-100 text-sky-900"
-                              : "bg-amber-100 text-amber-900"
-                        }`}
-                      >
-                        {s.handedOver
-                          ? "Đã bàn giao"
-                          : readyToLoad
-                            ? "Sẵn sàng lên xe"
-                            : "Chờ kho đóng hàng"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-right align-top">
-                      {!s.handedOver ? (
-                        <Button
-                          size="sm"
-                          variant={readyToLoad ? "primary" : "secondary"}
-                          className="h-7 whitespace-nowrap px-2.5 text-[11px]"
-                          onClick={() => onJumpOrders(firstOrderCode, s.shipmentCode)}
-                        >
-                          {readyToLoad ? "Xác nhận lên xe" : "Chuẩn bị & Đóng hàng"}
-                        </Button>
-                      ) : (
-                        <span className="whitespace-nowrap text-[11px] font-medium text-[#166534]">
-                          Hoàn tất
-                        </span>
-                      )}
-                    </td>
-                  </tr>
                   );
                 })}
               </tbody>
