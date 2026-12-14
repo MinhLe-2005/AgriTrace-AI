@@ -1372,6 +1372,24 @@ export function WarehouseOpsQueue({
                               !order.hasReservationInThisWarehouse &&
                               !order.packingDocumentId ? (
                               (() => {
+                                const handledByThisWarehouse =
+                                  !!warehouseName &&
+                                  !!order.preparationWarehouses &&
+                                  order.preparationWarehouses
+                                    .split(",")
+                                    .some(
+                                      (n) =>
+                                        n.trim().toLowerCase() ===
+                                        warehouseName.trim().toLowerCase()
+                                    );
+                                if (handledByThisWarehouse) {
+                                  return (
+                                    <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold text-[#166534]">
+                                      <CheckCircle2 size={13} />
+                                      Đã bàn giao
+                                    </span>
+                                  );
+                                }
                                 const assignedWh = findAccessibleWarehouseByNames(
                                   order.preparationWarehouses
                                 );
