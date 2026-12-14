@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Crown,
@@ -62,9 +64,17 @@ export function ShopeeVoucherPicker({
   customError = null,
 }: ShopeeVoucherPickerProps) {
   const [codeInput, setCodeInput] = useState("");
-  const [activeTab, setActiveTab] = useState<"all" | "discount" | "freeship">("all");
-  const [showAllRows, setShowAllRows] = useState(false);
+  const [openModalCategory, setOpenModalCategory] = useState<VoucherCategory | null>(null);
   const [showUnavailableUsed, setShowUnavailableUsed] = useState(false);
+
+  useEffect(() => {
+    if (!openModalCategory) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenModalCategory(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openModalCategory]);
 
   const evaluatedList = useMemo(() => {
     const ctx = {
@@ -88,32 +98,41 @@ export function ShopeeVoucherPicker({
     };
   }, [evaluatedList]);
 
-  const activeRows = useMemo(
+  const modalActiveRows = useMemo(
     () =>
-      evaluatedList.filter((ev) => {
-        if (ev.status === "ALREADY_USED" || ev.status === "EXPIRED") return false;
-        if (activeTab !== "all" && ev.category !== activeTab) return false;
-        return true;
-      }),
-    [evaluatedList, activeTab]
+      openModalCategory
+        ? evaluatedList.filter(
+            (ev) =>
+              ev.category === openModalCategory &&
+              ev.status !== "ALREADY_USED" &&
+              ev.status !== "EXPIRED"
+          )
+        : [],
+    [evaluatedList, openModalCategory]
   );
 
-  const usedOrExpiredRows = useMemo(
+  const modalUsedOrExpiredRows = useMemo(
     () =>
-      evaluatedList.filter((ev) => {
-        if (ev.status !== "ALREADY_USED" && ev.status !== "EXPIRED") return false;
-        if (activeTab !== "all" && ev.category !== activeTab) return false;
-        return true;
-      }),
-    [evaluatedList, activeTab]
+      openModalCategory
+        ? evaluatedList.filter(
+            (ev) =>
+              ev.category === openModalCategory &&
+              (ev.status === "ALREADY_USED" || ev.status === "EXPIRED")
+          )
+        : [],
+    [evaluatedList, openModalCategory]
   );
 
-  const eligibleCounts = useMemo(() => {
+  const countsByCategory = useMemo(() => {
     const valid = evaluatedList.filter((e) => e.eligible);
+    const activeAll = evaluatedList.filter(
+      (e) => e.status !== "ALREADY_USED" && e.status !== "EXPIRED"
+    );
     return {
-      all: valid.length,
-      discount: valid.filter((e) => e.category === "discount").length,
-      freeship: valid.filter((e) => e.category === "freeship").length,
+      discountEligible: valid.filter((e) => e.category === "discount").length,
+      freeshipEligible: valid.filter((e) => e.category === "freeship").length,
+      discountTotal: activeAll.filter((e) => e.category === "discount").length,
+      freeshipTotal: activeAll.filter((e) => e.category === "freeship").length,
     };
   }, [evaluatedList]);
 
@@ -132,9 +151,6 @@ export function ShopeeVoucherPicker({
         : null,
     [evaluatedList, selectedFreeshipCode]
   );
-
-  const visibleRows = showAllRows ? activeRows : activeRows.slice(0, 4);
-  const hiddenCount = Math.max(0, activeRows.length - 4);
 
   async function handleSubmitCode(e?: React.FormEvent) {
     if (e) e.preventDefault();
@@ -168,6 +184,7 @@ export function ShopeeVoucherPicker({
         onClick={() => {
           if (ev.eligible && !isApplyingCode) {
             onSelectVoucher(ev);
+            setOpenModalCategory(null);
           }
         }}
         className={cn(
@@ -249,7 +266,10 @@ export function ShopeeVoucherPicker({
               disabled={!ev.eligible || isApplyingCode}
               onClick={(e) => {
                 e.stopPropagation();
-                if (ev.eligible) onSelectVoucher(ev);
+                if (ev.eligible) {
+                  onSelectVoucher(ev);
+                  setOpenModalCategory(null);
+                }
               }}
               className={cn(
                 "shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1",
@@ -329,175 +349,310 @@ export function ShopeeVoucherPicker({
     );
   }
 
+  const modalContent =
+    openModalCategory && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            onClick={() => setOpenModalCategory(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                openModalCategory === "freeship"
+                  ? "Chọn Mã Freeship"
+                  : "Chọn AgriTrace Voucher giảm giá"
+              }
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-2xl"
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={cn(
+                      "flex size-9 items-center justify-center rounded-xl",
+                      openModalCategory === "freeship"
+                        ? "bg-teal-50 text-teal-700"
+                        : "bg-orange-50 text-orange-600"
+                    )}
+                  >
+                    {openModalCategory === "freeship" ? (
+                      <Truck size={18} />
+                    ) : (
+                      <Ticket size={18} />
+                    )}
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-gray-900">
+                      {openModalCategory === "freeship"
+                        ? "Chọn Mã Vận Chuyển (Freeship)"
+                        : "Chọn AgriTrace Voucher (Giảm Giá)"}
+                    </h3>
+                    <p className="text-[11px] text-gray-500">
+                      {openModalCategory === "freeship"
+                        ? "Áp dụng tối đa 1 mã Freeship cho phí giao xe lạnh"
+                        : "Áp dụng tối đa 1 mã giảm giá cho tổng tiền nông sản"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Đóng hộp chọn mã"
+                  onClick={() => setOpenModalCategory(null)}
+                  className="rounded-xl p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Manual Input Inside Modal */}
+              <div className="border-b border-gray-100 bg-gray-50/70 px-5 py-3 space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={codeInput}
+                    onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleSubmitCode();
+                      }
+                    }}
+                    placeholder={
+                      openModalCategory === "freeship"
+                        ? "Nhập mã Freeship (VD: FREESHIP, FREESHIP25)..."
+                        : "Nhập mã giảm giá (VD: AGRI30, VIPGOLD)..."
+                    }
+                    className="flex-1 h-10 px-3.5 text-xs rounded-xl border border-gray-300 bg-white uppercase font-bold text-gray-900 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSubmitCode()}
+                    disabled={isApplyingCode || !codeInput.trim()}
+                    className="px-4 h-10 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all disabled:opacity-50 shrink-0 flex items-center gap-1 cursor-pointer"
+                  >
+                    {isApplyingCode ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      "Áp dụng"
+                    )}
+                  </button>
+                </div>
+                {customError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+                    <AlertCircle size={14} className="shrink-0 text-rose-600" />
+                    <span>{customError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Scrollable Ticket List */}
+              <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5 bg-gray-50/40">
+                {modalActiveRows.length === 0 ? (
+                  <div className="p-6 rounded-2xl bg-white border border-gray-200 text-center text-xs text-gray-500">
+                    Chưa có mã ưu đãi khả dụng trong nhóm này.
+                  </div>
+                ) : (
+                  modalActiveRows.map((ev) => renderTicketCard(ev))
+                )}
+
+                {modalUsedOrExpiredRows.length > 0 && (
+                  <div className="pt-2 border-t border-gray-200/80">
+                    <button
+                      type="button"
+                      onClick={() => setShowUnavailableUsed((prev) => !prev)}
+                      className="text-[11px] font-semibold text-gray-500 hover:text-gray-800 flex items-center gap-1 cursor-pointer"
+                    >
+                      {showUnavailableUsed ? (
+                        <ChevronUp size={13} />
+                      ) : (
+                        <ChevronDown size={13} />
+                      )}
+                      <span>
+                        Mã đã sử dụng / hết hạn ({modalUsedOrExpiredRows.length})
+                      </span>
+                    </button>
+                    {showUnavailableUsed && (
+                      <div className="mt-2 space-y-2">
+                        {modalUsedOrExpiredRows.map((ev) =>
+                          renderTicketCard(ev, true)
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div className="flex items-center justify-between border-t border-gray-100 bg-white px-5 py-3">
+                <span className="text-[11px] text-gray-500">
+                  Bấm vào mã đủ điều kiện để áp dụng ngay cho đơn hàng
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpenModalCategory(null)}
+                  className="rounded-xl bg-gray-900 px-4 py-2 text-xs font-bold text-white hover:bg-gray-800 cursor-pointer"
+                >
+                  Xong
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
-    <div className="space-y-3 p-3.5 sm:p-4 rounded-2xl bg-gray-50/90 border border-gray-200">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900">
-          <Tag size={14} className="text-orange-600" />
-          <span>AgriTrace Voucher</span>
-          <span className="text-[11px] font-normal text-gray-500">
-            (Chọn tối đa 1 Mã giảm giá + 1 Mã Freeship)
-          </span>
+    <>
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900">
+            <Tag size={14} className="text-orange-600" />
+            <span>AgriTrace Voucher</span>
+            <span className="text-[11px] font-normal text-gray-500">
+              (Dùng riêng 1 Mã Freeship + 1 Mã giảm giá)
+            </span>
+          </div>
         </div>
-        {eligibleCounts.all > 0 && (
-          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-            {eligibleCounts.all} mã dùng được ngay
-          </span>
-        )}
-      </div>
 
-      {/* Selected Slot Pills (Shopee Dual Slot Summary) */}
-      {(selectedDiscountCode || selectedFreeshipCode) && (
-        <div className="flex flex-wrap gap-2">
-          {selectedDiscountCode && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900">
-              <CheckCircle2 size={14} className="text-emerald-700 shrink-0" />
-              <span>
-                Giảm giá <strong>{selectedDiscountCode}</strong>
-                {selectedDiscountEval
-                  ? ` (-${selectedDiscountEval.estimatedDiscount.toLocaleString("vi-VN")}đ)`
-                  : ""}
-              </span>
-              <button
-                type="button"
-                onClick={() => onRemoveCategory("discount")}
-                className="text-gray-500 hover:text-rose-600 cursor-pointer"
-                title="Bỏ mã giảm giá"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          )}
-          {selectedFreeshipCode && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-300 text-xs text-teal-900">
-              <Truck size={14} className="text-teal-700 shrink-0" />
-              <span>
-                Freeship <strong>{selectedFreeshipCode}</strong>
-                {selectedFreeshipEval
-                  ? ` (-${selectedFreeshipEval.estimatedDiscount.toLocaleString("vi-VN")}đ)`
-                  : ""}
-              </span>
-              <button
-                type="button"
-                onClick={() => onRemoveCategory("freeship")}
-                className="text-gray-500 hover:text-rose-600 cursor-pointer"
-                title="Bỏ mã freeship"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Manual Voucher Code Input (avoid nested <form> compatibility — Enter handled cleanly) */}
-      <div className="flex gap-2">
-        <input
-          type="text"
-          value={codeInput}
-          onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              handleSubmitCode();
-            }
+        {/* Row 1: Dedicated Freeship Slot (Shopee Style) */}
+        <div
+          onClick={() => {
+            setShowUnavailableUsed(false);
+            setOpenModalCategory("freeship");
           }}
-          placeholder="Nhập mã ưu đãi (VD: AGRI30, FREESHIP, VIPGOLD)..."
-          className="flex-1 h-9 px-3 text-xs rounded-xl border border-gray-300 bg-white uppercase font-bold text-gray-900 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-500 outline-none"
-        />
-        <button
-          type="button"
-          onClick={() => handleSubmitCode()}
-          disabled={isApplyingCode || !codeInput.trim()}
-          className="px-4 h-9 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition-all disabled:opacity-50 shrink-0 flex items-center gap-1 cursor-pointer"
-        >
-          {isApplyingCode ? <Loader2 size={13} className="animate-spin" /> : "Áp dụng"}
-        </button>
-      </div>
-
-      {customError && (
-        <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
-          <AlertCircle size={14} className="shrink-0 text-rose-600" />
-          <span>{customError}</span>
-        </div>
-      )}
-
-      {/* Shopee Category Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-        {(
-          [
-            { key: "all", label: `Tất cả (${evaluatedList.filter((e) => e.status !== "ALREADY_USED" && e.status !== "EXPIRED").length})` },
-            { key: "discount", label: `Giảm giá (${evaluatedList.filter((e) => e.category === "discount" && e.status !== "ALREADY_USED" && e.status !== "EXPIRED").length})` },
-            { key: "freeship", label: `Freeship (${evaluatedList.filter((e) => e.category === "freeship" && e.status !== "ALREADY_USED" && e.status !== "EXPIRED").length})` },
-          ] as const
-        ).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveTab(tab.key)}
-            className={cn(
-              "px-2.5 py-1 rounded-lg font-semibold transition-all whitespace-nowrap cursor-pointer",
-              activeTab === tab.key
-                ? "bg-gray-900 text-white"
-                : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-100"
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Voucher Ticket Cards */}
-      {visibleRows.length === 0 ? (
-        <div className="p-4 rounded-xl bg-white border border-gray-200 text-center text-xs text-gray-500">
-          Chưa có mã ưu đãi khả dụng trong nhóm này.
-        </div>
-      ) : (
-        <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
-          {visibleRows.map((ev) => renderTicketCard(ev))}
-        </div>
-      )}
-
-      {/* Expand / Collapse More Active Vouchers */}
-      {hiddenCount > 0 && (
-        <button
-          type="button"
-          onClick={() => setShowAllRows((prev) => !prev)}
-          className="w-full py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-[11px] font-semibold text-gray-700 flex items-center justify-center gap-1 cursor-pointer transition-colors"
-        >
-          {showAllRows ? (
-            <>
-              <ChevronUp size={13} />
-              <span>Thu gọn bớt</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown size={13} />
-              <span>Xem thêm {hiddenCount} mã ưu đãi khác (kèm điều kiện)</span>
-            </>
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-2xl border p-3.5 transition-all cursor-pointer",
+            selectedFreeshipCode
+              ? "border-teal-300 bg-teal-50/70"
+              : "border-gray-200 bg-gray-50/80 hover:border-teal-400 hover:bg-teal-50/30"
           )}
-        </button>
-      )}
-
-      {/* Collapsible Used / Expired Section */}
-      {usedOrExpiredRows.length > 0 && (
-        <div className="pt-1 border-t border-gray-200/80">
-          <button
-            type="button"
-            onClick={() => setShowUnavailableUsed((prev) => !prev)}
-            className="text-[11px] font-semibold text-gray-500 hover:text-gray-800 flex items-center gap-1 cursor-pointer"
-          >
-            {showUnavailableUsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            <span>Mã đã sử dụng / hết hạn ({usedOrExpiredRows.length})</span>
-          </button>
-          {showUnavailableUsed && (
-            <div className="mt-2 space-y-2 max-h-48 overflow-y-auto pr-0.5">
-              {usedOrExpiredRows.map((ev) => renderTicketCard(ev, true))}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-800">
+              <Truck size={17} />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-gray-900">
+                  Mã Vận Chuyển (Freeship)
+                </span>
+                {selectedFreeshipCode ? (
+                  <span className="rounded-md bg-teal-700 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                    {selectedFreeshipCode}
+                  </span>
+                ) : countsByCategory.freeshipEligible > 0 ? (
+                  <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                    {countsByCategory.freeshipEligible} mã dùng được
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-gray-200/80 px-2 py-0.5 text-[10px] font-medium text-gray-600">
+                    {countsByCategory.freeshipTotal} mã Freeship
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] text-gray-600 truncate">
+                {selectedFreeshipCode
+                  ? `Miễn phí vận chuyển (-${(selectedFreeshipEval?.estimatedDiscount ?? shippingFee).toLocaleString("vi-VN")}đ)`
+                  : countsByCategory.freeshipEligible > 0
+                  ? "Bấm để chọn mã miễn phí vận chuyển xe lạnh"
+                  : "Xem điều kiện để áp dụng mã miễn phí vận chuyển"}
+              </p>
             </div>
-          )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectedFreeshipCode && (
+              <button
+                type="button"
+                aria-label="Bỏ mã freeship"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveCategory("freeship");
+                }}
+                className="rounded-lg p-1 text-gray-400 hover:bg-white hover:text-rose-600 cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-teal-800">
+              {selectedFreeshipCode ? "Đổi mã" : "Chọn mã"}
+              <ChevronRight size={14} />
+            </span>
+          </div>
         </div>
-      )}
-    </div>
+
+        {/* Row 2: Dedicated Order Discount Voucher Slot (Shopee Style) */}
+        <div
+          onClick={() => {
+            setShowUnavailableUsed(false);
+            setOpenModalCategory("discount");
+          }}
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-2xl border p-3.5 transition-all cursor-pointer",
+            selectedDiscountCode
+              ? "border-orange-300 bg-orange-50/70"
+              : "border-gray-200 bg-gray-50/80 hover:border-orange-400 hover:bg-orange-50/30"
+          )}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-700">
+              <Ticket size={17} />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-gray-900">
+                  Voucher Giảm Giá Đơn Hàng
+                </span>
+                {selectedDiscountCode ? (
+                  <span className="rounded-md bg-orange-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                    {selectedDiscountCode}
+                  </span>
+                ) : countsByCategory.discountEligible > 0 ? (
+                  <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold text-orange-800">
+                    {countsByCategory.discountEligible} mã dùng được
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-gray-200/80 px-2 py-0.5 text-[10px] font-medium text-gray-600">
+                    {countsByCategory.discountTotal} mã giảm giá
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] text-gray-600 truncate">
+                {selectedDiscountCode
+                  ? `Đang giảm ${selectedDiscountEval ? `-${selectedDiscountEval.estimatedDiscount.toLocaleString("vi-VN")}đ` : "trực tiếp"} cho đơn hàng`
+                  : countsByCategory.discountEligible > 0
+                  ? "Bấm để chọn mã giảm tiền nông sản"
+                  : "Xem điều kiện hoặc nhập mã giảm giá"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectedDiscountCode && (
+              <button
+                type="button"
+                aria-label="Bỏ mã giảm giá"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveCategory("discount");
+                }}
+                className="rounded-lg p-1 text-gray-400 hover:bg-white hover:text-rose-600 cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-orange-700">
+              {selectedDiscountCode ? "Đổi mã" : "Chọn mã"}
+              <ChevronRight size={14} />
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {modalContent}
+    </>
   );
 }

@@ -812,57 +812,29 @@ function CartContent() {
                   Tóm Tắt Đơn Hàng
                 </h2>
 
-                {/* Shopee-style Voucher Picker Widget */}
-                <ShopeeVoucherPicker
-                  vouchers={apiVouchers}
-                  subtotal={subtotal}
-                  shippingFee={baseShippingFee}
-                  items={items.map((it) => ({ cert: it.cert, subtotal: it.price * it.qty }))}
-                  userTier={userTier}
-                  firstOrderEligible={firstOrderEligible}
-                  usedCodes={usedVoucherCodes}
-                  selectedDiscountCode={selectedDiscountVoucher?.code ?? null}
-                  selectedFreeshipCode={selectedFreeshipVoucher?.code ?? null}
-                  onSelectVoucher={handleSelectPickerVoucher}
-                  onRemoveCategory={handleRemoveVoucherCategory}
-                  onApplyCustomCode={applyVoucherCode}
-                  isApplyingCode={isValidatingVoucher}
-                  customError={voucherError}
-                />
-
-                {/* Calculation lines */}
-                <div className="pt-3 border-t border-gray-100 space-y-2 text-xs">
+                {/* Calculation lines (Step 1 shows money only; vouchers are picked at checkout) */}
+                <div className="space-y-2.5 text-xs">
                   <div className="flex items-center justify-between text-gray-600">
-                    <span>Tạm tính tiền hàng:</span>
+                    <span>Tạm tính tiền hàng ({items.length} món):</span>
                     <span className="font-semibold text-gray-900">{subtotal.toLocaleString("vi-VN")} đ</span>
                   </div>
 
                   <div className="flex items-center justify-between text-gray-600">
-                    <span>Phí giao xe lạnh:</span>
+                    <span>Phí giao xe lạnh (ước tính):</span>
                     <span className="font-semibold text-gray-900">
-                      {isFreeship || items.length === 0 ? (
-                        <span className="text-emerald-700 font-bold">Miễn phí (Freeship)</span>
-                      ) : (
-                        "25.000 đ"
-                      )}
+                      {items.length === 0 ? "0 đ" : "25.000 đ"}
                     </span>
                   </div>
-
-                  {selectedVoucher && (
-                    <div className="flex items-center justify-between text-emerald-700">
-                      <span>
-                        Voucher ({[selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code].filter(Boolean).join(" + ")}):
-                      </span>
-                      <span className="font-bold">-{voucherDiscount.toLocaleString("vi-VN")} đ</span>
-                    </div>
-                  )}
 
                   <div className="pt-3 border-t border-gray-200 flex items-baseline justify-between text-base">
-                    <span className="font-bold text-gray-900">Tổng thanh toán:</span>
+                    <span className="font-bold text-gray-900">Tổng tạm tính:</span>
                     <span className="text-xl font-black text-emerald-800">
-                      {total.toLocaleString("vi-VN")} đ
+                      {(items.length === 0 ? 0 : subtotal + baseShippingFee).toLocaleString("vi-VN")} đ
                     </span>
                   </div>
+                  <p className="text-[11px] text-gray-500">
+                    Chọn riêng Mã Freeship và Voucher giảm giá ngay ở bước Đặt hàng tiếp theo.
+                  </p>
                 </div>
 
                 {/* Points Earned Info */}
@@ -903,11 +875,102 @@ function CartContent() {
               <div className="border-b border-gray-100 pb-4">
                 <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                   <MapPin size={20} className="text-emerald-700" />
-                  <span>Bước 2: Địa Chỉ Nhận Hàng & Thời Gian Giao Dự Kiến</span>
+                  <span>Bước 2: Đặt Hàng, Áp Voucher &amp; Địa Chỉ Giao Hàng</span>
                 </h2>
                 <p className="text-xs text-gray-500 mt-1">
-                  Đội xe thùng lạnh AgriTrace vận chuyển theo tuyến lộ trình tối ưu để giữ độ tươi nguyên bản của nông sản.
+                  Kiểm tra lại các món đã chọn, áp dụng riêng Mã Freeship &amp; Voucher giảm giá rồi xác nhận địa chỉ giao xe lạnh.
                 </p>
+              </div>
+
+              {/* Cart Items Summary + Shopee Separate Voucher Pickers + Totals (mirrors QuickBuyModal for multi-item orders) */}
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-gray-200/80 bg-gray-50/70 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-gray-900 flex items-center gap-1.5">
+                      <ShoppingBag size={14} className="text-emerald-700" />
+                      Nông sản đặt mua ({items.length} món)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(1)}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      Sửa giỏ hàng →
+                    </button>
+                  </div>
+                  <div className="divide-y divide-gray-200/70 max-h-52 overflow-y-auto pr-1">
+                    {items.map((item) => (
+                      <div key={item.id} className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={item.image || "/images/products/cai-kale.jpg"}
+                            alt={item.name}
+                            className="w-11 h-11 rounded-xl object-cover border border-gray-200 bg-white shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-gray-900 truncate">{item.name}</p>
+                            <p className="text-[11px] text-gray-500 truncate">
+                              {item.qty} × {item.price.toLocaleString("vi-VN")} đ / {item.unit || "Phần"}
+                              {item.cert ? ` · ${item.cert}` : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-bold text-emerald-800 shrink-0">
+                          {(item.price * item.qty).toLocaleString("vi-VN")} đ
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <ShopeeVoucherPicker
+                  vouchers={apiVouchers}
+                  subtotal={subtotal}
+                  shippingFee={baseShippingFee}
+                  items={items.map((it) => ({ cert: it.cert, subtotal: it.price * it.qty }))}
+                  userTier={userTier}
+                  firstOrderEligible={firstOrderEligible}
+                  usedCodes={usedVoucherCodes}
+                  selectedDiscountCode={selectedDiscountVoucher?.code ?? null}
+                  selectedFreeshipCode={selectedFreeshipVoucher?.code ?? null}
+                  onSelectVoucher={handleSelectPickerVoucher}
+                  onRemoveCategory={handleRemoveVoucherCategory}
+                  onApplyCustomCode={applyVoucherCode}
+                  isApplyingCode={isValidatingVoucher}
+                  customError={voucherError}
+                />
+
+                <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-2 text-xs">
+                  <div className="flex justify-between text-gray-600">
+                    <span>Tiền hàng ({items.length} món):</span>
+                    <span className="font-semibold text-gray-900">{subtotal.toLocaleString("vi-VN")} đ</span>
+                  </div>
+                  <div className="flex justify-between text-gray-600">
+                    <span>Phí giao hàng xe lạnh 24H:</span>
+                    <span>
+                      {isFreeship ? (
+                        <strong className="text-emerald-700">
+                          <span className="line-through text-gray-400 font-normal mr-1.5">25.000 đ</span>
+                          Miễn phí ({selectedFreeshipVoucher?.code})
+                        </strong>
+                      ) : (
+                        <span className="font-semibold text-gray-900">25.000 đ</span>
+                      )}
+                    </span>
+                  </div>
+                  {selectedDiscountVoucher && (
+                    <div className="flex justify-between text-orange-700 font-bold">
+                      <span>Voucher giảm giá ({selectedDiscountVoucher.code}):</span>
+                      <span>-{selectedDiscountVoucher.discount.toLocaleString("vi-VN")} đ</span>
+                    </div>
+                  )}
+                  <div className="pt-2 border-t border-gray-200 flex justify-between items-baseline text-sm font-extrabold text-gray-900">
+                    <span>Tổng tạm tính:</span>
+                    <span className="text-base text-emerald-800 font-black">
+                      {total.toLocaleString("vi-VN")} đ
+                    </span>
+                  </div>
+                </div>
               </div>
 
               {/* Delivery Details Form */}
@@ -1258,6 +1321,26 @@ function CartContent() {
                 </div>
               </div>
 
+              {/* Shopee-style Separate Freeship + Discount Voucher Pickers at Checkout */}
+              <div className="pt-1">
+                <ShopeeVoucherPicker
+                  vouchers={apiVouchers}
+                  subtotal={subtotal}
+                  shippingFee={baseShippingFee}
+                  items={items.map((it) => ({ cert: it.cert, subtotal: it.price * it.qty }))}
+                  userTier={userTier}
+                  firstOrderEligible={firstOrderEligible}
+                  usedCodes={usedVoucherCodes}
+                  selectedDiscountCode={selectedDiscountVoucher?.code ?? null}
+                  selectedFreeshipCode={selectedFreeshipVoucher?.code ?? null}
+                  onSelectVoucher={handleSelectPickerVoucher}
+                  onRemoveCategory={handleRemoveVoucherCategory}
+                  onApplyCustomCode={applyVoucherCode}
+                  isApplyingCode={isValidatingVoucher}
+                  customError={voucherError}
+                />
+              </div>
+
               {/* Order Final Summary */}
               <div className="p-4 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-2 text-xs">
                 <div className="flex justify-between text-gray-600">
@@ -1267,15 +1350,26 @@ function CartContent() {
                 <div className="flex justify-between text-gray-600">
                   <span>Phí vận chuyển xe lạnh:</span>
                   <span className="font-semibold text-gray-900">
-                    {isFreeship ? "Miễn phí" : "25.000 đ"}
+                    {isFreeship ? (
+                      <>
+                        <span className="line-through text-gray-400 font-normal mr-1.5">25.000 đ</span>
+                        <span className="text-emerald-700 font-bold">Miễn phí</span>
+                      </>
+                    ) : (
+                      "25.000 đ"
+                    )}
                   </span>
                 </div>
-                {selectedVoucher && (
-                  <div className="flex justify-between text-emerald-700">
-                    <span>
-                      Voucher ({[selectedDiscountVoucher?.code, selectedFreeshipVoucher?.code].filter(Boolean).join(" + ")}):
-                    </span>
-                    <span className="font-bold">-{voucherDiscount.toLocaleString("vi-VN")} đ</span>
+                {selectedFreeshipVoucher && (
+                  <div className="flex justify-between text-teal-700">
+                    <span>Mã Freeship ({selectedFreeshipVoucher.code}):</span>
+                    <span className="font-bold">-{baseShippingFee.toLocaleString("vi-VN")} đ</span>
+                  </div>
+                )}
+                {selectedDiscountVoucher && (
+                  <div className="flex justify-between text-orange-700">
+                    <span>Voucher giảm giá ({selectedDiscountVoucher.code}):</span>
+                    <span className="font-bold">-{selectedDiscountVoucher.discount.toLocaleString("vi-VN")} đ</span>
                   </div>
                 )}
                 <div className="pt-2 border-t border-gray-200 flex justify-between items-baseline text-base">
