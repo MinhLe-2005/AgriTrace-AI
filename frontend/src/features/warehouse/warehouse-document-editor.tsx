@@ -124,6 +124,7 @@ export function WarehouseDocumentEditor({
     null
   );
   const [checkingFefo, setCheckingFefo] = useState(false);
+  const [manualLotCodes, setManualLotCodes] = useState<Record<number, string>>({});
   const [confirmOnSubmit, setConfirmOnSubmit] = useState(true);
   const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
 
@@ -255,10 +256,30 @@ export function WarehouseDocumentEditor({
     });
   }
 
-  async function lookupLot(raw: string) {
+  async function lookupLot(raw: string, targetLineIndex?: number) {
     const code = readLotCode(raw);
     if (!code) {
       setFormError("Nhập mã lô hoặc quét tem có mã lô hợp lệ.");
+      return;
+    }
+    const existing = inboundLots.find(
+      (item) => item.lotCode.trim().toLowerCase() === code.trim().toLowerCase()
+    );
+    if (existing) {
+      if (targetLineIndex != null) {
+        chooseLot(targetLineIndex, existing.id);
+      } else {
+        setLines((previous) => {
+          const blank = previous.findIndex((line) => !line.lotId);
+          if (blank < 0 && previous.some((line) => line.lotId === existing.id))
+            return previous;
+          if (blank < 0) return [...previous, { ...emptyLine(), lotId: existing.id }];
+          return previous.map((line, i) =>
+            i === blank ? { ...line, lotId: existing.id, quantityKg: null } : line
+          );
+        });
+      }
+      setLotSearch("");
       return;
     }
     setReadingLot(true);
@@ -271,6 +292,11 @@ export function WarehouseDocumentEditor({
       ]);
       setLotSearch("");
       setLines((previous) => {
+        if (targetLineIndex != null) {
+          return previous.map((line, i) =>
+            i === targetLineIndex ? { ...line, lotId: lot.id, quantityKg: null } : line
+          );
+        }
         const blank = previous.findIndex((line) => !line.lotId);
         if (blank < 0 && previous.some((line) => line.lotId === lot.id))
           return previous;
@@ -927,27 +953,41 @@ export function WarehouseDocumentEditor({
                   )}
 
                   {type === "INBOUND" && (
-                    <details className="text-xs text-[#576B60]">
-                      <summary className="cursor-pointer py-1 font-medium hover:text-[#16261E]">
-                        Nhập ID lô thủ công
-                      </summary>
-                      <div className="mt-1.5 space-y-1.5">
+                    <div className="space-y-1.5 rounded-xl border border-[#EFECE4] bg-[#FBF9F5] p-2.5 text-xs">
+                      <span className="block font-medium text-[#576B60]">
+                        Hoặc gõ nhanh Mã lô Farmer để tự điền
+                      </span>
+                      <div className="flex items-center gap-1.5">
                         <Input
-                          aria-label={"ID lô dòng " + (index + 1)}
-                          value={line.lotId}
-                          inputMode="numeric"
-                          placeholder="Nhập ID lô đã duyệt (VD: 12)"
+                          aria-label={"Mã lô dòng " + (index + 1)}
+                          value={manualLotCodes[index] ?? ""}
+                          placeholder="VD: CX-2026-67, DT-MC-2026-11…"
+                          className="h-8 bg-white text-xs font-mono"
                           onChange={(e) =>
-                            update(index, { lotId: e.target.value })
+                            setManualLotCodes((prev) => ({
+                              ...prev,
+                              [index]: e.target.value,
+                            }))
                           }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void lookupLot(manualLotCodes[index] ?? "", index);
+                            }
+                          }}
                         />
-                        {line.lotId && !selectedLot && !lotQuery.isLoading && (
-                          <p role="status" className="text-amber-700">
-                            ID chưa có trong danh sách — kiểm tra lại trước khi lưu.
-                          </p>
-                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy || readingLot || !(manualLotCodes[index] ?? "").trim()}
+                          className="h-8 shrink-0 px-2.5 text-xs"
+                          onClick={() => void lookupLot(manualLotCodes[index] ?? "", index)}
+                        >
+                          Tra mã lô
+                        </Button>
                       </div>
-                    </details>
+                    </div>
                   )}
                 </div>
 
