@@ -69,4 +69,18 @@ public interface ShipmentItemRepository extends JpaRepository<ShipmentItem, Long
     boolean existsByIdAndDistributorEmail(
             @Param("shipmentItemId") Long shipmentItemId,
             @Param("actorEmail") String actorEmail);
+
+    @Query("""
+            select si from ShipmentItem si
+            join fetch si.shipment s
+            join fetch si.orderItem oi
+            join fetch oi.order o
+            left join fetch si.sourceWarehouse w
+            where (:isAdmin = true or lower(s.distributorEmail) = lower(:actorEmail))
+              and upper(s.status) <> 'CANCELLED'
+            order by si.createdAt desc
+            """)
+    List<ShipmentItem> findVisibleForDistributorProducts(
+            @Param("actorEmail") String actorEmail,
+            @Param("isAdmin") boolean isAdmin);
 }

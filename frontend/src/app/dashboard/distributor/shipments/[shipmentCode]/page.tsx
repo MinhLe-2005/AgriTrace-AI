@@ -30,6 +30,7 @@ import { DeliveryCustomerChatPanel } from "@/features/distributor/DeliveryCustom
 import { DistributorShipmentChatPanel } from "@/features/distributor/DistributorShipmentChatPanel";
 import type {
   DistributorShipment,
+  DistributorShipmentItem,
   ShipmentStatus,
   TrackingEvent,
 } from "@/features/distributor/types";
@@ -108,6 +109,7 @@ export default function ShipmentDetailPage() {
     ? "Quay lại hộp thư điều phối"
     : "Quay lại danh sách vận chuyển";
   const [shipment, setShipment] = useState<DistributorShipment | null>(null);
+  const [shipmentItems, setShipmentItems] = useState<DistributorShipmentItem[]>([]);
   const [isLoadingShipment, setIsLoadingShipment] = useState(true);
   const [shortageReason, setShortageReason] = useState("");
   const [reconcilingShortage, setReconcilingShortage] = useState(false);
@@ -169,6 +171,7 @@ export default function ShipmentDetailPage() {
         setShipment(null);
         setIsLoadingShipment(false);
       });
+    distributorService.getShipmentItems(shipmentCode).then(setShipmentItems).catch(() => undefined);
   }, [shipmentCode]);
 
   useEffect(
@@ -699,6 +702,85 @@ export default function ShipmentDetailPage() {
               )}
             </div>
           </section>
+
+          {shipmentItems.length > 0 && (
+            <section className="shadow-xs rounded-2xl border border-gray-200 bg-white p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-gray-900">
+                  Danh sách dòng hàng trong chuyến ({shipmentItems.length} dòng)
+                </h2>
+                <Link
+                  href={`/dashboard/distributor/messages?shipment=${encodeURIComponent(shipment.shipmentCode)}`}
+                  className="text-xs font-bold text-amber-700 hover:underline"
+                >
+                  Mở ngữ cảnh chat chuyến →
+                </Link>
+              </div>
+              <div className="space-y-2.5">
+                {shipmentItems.map((item) => (
+                  <div
+                    key={item.shipmentItemId}
+                    className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-xs space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-gray-900">
+                          {item.productName || item.productId || `Dòng #${item.orderItemId}`}
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          Lô: <strong className="font-mono text-gray-800">{item.lotCode || "—"}</strong> · Kế hoạch:{" "}
+                          <strong>{item.plannedQuantity} {item.unit}</strong> · Nhận:{" "}
+                          <strong className="text-emerald-700">{item.receivedQuantity}</strong> · Hỏng:{" "}
+                          <strong className="text-rose-700">{item.damagedQuantity}</strong> · Bảo quản:{" "}
+                          <strong className="text-blue-700">{item.temperatureRequirement || "2°C - 5°C"}</strong>
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                        {item.itemStatus}
+                      </span>
+                    </div>
+                    {item.issueNote && (
+                      <p className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] text-rose-800">
+                        Sự cố: {item.issueNote}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-3 text-[11px] font-bold">
+                      {item.orderCode && (
+                        <Link
+                          href={`/dashboard/distributor/orders/${encodeURIComponent(item.orderCode)}`}
+                          className="text-amber-700 hover:underline"
+                        >
+                          Đơn {item.orderCode} →
+                        </Link>
+                      )}
+                      {item.traceabilityUrl && (
+                        <Link href={item.traceabilityUrl} className="text-emerald-700 hover:underline">
+                          Truy xuất lô →
+                        </Link>
+                      )}
+                      {item.outboundDocumentId && (
+                        <span className="text-gray-700 font-mono">
+                          Phiếu xuất: {item.handoverReference || item.outboundDocumentId.slice(0, 8)}
+                        </span>
+                      )}
+                      <Link
+                        href={`/dashboard/distributor/receive?shipment=${encodeURIComponent(shipment.shipmentCode)}`}
+                        className="text-rose-700 hover:underline"
+                      >
+                        Kiểm đếm / Sự cố →
+                      </Link>
+                      <Link
+                        href={`/dashboard/distributor/messages?shipment=${encodeURIComponent(shipment.shipmentCode)}`}
+                        className="text-blue-700 hover:underline"
+                      >
+                        Chat điều phối →
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {canMutateShipment && (
             <section className="shadow-xs rounded-2xl border border-gray-200 bg-white p-4">
