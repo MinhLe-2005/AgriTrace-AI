@@ -8,9 +8,11 @@ import { MainNavbar } from "./main-navbar";
 
 export function PublicLayoutWrapper({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  // Khách hàng xem đơn hàng (/dashboard/customer) vẫn giữ Navbar & Footer công khai như web mua sắm
+  // Khách hàng xem đơn hàng (/dashboard/customer) & hồ sơ đối tác (/dashboard) giữ Navbar & Footer như web mua sắm
   const isInternalDashboard =
-    pathname.startsWith("/dashboard") && pathname !== "/dashboard/customer";
+    pathname.startsWith("/dashboard") &&
+    pathname !== "/dashboard" &&
+    pathname !== "/dashboard/customer";
   const isStandaloneQrPage = pathname.startsWith("/qr/");
   const isAuth =
     pathname === "/login" || pathname === "/register" || pathname === "/forgot-password";

@@ -266,10 +266,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     );
   }
 
-  // Khách hàng xem đơn hàng: hiển thị thẳng trong trang web, giữ nguyên Navbar công khai, không dùng sidebar quản trị
-  if (pathname === "/dashboard/customer") {
+  // Khách hàng xem đơn hàng hoặc hồ sơ đăng ký đối tác: hiển thị thẳng trong web, giữ nguyên Navbar & Footer công khai
+  if (pathname === "/dashboard" || pathname === "/dashboard/customer") {
     return (
-      <div className="w-full bg-[#fbfdfb] min-h-[calc(100vh-160px)] py-6 sm:py-8">
+      <div className="w-full bg-[#FBF9F5] min-h-[calc(100vh-160px)] py-6 sm:py-8">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">{children}</div>
       </div>
     );

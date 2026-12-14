@@ -292,17 +292,7 @@ export const farmerService = {
     if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://") || rawUrl.startsWith("data:")) {
       return rawUrl;
     }
-    let apiBase = "";
-    if (process.env.NEXT_PUBLIC_API_URL) {
-      apiBase = process.env.NEXT_PUBLIC_API_URL.replace(/\/api\/v1\/?$/, "");
-    } else if (typeof window !== "undefined") {
-      const host = window.location.hostname;
-      if (host === "localhost" || host === "127.0.0.1") {
-        apiBase = "http://localhost:8080";
-      }
-    } else {
-      apiBase = "http://localhost:8080";
-    }
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1").replace(/\/api\/v1\/?$/, "");
     return rawUrl.startsWith("/") ? `${apiBase}${rawUrl}` : `${apiBase}/${rawUrl}`;
   },
 

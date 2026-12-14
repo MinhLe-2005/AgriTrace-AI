@@ -921,33 +921,6 @@ export function MainNavbar() {
                 </Link>
               ) : (
                 <div className="flex items-center gap-1.5">
-                  {myVerification && (myVerification.status === "PENDING" || myVerification.status === "UNDER_REVIEW") && (
-                    <Link
-                      href="/dashboard"
-                      className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 transition-colors"
-                      title="Xem tiến trình phê duyệt hồ sơ vị trí"
-                    >
-                      <ShieldCheck size={14} className="text-amber-600" />
-                      <span>
-                        Chờ duyệt:{" "}
-                        {myVerification.type === "FARMER"
-                          ? "Nông dân"
-                          : myVerification.type === "WAREHOUSE"
-                          ? "Thủ kho"
-                          : "Vận chuyển"}
-                      </span>
-                    </Link>
-                  )}
-                  {myVerification && (myVerification.status === "REJECTED" || myVerification.status === "CHANGES_REQUESTED") && (
-                    <Link
-                      href="/dashboard"
-                      className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-300 transition-colors"
-                      title="Bổ sung lại hồ sơ vị trí"
-                    >
-                      <ShieldCheck size={14} className="text-rose-600" />
-                      <span>Hồ sơ vị trí: Cần bổ sung</span>
-                    </Link>
-                  )}
                   <Link
                     href={unpaidCount > 0 ? "/dashboard/customer?tab=orders" : "/dashboard/customer?tab=orders"}
                     className={cn(
@@ -1128,17 +1101,29 @@ export function MainNavbar() {
                             <Link
                               href="/dashboard"
                               onClick={() => setUserOpen(false)}
-                              className="flex items-center gap-2 px-3 py-2 text-emerald-800 hover:bg-emerald-50 font-bold transition-colors"
+                              className="flex items-center justify-between gap-2 px-3 py-2 text-[#16261E] hover:bg-emerald-50 font-semibold transition-colors"
                             >
-                              <ShieldCheck size={14} className="text-emerald-700" />
-                              <span>
-                                {`Hồ sơ đối tác (${
+                              <span className="flex items-center gap-2">
+                                <ShieldCheck size={14} className="text-emerald-700" />
+                                <span>Hồ sơ đối tác</span>
+                              </span>
+                              <span
+                                className={cn(
+                                  "px-2 py-0.5 rounded-full text-[10px] font-bold border",
                                   myVerification.status === "PENDING" || myVerification.status === "UNDER_REVIEW"
-                                    ? "Chờ duyệt"
+                                    ? "bg-amber-50 text-amber-800 border-amber-200"
                                     : myVerification.status === "APPROVED"
-                                    ? "Đã duyệt"
-                                    : "Cần bổ sung"
-                                })`}
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-rose-50 text-rose-700 border-rose-200"
+                                )}
+                              >
+                                {myVerification.status === "PENDING" || myVerification.status === "UNDER_REVIEW"
+                                  ? "Chờ duyệt"
+                                  : myVerification.status === "APPROVED"
+                                  ? "Đã duyệt"
+                                  : myVerification.status === "CHANGES_REQUESTED"
+                                  ? "Cần bổ sung"
+                                  : "Chưa duyệt"}
                               </span>
                             </Link>
                           ) : (
