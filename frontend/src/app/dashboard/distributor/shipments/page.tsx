@@ -162,6 +162,28 @@ export default function DistributorShipmentsPage() {
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  const conflictingShipments = useMemo(() => {
+    const requested = form.orderCodes
+      .map((c) => c.trim().toUpperCase())
+      .filter(Boolean);
+    if (!requested.length) return [];
+    const matches: { orderCode: string; shipmentCode: string; status: string }[] = [];
+    for (const s of shipments) {
+      if ((s.status || "").toUpperCase() === "CANCELLED") continue;
+      for (const code of s.orderCodes || []) {
+        const up = code.trim().toUpperCase();
+        if (requested.includes(up)) {
+          matches.push({
+            orderCode: code,
+            shipmentCode: s.shipmentCode,
+            status: s.status,
+          });
+        }
+      }
+    }
+    return matches;
+  }, [form.orderCodes, shipments]);
+
   async function createShipment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (createInFlightRef.current) return;
@@ -379,6 +401,35 @@ export default function DistributorShipmentsPage() {
             onSubmit={createShipment}
             className="max-h-[70vh] space-y-4 overflow-y-auto pr-1"
           >
+            {conflictingShipments.length > 0 && (
+              <section className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                <p className="font-bold">
+                  Đơn hàng đã có chuyến vận chuyển đang hoạt động!
+                </p>
+                <ul className="space-y-1">
+                  {conflictingShipments.map((c) => (
+                    <li
+                      key={`${c.orderCode}-${c.shipmentCode}`}
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span>
+                        Đơn <strong className="font-mono">{c.orderCode}</strong> đang thuộc chuyến{" "}
+                        <strong className="font-mono">{c.shipmentCode}</strong>
+                      </span>
+                      <Link
+                        href={`/dashboard/distributor/shipments/${encodeURIComponent(c.shipmentCode)}`}
+                        className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-800 hover:bg-rose-100"
+                      >
+                        Mở chuyến {c.shipmentCode} →
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[11px] text-rose-800">
+                  Mỗi đơn chỉ thuộc 1 chuyến xe lạnh. Mở chuyến có sẵn ở trên hoặc hủy chuyến cũ trước khi tạo chuyến mới.
+                </p>
+              </section>
+            )}
             {prefilledOrder && (
               <section className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
                 <p className="font-bold">
@@ -659,7 +710,7 @@ export default function DistributorShipmentsPage() {
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || conflictingShipments.length > 0}
                 className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
               >
                 {isSubmitting ? "Đang tạo..." : "Tạo chuyến"}
