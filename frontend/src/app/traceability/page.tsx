@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import Link from "next/link";
@@ -17,6 +17,7 @@ import {
   Copy,
   Droplets,
   ExternalLink,
+  LayoutDashboard,
   Leaf,
   MapPin,
   PackageCheck,
@@ -24,6 +25,7 @@ import {
   QrCode,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Sprout,
   Thermometer,
   Truck,
@@ -231,12 +233,19 @@ function TracePage() {
   const [printing, setPrinting] = useState(false);
   const [copied, setCopied] = useState(false);
   const roles = useAuthStore((s) => s.user?.roles);
-  const canPrintQrLabel = Boolean(
-    roles?.some((r) => {
-      const normalized = r.replace(/^ROLE_/i, "").toUpperCase();
-      return normalized === "FARMER" || normalized === "WAREHOUSE" || normalized === "ADMIN";
-    })
+  const normalizedRoles = useMemo(
+    () =>
+      new Set(
+        (roles ?? []).map((r) => r.replace(/^ROLE_/i, "").toUpperCase())
+      ),
+    [roles]
   );
+  const isFarmer = normalizedRoles.has("FARMER");
+  const isWarehouse = normalizedRoles.has("WAREHOUSE");
+  const isDistributor = normalizedRoles.has("DISTRIBUTOR");
+  const isAdmin = normalizedRoles.has("ADMIN");
+  const isOperator = isFarmer || isWarehouse || isDistributor || isAdmin;
+  const canPrintQrLabel = isFarmer || isWarehouse || isAdmin;
 
   const lookup = (raw: string) => {
     const value = readLotCode(raw);
@@ -257,6 +266,25 @@ function TracePage() {
     queryKey: ["trace-records"],
     queryFn: catalogService.getAllTraceability,
   });
+
+  const visibleSuggestions = useMemo(() => {
+    const list = records.data ?? [];
+    const filtered = isOperator
+      ? list
+      : list.filter(
+          (r) =>
+            !/^(TEST|DEMO)-/i.test(r.batchCode) && !/-DEMO-/i.test(r.batchCode)
+        );
+    const seen = new Set<string>();
+    return filtered
+      .filter((r) => {
+        const key = r.batchCode.toUpperCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 6);
+  }, [records.data, isOperator]);
 
   const query = useQuery({
     queryKey: ["public-chain", code],
@@ -353,19 +381,27 @@ function TracePage() {
         </nav>
 
         {/* Page Hero Header */}
-        <div className="space-y-2 text-center">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
-            <ShieldCheck size={14} aria-hidden="true" />
-            <span>Hồ sơ minh bạch từ nông trại tới bàn ăn</span>
+        <div className="space-y-2.5 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+              <ShieldCheck size={14} aria-hidden="true" />
+              <span>Hồ sơ minh bạch từ nông trại tới bàn ăn</span>
+            </span>
+            {isOperator && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
+                <LayoutDashboard size={13} aria-hidden="true" />
+                <span>Chế độ Vận hành &amp; Quản trị</span>
+              </span>
+            )}
           </div>
           <h1 className="font-serif-display flex items-center justify-center gap-3 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
             <QrCode className="text-primary" size={30} aria-hidden="true" />
             <span>Truy Xuất Nguồn Gốc Lô Nông Sản</span>
           </h1>
           <p className="mx-auto max-w-2xl text-sm text-muted-foreground">
-            Nhập hoặc quét mã QR trên tem nhãn để kiểm tra lịch sử thu hoạch,
-            nhật ký canh tác, điều kiện kho lạnh và hành trình vận chuyển thực
-            tế của lô hàng.
+            {isOperator
+              ? "Kiểm tra đầy đủ hồ sơ thu hoạch, tồn kho lạnh, số đo cảm biến, chuyến xe bàn giao và in tem nhãn QR."
+              : "Nhập hoặc quét mã QR trên tem nhãn để kiểm tra nông trại sản xuất, chứng nhận an toàn, điều kiện bảo quản lạnh và hành trình giao hàng."}
           </p>
         </div>
 
@@ -386,13 +422,13 @@ function TracePage() {
               />
               <Input
                 aria-label="Mã lô"
-                placeholder="Nhập mã lô trên tem (VD: XL-2026-08, DEMO-...)"
+                placeholder="Nhập mã lô trên tem (VD: CX-2026-67, BS-2026-62...)"
                 value={input}
                 onChange={(e) => {
                   setInput(e.target.value);
                   if (invalid) setInvalid(false);
                 }}
-                className="h-11 rounded-xl pl-10 pr-9 font-mono-code text-sm"
+                className="h-11 rounded-xl pl-10 pr-9 text-sm font-semibold tracking-wide"
                 required
               />
               {input && (
@@ -416,36 +452,55 @@ function TracePage() {
             </Button>
           </form>
 
-          <div className="flex flex-col justify-between gap-3 border-t border-border/70 pt-3 sm:flex-row sm:items-start">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3.5">
             <LotQrReader onCode={lookup} />
+            <span className="text-xs text-muted-foreground">
+              Quét trực tiếp mã QR trên bao bì hoặc chọn ảnh tem từ thiết bị
+            </span>
+          </div>
 
-            {!!records.data?.length && (
-              <div className="space-y-1.5 sm:max-w-md sm:text-right">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Lô gợi ý tra cứu nhanh:
-                </p>
-                <div className="flex flex-wrap gap-1.5 sm:justify-end">
-                  {records.data.slice(0, 6).map((r) => (
+          {visibleSuggestions.length > 0 && (
+            <div className="space-y-2 border-t border-border/60 pt-3.5">
+              <p className="text-xs font-semibold text-muted-foreground">
+                Lô gợi ý tra cứu nhanh
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {visibleSuggestions.map((r) => {
+                  const active =
+                    code.toLowerCase() === r.batchCode.toLowerCase();
+                  return (
                     <button
                       type="button"
                       key={r.batchCode}
                       onClick={() => lookup(r.batchCode)}
                       className={
-                        "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors " +
-                        (code.toLowerCase() === r.batchCode.toLowerCase()
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-surface/70 text-foreground hover:border-emerald-300 hover:bg-emerald-50")
+                        "inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs transition-all " +
+                        (active
+                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                          : "border-border bg-surface/80 text-foreground hover:border-emerald-300 hover:bg-emerald-50")
                       }
                     >
-                      <span className="font-mono-code font-semibold">
+                      <span className="font-bold tracking-wide tabular-nums">
                         {r.batchCode}
                       </span>
+                      {r.productName && (
+                        <span
+                          className={
+                            "max-w-[140px] truncate font-normal " +
+                            (active
+                              ? "text-emerald-100"
+                              : "text-muted-foreground")
+                          }
+                        >
+                          · {r.productName}
+                        </span>
+                      )}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {invalid && (
             <p
@@ -509,21 +564,23 @@ function TracePage() {
             <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
               <Thermometer className="text-teal-700" size={20} />
               <h2 className="text-sm font-semibold text-foreground">
-                2. Lưu kho chuỗi lạnh
+                2. Bảo quản chuỗi lạnh
               </h2>
               <p className="text-xs text-muted-foreground">
-                Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ,
-                độ ẩm kho trong suốt thời gian lưu lô.
+                {isOperator
+                  ? "Theo dõi thời điểm nhập kho, tồn kho thực tế và số đo nhiệt độ, độ ẩm kho trong suốt thời gian lưu lô."
+                  : "Xác thực nông sản được bảo quản đúng nhiệt độ tiêu chuẩn chuỗi lạnh để giữ độ tươi ngon và an toàn thực phẩm."}
               </p>
             </div>
             <div className="space-y-1.5 rounded-xl bg-surface/70 p-4">
               <Truck className="text-sky-700" size={20} />
               <h2 className="text-sm font-semibold text-foreground">
-                3. Vận chuyển & Bàn giao
+                3. Vận chuyển &amp; Giao nhận
               </h2>
               <p className="text-xs text-muted-foreground">
-                Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ
-                hành trình và thời điểm giao hàng.
+                {isOperator
+                  ? "Xác thực các chuyến xe lạnh đã nhận bàn giao, nhật ký nhiệt độ hành trình và thời điểm giao hàng."
+                  : "Theo dõi hành trình xe lạnh giao hàng và xác nhận điểm bán tiếp nhận lô nông sản."}
               </p>
             </div>
           </section>
@@ -537,17 +594,19 @@ function TracePage() {
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono-code rounded-lg border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold tracking-wider text-emerald-100">
-                      {data.batchCode}
+                    <span className="rounded-lg border border-white/25 bg-white/12 px-3 py-1 text-xs font-bold tracking-wider tabular-nums text-emerald-50">
+                      Lô #{data.batchCode}
                     </span>
                     {data.source === "LEGACY_RECORD" ? (
                       <span className="rounded-full border border-amber-300/40 bg-amber-400/20 px-2.5 py-0.5 text-xs font-medium text-amber-100">
-                        Hồ sơ lưu trữ
+                        {isOperator ? "Hồ sơ lưu trữ" : "Hồ sơ công bố nông sản"}
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/30 bg-emerald-400/15 px-2.5 py-0.5 text-xs font-medium text-emerald-100">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/35 bg-emerald-400/20 px-2.5 py-0.5 text-xs font-medium text-emerald-50">
                         <CheckCircle2 size={12} />
-                        Dữ liệu vận hành thực tế
+                        {isOperator
+                          ? "Dữ liệu vận hành thực tế"
+                          : "Đã xác thực nguồn gốc"}
                       </span>
                     )}
                     {expiryStatus && (
@@ -606,24 +665,28 @@ function TracePage() {
                       className={
                         "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-xs transition-colors " +
                         (step.done
-                          ? "border-emerald-300/35 bg-white/12 text-white"
-                          : "border-white/10 bg-black/15 text-white/55")
+                          ? "border-emerald-300/40 bg-white/15 text-white shadow-sm"
+                          : "border-white/15 bg-black/15 text-emerald-100/75")
                       }
                     >
                       <span
                         className={
                           "flex size-7 shrink-0 items-center justify-center rounded-lg " +
                           (step.done
-                            ? "bg-emerald-400/25 text-emerald-200"
-                            : "bg-white/10 text-white/45")
+                            ? "bg-emerald-400/30 text-emerald-100"
+                            : "bg-white/10 text-emerald-100/60")
                         }
                       >
                         <Icon size={15} aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
                         <p className="truncate font-semibold">{step.label}</p>
-                        <p className="text-[11px] opacity-80">
-                          {step.done ? "Đã ghi nhận" : "Chưa có dữ liệu"}
+                        <p className="text-[11px] opacity-85">
+                          {step.done
+                            ? "Đã ghi nhận"
+                            : isOperator
+                              ? "Chưa có dữ liệu"
+                              : "Đang cập nhật"}
                         </p>
                       </div>
                     </div>
@@ -632,8 +695,10 @@ function TracePage() {
               </div>
             </header>
 
-            {/* Main 2-column Bento Grid */}
-            <div className="grid gap-5 lg:grid-cols-2">
+            {/* Main Bento Grid: Farm + Warehouse (paired cleanly, no blank card for customer when un-warehoused) */}
+            <div
+              className={`grid gap-5 ${isOperator || hasWarehouse ? "lg:grid-cols-2" : ""}`}
+            >
               {/* Farm & Harvest Card */}
               <section
                 className="bento-card space-y-4 p-5 sm:p-6"
@@ -709,171 +774,209 @@ function TracePage() {
               </section>
 
               {/* Warehouse Cold-Chain Card */}
-              <section className="bento-card space-y-4 p-5 sm:p-6">
-                <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex size-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-                      <Warehouse size={18} aria-hidden="true" />
+              {(isOperator || hasWarehouse) && (
+                <section className="bento-card space-y-4 p-5 sm:p-6">
+                  <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex size-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                        <Warehouse size={18} aria-hidden="true" />
+                      </span>
+                      <h3 className="text-lg font-semibold text-foreground">
+                        {isOperator ? "Lịch sử nhập kho" : "Bảo quản kho lạnh"}
+                      </h3>
+                    </div>
+                    <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                      {isOperator
+                        ? `${data.warehouse.stops.length} điểm kho`
+                        : "Đạt chuẩn lạnh"}
                     </span>
-                    <h3 className="text-lg font-semibold text-foreground">
-                      Lịch sử nhập kho
-                    </h3>
                   </div>
-                  <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-                    {data.warehouse.stops.length} điểm kho
-                  </span>
-                </div>
 
-                {!data.warehouse.stops.length ? (
-                  <div className="rounded-xl border border-dashed border-border bg-surface/50 p-6 text-center text-sm text-muted-foreground">
-                    Chưa ghi nhận nhập kho.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {data.warehouse.stops.map((s) => (
-                      <div
-                        key={s.warehouseId}
-                        className="space-y-2.5 rounded-xl border border-border/80 bg-surface/50 p-4"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <strong className="text-sm font-semibold text-foreground">
-                              {s.warehouseName}
-                            </strong>
-                            {s.location && (
-                              <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-                                <MapPin size={12} aria-hidden="true" />
-                                <span>{s.location}</span>
-                              </p>
+                  {!data.warehouse.stops.length ? (
+                    <div className="rounded-xl border border-dashed border-border bg-surface/50 p-6 text-center text-sm text-muted-foreground">
+                      Chưa ghi nhận nhập kho.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {data.warehouse.stops.map((s, idx) => (
+                        <div
+                          key={`${s.warehouseId}-${idx}`}
+                          className="space-y-2.5 rounded-xl border border-border/80 bg-surface/50 p-4"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <strong className="text-sm font-semibold text-foreground">
+                                {s.warehouseName}
+                              </strong>
+                              {s.location && (
+                                <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                                  <MapPin size={12} aria-hidden="true" />
+                                  <span>{s.location}</span>
+                                </p>
+                              )}
+                            </div>
+                            <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                              {isOperator
+                                ? s.quantityKg != null
+                                  ? `Tồn: ${s.quantityKg.toLocaleString("vi-VN")} kg`
+                                  : "Đang lưu kho"
+                                : s.targetTemperatureC != null
+                                  ? `Chuẩn lạnh ${s.targetTemperatureC} °C`
+                                  : "Đạt chuẩn bảo quản"}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                            <span>
+                              {isOperator ? "Nhập lần đầu" : "Nhập kho lạnh"}:{" "}
+                              {when(s.receivedAt)}
+                            </span>
+                            {s.targetTemperatureC != null && (
+                              <span>
+                                Nhiệt độ mục tiêu: {s.targetTemperatureC} °C
+                              </span>
                             )}
                           </div>
-                          <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                            {s.quantityKg != null
-                              ? `Tồn: ${s.quantityKg.toLocaleString("vi-VN")} kg`
-                              : "Đang lưu kho"}
-                          </span>
-                        </div>
 
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                          <span>Nhập lần đầu: {when(s.receivedAt)}</span>
-                          {s.targetTemperatureC != null && (
-                            <span>
-                              Nhiệt độ mục tiêu: {s.targetTemperatureC} °C
-                            </span>
-                          )}
-                        </div>
-
-                        {s.measurement ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200/70 bg-white px-3 py-2 text-xs">
-                            <div className="flex flex-wrap items-center gap-3 font-medium text-foreground">
-                              <span className="inline-flex items-center gap-1 text-teal-800">
-                                <Thermometer size={13} aria-hidden="true" />
-                                {s.measurement.temperatureC} °C
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-sky-800">
-                                <Droplets size={13} aria-hidden="true" />
-                                {s.measurement.humidityPercent}%
-                              </span>
-                              <span className="text-muted-foreground">
-                                Lúc {when(s.measurement.recordedAt)}
+                          {s.measurement ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200/70 bg-white px-3 py-2 text-xs">
+                              <div className="flex flex-wrap items-center gap-3 font-medium text-foreground">
+                                <span className="inline-flex items-center gap-1 text-teal-800">
+                                  <Thermometer size={13} aria-hidden="true" />
+                                  {s.measurement.temperatureC} °C
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-sky-800">
+                                  <Droplets size={13} aria-hidden="true" />
+                                  {s.measurement.humidityPercent}%
+                                </span>
+                                <span className="text-muted-foreground">
+                                  Lúc {when(s.measurement.recordedAt)}
+                                </span>
+                              </div>
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                                Cảm biến kho lạnh
                               </span>
                             </div>
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                              Cảm biến kho lạnh
-                            </span>
-                          </div>
-                        ) : (
-                          <p className="rounded-lg bg-white/80 px-3 py-2 text-xs text-muted-foreground">
-                            Chưa có số đo đại diện cả kho trong thời gian lưu lô.
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
+                          ) : (
+                            <p className="rounded-lg bg-white/80 px-3 py-2 text-xs text-muted-foreground">
+                              {isOperator
+                                ? "Chưa có số đo đại diện cả kho trong thời gian lưu lô."
+                                : s.targetTemperatureC != null
+                                  ? `Bảo quản khép kín tại kho lạnh tiêu chuẩn ${s.targetTemperatureC} °C.`
+                                  : "Bảo quản theo quy trình kho lạnh tiêu chuẩn."}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
 
-            {/* Shipments & Cold-chain Tracking */}
-            <section className="bento-card space-y-4 p-5 sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex size-9 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
-                    <Truck size={18} aria-hidden="true" />
-                  </span>
-                  <div>
-                    <h3 className="text-lg font-semibold text-foreground">
-                      Chuyến đã nhận bàn giao
-                    </h3>
-                    {data.delivery?.receivedAt && (
-                      <p className="text-xs text-emerald-700">
-                        Tiếp nhận gần nhất: {when(data.delivery.receivedAt)}
-                      </p>
-                    )}
+            {/* Shipments & Cold-chain Tracking (always for operators; shown to customers when shipments exist) */}
+            {(isOperator || hasShipment) && (
+              <section className="bento-card space-y-4 p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex size-9 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
+                      <Truck size={18} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 className="text-lg font-semibold text-foreground">
+                        {isOperator
+                          ? "Chuyến đã nhận bàn giao"
+                          : "Hành trình vận chuyển lạnh"}
+                      </h3>
+                      {data.delivery?.receivedAt && (
+                        <p className="text-xs text-emerald-700">
+                          {isOperator
+                            ? "Tiếp nhận gần nhất"
+                            : "Đã giao nhận tại điểm bán"}
+                          : {when(data.delivery.receivedAt)}
+                        </p>
+                      )}
+                    </div>
                   </div>
+                  <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                    {data.shipments.length} chuyến
+                  </span>
                 </div>
-                <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-                  {data.shipments.length} chuyến
-                </span>
-              </div>
 
-              {!data.shipments.length ? (
-                <div className="rounded-xl border border-dashed border-border bg-surface/50 p-6 text-center text-sm text-muted-foreground">
-                  Chưa ghi nhận bàn giao lô cho chuyến.
-                </div>
-              ) : (
-                <div className="grid gap-4 md:grid-cols-2">
-                  {data.shipments.map((s) => {
-                    const statusMeta = SHIPMENT_STATUS_META[s.status] ?? {
-                      label: s.status,
-                      badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
-                    };
-                    return (
-                      <div
-                        key={s.shipmentCode}
-                        className="space-y-3 rounded-xl border border-border/80 bg-surface/50 p-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono-code text-sm font-bold text-foreground">
-                            {s.shipmentCode}
-                          </span>
-                          <span
-                            className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusMeta.badgeClass}`}
-                          >
-                            {statusMeta.label}
-                          </span>
-                        </div>
+                {!data.shipments.length ? (
+                  <div className="rounded-xl border border-dashed border-border bg-surface/50 p-6 text-center text-sm text-muted-foreground">
+                    Chưa ghi nhận bàn giao lô cho chuyến.
+                  </div>
+                ) : (
+                  <div
+                    className={`grid gap-4 ${data.shipments.length > 1 ? "md:grid-cols-2" : ""}`}
+                  >
+                    {data.shipments.map((s) => {
+                      const statusMeta = SHIPMENT_STATUS_META[s.status] ?? {
+                        label: s.status,
+                        badgeClass:
+                          "bg-slate-100 text-slate-700 border-slate-200",
+                      };
+                      const latestTemp =
+                        s.trackingEvents
+                          ?.slice()
+                          .reverse()
+                          .find((ev) => ev.temperatureC != null)
+                          ?.temperatureC ?? null;
+                      return (
+                        <div
+                          key={s.shipmentCode}
+                          className="space-y-3 rounded-xl border border-border/80 bg-surface/50 p-4"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-bold tracking-wide tabular-nums text-foreground">
+                              {isOperator
+                                ? s.shipmentCode
+                                : `Chuyến xe lạnh · ${s.shipmentCode}`}
+                            </span>
+                            <span
+                              className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusMeta.badgeClass}`}
+                            >
+                              {statusMeta.label}
+                            </span>
+                          </div>
 
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <div className="rounded-lg bg-white p-2.5">
-                            <span className="block text-muted-foreground">
-                              Sản lượng bàn giao
-                            </span>
-                            <strong className="text-sm text-foreground">
-                              {s.quantityKg != null
-                                ? `${s.quantityKg.toLocaleString("vi-VN")} kg`
-                                : "Theo chuyến xe"}
-                            </strong>
+                          <div className="grid grid-cols-2 gap-2 text-xs">
+                            <div className="rounded-lg bg-white p-2.5">
+                              <span className="block text-muted-foreground">
+                                {isOperator
+                                  ? "Sản lượng bàn giao"
+                                  : "Nhiệt độ vận chuyển"}
+                              </span>
+                              <strong className="text-sm text-foreground">
+                                {isOperator
+                                  ? s.quantityKg != null
+                                    ? `${s.quantityKg.toLocaleString("vi-VN")} kg`
+                                    : "Theo chuyến xe"
+                                  : latestTemp != null
+                                    ? `${latestTemp} °C (Xe lạnh)`
+                                    : "Xe lạnh chuyên dụng"}
+                              </strong>
+                            </div>
+                            <div className="rounded-lg bg-white p-2.5">
+                              <span className="block text-muted-foreground">
+                                {s.actualArrival
+                                  ? "Đến nơi thực tế"
+                                  : s.estimatedArrival
+                                    ? "Dự kiến đến"
+                                    : "Xuất phát"}
+                              </span>
+                              <strong className="text-xs font-semibold text-foreground">
+                                {s.actualArrival
+                                  ? when(s.actualArrival)
+                                  : s.estimatedArrival
+                                    ? when(s.estimatedArrival)
+                                    : s.dispatchTime
+                                      ? when(s.dispatchTime)
+                                      : "Chưa cập nhật"}
+                              </strong>
+                            </div>
                           </div>
-                          <div className="rounded-lg bg-white p-2.5">
-                            <span className="block text-muted-foreground">
-                              {s.actualArrival
-                                ? "Đến nơi thực tế"
-                                : s.estimatedArrival
-                                  ? "Dự kiến đến"
-                                  : "Xuất phát"}
-                            </span>
-                            <strong className="text-xs font-semibold text-foreground">
-                              {s.actualArrival
-                                ? when(s.actualArrival)
-                                : s.estimatedArrival
-                                  ? when(s.estimatedArrival)
-                                  : s.dispatchTime
-                                    ? when(s.dispatchTime)
-                                    : "Chưa cập nhật"}
-                            </strong>
-                          </div>
-                        </div>
 
                         {s.trackingEvents?.length > 0 && (
                           <div className="space-y-1.5 border-t border-border/60 pt-2.5">
@@ -919,79 +1022,86 @@ function TracePage() {
                 </div>
               )}
             </section>
+            )}
 
             {/* Farming Log + Timeline Grid */}
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div
+              className={`grid gap-5 ${
+                isOperator || Boolean(logs.data?.length) ? "lg:grid-cols-2" : ""
+              }`}
+            >
               {/* Farming Log */}
-              <section
-                className="bento-card space-y-4 p-5 sm:p-6"
-                id="farming-log"
-              >
-                <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex size-9 items-center justify-center rounded-xl bg-lime-50 text-lime-700">
-                      <Sprout size={18} aria-hidden="true" />
-                    </span>
-                    <h3 className="text-lg font-semibold text-foreground">
-                      Nhật ký canh tác
-                    </h3>
+              {(isOperator || Boolean(logs.data?.length)) && (
+                <section
+                  className="bento-card space-y-4 p-5 sm:p-6"
+                  id="farming-log"
+                >
+                  <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex size-9 items-center justify-center rounded-xl bg-lime-50 text-lime-700">
+                        <Sprout size={18} aria-hidden="true" />
+                      </span>
+                      <h3 className="text-lg font-semibold text-foreground">
+                        Nhật ký canh tác
+                      </h3>
+                    </div>
+                    {logs.data && (
+                      <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                        {logs.data.length} bản ghi
+                      </span>
+                    )}
                   </div>
-                  {logs.data && (
-                    <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-                      {logs.data.length} bản ghi
-                    </span>
-                  )}
-                </div>
 
-                {logs.isPending ? (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    Đang tải nhật ký…
-                  </p>
-                ) : logs.isError ? (
-                  <p className="text-sm text-rose-700">
-                    Chưa tải được nhật ký.
-                  </p>
-                ) : !logs.data?.length ? (
-                  <div className="rounded-xl border border-dashed border-border bg-surface/50 p-6 text-center text-sm text-muted-foreground">
-                    Chưa ghi nhận nhật ký.
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {logs.data.map((l, i) => {
-                      const proof = l.proofImage || l.image;
-                      return (
-                        <div
-                          key={l.id ?? i}
-                          className="space-y-1.5 rounded-xl border border-border/80 bg-surface/50 p-3.5 text-sm"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">
-                              {l.stage || "Chăm sóc"}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              {formatDateText(l.date)}
-                            </span>
+                  {logs.isPending ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      Đang tải nhật ký…
+                    </p>
+                  ) : logs.isError ? (
+                    <p className="text-sm text-rose-700">
+                      Chưa tải được nhật ký.
+                    </p>
+                  ) : !logs.data?.length ? (
+                    <div className="rounded-xl border border-dashed border-border bg-surface/50 p-6 text-center text-sm text-muted-foreground">
+                      Chưa ghi nhận nhật ký.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {logs.data.map((l, i) => {
+                        const proof = l.proofImage || l.image;
+                        return (
+                          <div
+                            key={l.id ?? i}
+                            className="space-y-1.5 rounded-xl border border-border/80 bg-surface/50 p-3.5 text-sm"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                                {l.stage || "Chăm sóc"}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {formatDateText(l.date)}
+                              </span>
+                            </div>
+                            <p className="text-sm text-foreground">
+                              {l.action || l.notes || l.note}
+                            </p>
+                            {proof && (
+                              <a
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                                href={proof}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                <span>Xem ảnh minh chứng</span>
+                                <ExternalLink size={12} aria-hidden="true" />
+                              </a>
+                            )}
                           </div>
-                          <p className="text-sm text-foreground">
-                            {l.action || l.notes || l.note}
-                          </p>
-                          {proof && (
-                            <a
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                              href={proof}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              <span>Xem ảnh minh chứng</span>
-                              <ExternalLink size={12} aria-hidden="true" />
-                            </a>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* Timeline Stepper */}
               <section className="bento-card space-y-4 p-5 sm:p-6">
@@ -1046,7 +1156,9 @@ function TracePage() {
                             </p>
                             {e.description && (
                               <p className="text-xs text-muted-foreground">
-                                {e.description}
+                                {!isOperator && e.stage === "WAREHOUSE_OUT"
+                                  ? "Đã xuất kho lạnh và bàn giao đội xe vận chuyển."
+                                  : e.description}
                               </p>
                             )}
                             {(e.location || e.temperatureC != null) && (
@@ -1077,11 +1189,27 @@ function TracePage() {
             {/* Role-Aware Action Footer */}
             <div className="bento-card flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">
               <p className="text-xs text-muted-foreground">
-                Mã lô <span className="font-mono-code font-semibold">{data.batchCode}</span> ·
-                Các mục chưa phát sinh trong vận hành được để trống minh bạch.
+                Mã lô{" "}
+                <span className="font-bold tracking-wide text-foreground">
+                  {data.batchCode}
+                </span>{" "}
+                ·{" "}
+                {isOperator
+                  ? "Các mục chưa phát sinh trong vận hành được giữ trống để đối soát nội bộ."
+                  : "Thông tin được đồng bộ từ nông trại, kho lạnh & đơn vị vận chuyển AgriTrace."}
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                {roles?.includes("WAREHOUSE") && (
+                {!isOperator && (
+                  <Link
+                    href="/products"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+                  >
+                    <ShoppingBag size={14} />
+                    Khám phá nông sản sạch
+                    <ArrowRight size={13} />
+                  </Link>
+                )}
+                {isWarehouse && (
                   <Link
                     href="/dashboard/warehouse"
                     className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
@@ -1091,7 +1219,7 @@ function TracePage() {
                     <ArrowRight size={13} />
                   </Link>
                 )}
-                {roles?.includes("FARMER") && (
+                {isFarmer && (
                   <Link
                     href="/dashboard/farmer"
                     className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
@@ -1101,13 +1229,23 @@ function TracePage() {
                     <ArrowRight size={13} />
                   </Link>
                 )}
-                {roles?.includes("DISTRIBUTOR") && (
+                {isDistributor && (
                   <Link
                     href="/dashboard/distributor/receive"
                     className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
                   >
                     <Truck size={14} />
                     Tiếp nhận vận chuyển
+                    <ArrowRight size={13} />
+                  </Link>
+                )}
+                {isAdmin && (
+                  <Link
+                    href="/dashboard/admin"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+                  >
+                    <LayoutDashboard size={14} />
+                    Mở quản trị hệ thống
                     <ArrowRight size={13} />
                   </Link>
                 )}
