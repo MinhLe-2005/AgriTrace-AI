@@ -400,6 +400,8 @@ export interface SecurityAuditLog {
 export interface DocumentLine {
   id?: string;
   lotId: string;
+  lotCode?: string | null;
+  productName?: string | null;
   locationId: string;
   targetLocationId?: string | null;
   quantityKg: number;

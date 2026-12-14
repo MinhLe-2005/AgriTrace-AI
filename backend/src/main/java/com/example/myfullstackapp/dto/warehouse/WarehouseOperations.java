@@ -84,7 +84,9 @@ public final class WarehouseOperations {
             BigDecimal receivedKg,
             BigDecimal damagedKg,
             String defectReason,
-            String defectEvidenceUrl) {
+            String defectEvidenceUrl,
+            String lotCode,
+            String productName) {
         public LineView(
                 UUID id,
                 String lotId,
@@ -93,7 +95,7 @@ public final class WarehouseOperations {
                 BigDecimal quantityKg,
                 BigDecimal expectedKg,
                 BigDecimal receivedKg) {
-            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, BigDecimal.ZERO, null, null);
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, BigDecimal.ZERO, null, null, null, null);
         }
 
         public LineView(
@@ -106,7 +108,21 @@ public final class WarehouseOperations {
                 BigDecimal receivedKg,
                 BigDecimal damagedKg,
                 String defectReason) {
-            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, damagedKg, defectReason, null);
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, damagedKg, defectReason, null, null, null);
+        }
+
+        public LineView(
+                UUID id,
+                String lotId,
+                UUID locationId,
+                UUID targetLocationId,
+                BigDecimal quantityKg,
+                BigDecimal expectedKg,
+                BigDecimal receivedKg,
+                BigDecimal damagedKg,
+                String defectReason,
+                String defectEvidenceUrl) {
+            this(id, lotId, locationId, targetLocationId, quantityKg, expectedKg, receivedKg, damagedKg, defectReason, defectEvidenceUrl, null, null);
         }
     }
 

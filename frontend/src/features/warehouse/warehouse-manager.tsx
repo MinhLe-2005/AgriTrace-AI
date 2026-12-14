@@ -677,9 +677,11 @@ export function WarehouseManager() {
       fields: [
         ...d.lines.flatMap((l) => {
           const lotMeta = labelByLotId.get(l.lotId) ?? inboundLotById.get(l.lotId);
-          const lotTitle = lotMeta?.lotCode
-            ? `${lotMeta.lotCode} (${lotMeta.productName || lotMeta.productId})`
-            : `Lô #${l.lotId}`;
+          const resolvedCode = l.lotCode || lotMeta?.lotCode;
+          const resolvedName = l.productName || lotMeta?.productName || lotMeta?.productId;
+          const lotTitle = resolvedCode
+            ? `${resolvedCode}${resolvedName ? ` (${resolvedName})` : ""}`
+            : resolvedName || `Lô #${l.lotId}`;
           return [
             {
               name: "receive-" + l.id,
@@ -1208,9 +1210,10 @@ export function WarehouseManager() {
                   variant="secondary"
                   className="h-8 text-xs"
                   disabled={!warehouse?.active}
+                  title="Xuất kho thủ công / xuất mẫu nội bộ — để xuất đơn khách hàng hãy dùng tab Chuẩn bị & Đóng hàng"
                   onClick={() => openNewDocument("OUTBOUND")}
                 >
-                  Xuất kho
+                  Xuất kho lẻ
                 </Button>
                 <Button
                   size="sm"
@@ -2594,7 +2597,8 @@ export function WarehouseManager() {
                 <div key={i} className="space-y-1 rounded-xl border border-[#E4DFD5] bg-white p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-semibold text-[#16261E]">
-                      {labelByLotId.get(l.lotId)?.productName ??
+                      {l.productName ??
+                        labelByLotId.get(l.lotId)?.productName ??
                         labelByLotId.get(l.lotId)?.productId ??
                         inboundLotById.get(l.lotId)?.productName ??
                         inboundLotById.get(l.lotId)?.productId ??
@@ -2607,7 +2611,8 @@ export function WarehouseManager() {
                   <p className="text-[#576B60]">
                     Mã lô:{" "}
                     <span className="font-mono font-medium text-[#16261E]">
-                      {labelByLotId.get(l.lotId)?.lotCode ??
+                      {l.lotCode ??
+                        labelByLotId.get(l.lotId)?.lotCode ??
                         inboundLotById.get(l.lotId)?.lotCode ??
                         l.lotId}
                     </span>

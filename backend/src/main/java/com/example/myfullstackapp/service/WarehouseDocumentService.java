@@ -1378,6 +1378,26 @@ public class WarehouseDocumentService {
     }
 
     public DocumentView view(WarehouseDocument d) {
+        Map<String, LotSummary> lotMeta = Map.of();
+        if (lots != null && d.getLines() != null && !d.getLines().isEmpty()) {
+            List<String> lotIds =
+                    d.getLines().stream()
+                            .map(WarehouseDocumentLine::getLotId)
+                            .filter(id -> id != null && !id.isBlank())
+                            .distinct()
+                            .toList();
+            if (!lotIds.isEmpty()) {
+                try {
+                    Map<String, LotSummary> fetched = lots.getMany(lotIds);
+                    if (fetched != null) {
+                        lotMeta = fetched;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Best-effort enrichment for display
+                }
+            }
+        }
+        Map<String, LotSummary> resolvedLots = lotMeta;
         return new DocumentView(
                 d.getId(),
                 d.getWarehouseId(),
@@ -1393,18 +1413,22 @@ public class WarehouseDocumentService {
                 d.getConfirmedAt(),
                 d.getLines().stream()
                         .map(
-                                l ->
-                                        new LineView(
-                                                l.getId(),
-                                                l.getLotId(),
-                                                l.getLocationId(),
-                                                l.getTargetLocationId(),
-                                                l.getQuantityKg(),
-                                                l.getExpectedKg(),
-                                                l.getReceivedQuantityKg(),
-                                                l.getDamagedKg() == null ? BigDecimal.ZERO : l.getDamagedKg(),
-                                                l.getDefectReason(),
-                                                l.getDefectEvidenceUrl()))
+                                l -> {
+                                    LotSummary meta = resolvedLots.get(l.getLotId());
+                                    return new LineView(
+                                            l.getId(),
+                                            l.getLotId(),
+                                            l.getLocationId(),
+                                            l.getTargetLocationId(),
+                                            l.getQuantityKg(),
+                                            l.getExpectedKg(),
+                                            l.getReceivedQuantityKg(),
+                                            l.getDamagedKg() == null ? BigDecimal.ZERO : l.getDamagedKg(),
+                                            l.getDefectReason(),
+                                            l.getDefectEvidenceUrl(),
+                                            meta == null ? null : meta.lotCode(),
+                                            meta == null ? null : meta.productName());
+                                })
                         .toList(),
                 d.getHandoverBy(),
                 d.getHandedOverAt(),
