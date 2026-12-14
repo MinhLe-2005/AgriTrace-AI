@@ -12,6 +12,7 @@ import { QrLabelModal, QrLabelLot } from "@/features/farmer/qr-label-modal";
 import { FarmerProfilePanel } from "@/features/farmer/farmer-profile-panel";
 import { FarmerReviewsTab } from "@/features/farmer/farmer-reviews-tab";
 import { FarmerMessagesPanel } from "@/features/order-chat/FarmerMessagesPanel";
+import { DefectReconciliationChat } from "@/features/defect-chat/DefectReconciliationChat";
 import { toast } from "@/stores/toast-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { reviewService, type ApiReview } from "@/services/review.service";
@@ -743,6 +744,7 @@ function FarmerPortalContent() {
   const [activeTab, setActiveTab] = useState<"farms" | "batches" | "logs" | "products" | "inventory" | "certs" | "reviews" | "messages" | "profile">("farms");
   const [warehouseInventory, setWarehouseInventory] = useState<ApiFarmerWarehouseInventory | null>(null);
   const [defectDisputeLotCode, setDefectDisputeLotCode] = useState<string | null>(null);
+  const [defectChatLotCode, setDefectChatLotCode] = useState<string | null>(null);
   const [defectDisputeNote, setDefectDisputeNote] = useState("");
   const [submittingDefectAck, setSubmittingDefectAck] = useState<string | null>(null);
   const [isLoadingWarehouseInventory, setIsLoadingWarehouseInventory] = useState(false);
@@ -4196,44 +4198,77 @@ function FarmerPortalContent() {
                           </div>
                         </div>
 
-                        {!isConfirmed && !isResolved && (
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                            <button
-                              type="button"
-                              disabled={submittingDefectAck === lot.lotCode}
-                              onClick={async () => {
-                                setSubmittingDefectAck(lot.lotCode);
-                                try {
-                                  await farmerService.acknowledgeOrDisputeDefect(lot.lotCode, {
-                                    action: "CONFIRM",
-                                  });
-                                  toast.success(`Đã xác nhận biên bản hàng lỗi lô ${lot.lotCode}`);
-                                  setDefectDisputeLotCode(null);
-                                  await loadWarehouseInventory(true);
-                                } catch (err) {
-                                  toast.error(err instanceof Error ? err.message : "Không thể xác nhận biên bản");
-                                } finally {
-                                  setSubmittingDefectAck(null);
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                            >
-                              <CheckCircle2 size={13} />
-                              Xác nhận biên bản
-                            </button>
-                            <button
-                              type="button"
-                              disabled={submittingDefectAck === lot.lotCode}
-                              onClick={() => {
-                                setDefectDisputeLotCode((prev) => (prev === lot.lotCode ? null : lot.lotCode));
-                                setDefectDisputeNote(lot.defectAckNote || "");
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
-                            >
-                              <MessageCircle size={13} />
-                              {isDisputed ? "Cập nhật khiếu nại" : "Khiếu nại đối soát"}
-                            </button>
-                          </div>
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDefectChatLotCode((prev) =>
+                                prev === lot.lotCode ? null : lot.lotCode
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                              defectChatLotCode === lot.lotCode
+                                ? "bg-[#166534] text-white"
+                                : "border border-emerald-300 bg-white text-[#166534] hover:bg-emerald-50"
+                            }`}
+                          >
+                            <MessageCircle size={13} />
+                            {defectChatLotCode === lot.lotCode
+                              ? "Ẩn trao đổi với Kho"
+                              : "Trao đổi & Ảnh với Kho"}
+                          </button>
+
+                          {!isConfirmed && !isResolved && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={submittingDefectAck === lot.lotCode}
+                                onClick={async () => {
+                                  setSubmittingDefectAck(lot.lotCode);
+                                  try {
+                                    await farmerService.acknowledgeOrDisputeDefect(lot.lotCode, {
+                                      action: "CONFIRM",
+                                    });
+                                    toast.success(`Đã xác nhận biên bản hàng lỗi lô ${lot.lotCode}`);
+                                    setDefectDisputeLotCode(null);
+                                    await loadWarehouseInventory(true);
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : "Không thể xác nhận biên bản");
+                                  } finally {
+                                    setSubmittingDefectAck(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                <CheckCircle2 size={13} />
+                                Xác nhận biên bản
+                              </button>
+                              <button
+                                type="button"
+                                disabled={submittingDefectAck === lot.lotCode}
+                                onClick={() => {
+                                  setDefectDisputeLotCode((prev) => (prev === lot.lotCode ? null : lot.lotCode));
+                                  setDefectDisputeNote(lot.defectAckNote || "");
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                              >
+                                <MessageCircle size={13} />
+                                {isDisputed ? "Cập nhật khiếu nại" : "Khiếu nại đối soát"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        {defectChatLotCode === lot.lotCode && (
+                          <DefectReconciliationChat
+                            lotCode={lot.lotCode}
+                            viewerRole="FARMER"
+                            partnerLabel={lot.warehouseName}
+                            initialEvidenceUrl={lot.defectEvidenceUrl}
+                            initialDefectNote={lot.defectNote}
+                            canSend={!isConfirmed && !isResolved}
+                            onClose={() => setDefectChatLotCode(null)}
+                          />
                         )}
 
                         {defectDisputeLotCode === lot.lotCode && (

@@ -35,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { getApiErrorMessage, resolveBackendUrl } from "@/lib/api";
 import { warehouseService } from "@/services/warehouse.service";
+import { DefectReconciliationChat } from "@/features/defect-chat/DefectReconciliationChat";
 import { toast } from "@/stores/toast-store";
 import {
   DOC_TYPE_LABELS,
@@ -387,6 +388,7 @@ export function WarehouseOpsQueue({
   onJumpDrafts,
 }: Props) {
   const [resolvingCode, setResolvingCode] = useState<string | null>(null);
+  const [chatDefectLotCode, setChatDefectLotCode] = useState<string | null>(null);
   const [resolveNote, setResolveNote] = useState("");
   const [resolveFaultParty, setResolveFaultParty] = useState("Lỗi vận chuyển đường dài");
   const [resolveAction, setResolveAction] = useState("Khấu trừ phần hàng lỗi theo biên bản");
@@ -1643,26 +1645,43 @@ export function WarehouseOpsQueue({
                         </p>
                       </div>
 
-                      {canOpenResolve && resolvingCode !== report.lotCode && (
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Button
                           size="sm"
-                          className={`h-8 shrink-0 whitespace-nowrap px-3 text-xs ${
-                            isDisputed
-                              ? "bg-rose-600 text-white hover:bg-rose-700"
-                              : "bg-[#166534] text-white hover:bg-[#14532D]"
-                          }`}
-                          onClick={() => {
-                            setResolvingCode(report.lotCode);
-                            setResolveNote("");
-                            setResolveFaultParty("Lỗi vận chuyển đường dài");
-                            setResolveAction("Khấu trừ phần hàng lỗi theo biên bản");
-                            setResolveEvidenceUrl(report.defectEvidenceUrl || "");
-                          }}
+                          variant={chatDefectLotCode === report.lotCode ? "primary" : "secondary"}
+                          className="h-8 shrink-0 whitespace-nowrap px-3 text-xs"
+                          onClick={() =>
+                            setChatDefectLotCode((prev) =>
+                              prev === report.lotCode ? null : report.lotCode
+                            )
+                          }
                         >
-                          <CheckCircle2 size={13} />
-                          {isDisputed ? "Gửi bằng chứng & chốt" : "Bổ sung ảnh / Chốt"}
+                          <MessageCircle size={13} />
+                          {chatDefectLotCode === report.lotCode
+                            ? "Ẩn trao đổi"
+                            : "Trao đổi & Ảnh"}
                         </Button>
-                      )}
+                        {canOpenResolve && resolvingCode !== report.lotCode && (
+                          <Button
+                            size="sm"
+                            className={`h-8 shrink-0 whitespace-nowrap px-3 text-xs ${
+                              isDisputed
+                                ? "bg-rose-600 text-white hover:bg-rose-700"
+                                : "bg-[#166534] text-white hover:bg-[#14532D]"
+                            }`}
+                            onClick={() => {
+                              setResolvingCode(report.lotCode);
+                              setResolveNote("");
+                              setResolveFaultParty("Lỗi vận chuyển đường dài");
+                              setResolveAction("Khấu trừ phần hàng lỗi theo biên bản");
+                              setResolveEvidenceUrl(report.defectEvidenceUrl || "");
+                            }}
+                          >
+                            <CheckCircle2 size={13} />
+                            {isDisputed ? "Gửi bằng chứng & chốt" : "Bổ sung ảnh / Chốt"}
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Visual Yield Bar + Evidence Box */}
@@ -1790,6 +1809,20 @@ export function WarehouseOpsQueue({
                         )}
                       </div>
                     </div>
+
+                    {/* 2-way Defect Reconciliation Chat */}
+                    {chatDefectLotCode === report.lotCode && (
+                      <DefectReconciliationChat
+                        lotCode={report.lotCode}
+                        viewerRole="WAREHOUSE"
+                        warehouseId={warehouseId}
+                        partnerLabel={report.farmName || "Nông trại liên kết"}
+                        initialEvidenceUrl={report.defectEvidenceUrl}
+                        initialDefectNote={report.defectNote}
+                        canSend={canOperate}
+                        onClose={() => setChatDefectLotCode(null)}
+                      />
+                    )}
 
                     {/* Structured Resolve Drawer */}
                     {resolvingCode === report.lotCode && onResolveDefectReport && (

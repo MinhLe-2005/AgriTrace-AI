@@ -38,7 +38,7 @@ interface Props {
   inspectionLotCode: (balanceId: string) => string;
   onInspect: (balance: Balance) => void;
   onQuickDocument?: (
-    type: "OUTBOUND" | "TRANSFER" | "ADJUSTMENT",
+    type: "OUTBOUND" | "TRANSFER" | "ADJUSTMENT" | "DISPOSAL",
     balance: Balance
   ) => void;
 }
@@ -132,7 +132,13 @@ export function WarehouseStockTab({
         b.quantityKg,
         b.reservedKg,
         b.availableKg,
-        b.held ? "Cách ly" : "Bình thường",
+        b.expiryDate < todayIso
+          ? b.held
+            ? "Quá hạn · Cách ly"
+            : "Hết hạn"
+          : b.held
+            ? "Cách ly"
+            : "Bình thường",
       ])
     );
   }
@@ -249,7 +255,9 @@ export function WarehouseStockTab({
         onSort={toggleSort}
         empty={stockLoaded && !filteredRows.length}
       >
-        {filteredRows.map((b) => (
+        {filteredRows.map((b) => {
+          const isExpired = b.expiryDate < todayIso;
+          return (
           <tr key={b.id}>
             <td>
               <span className="font-semibold text-[#16261E]">
@@ -264,7 +272,7 @@ export function WarehouseStockTab({
               <span
                 className={
                   "inline-flex rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold " +
-                  (b.expiryDate < todayIso
+                  (isExpired
                     ? "border-rose-200 bg-rose-50 text-rose-800"
                     : b.expiryDate <= expiryCutoffIso
                       ? "border-amber-200 bg-amber-50 text-amber-800"
@@ -278,7 +286,16 @@ export function WarehouseStockTab({
               {quantity(b.quantityKg)}
               <span className="text-[#576B60]"> / {quantity(b.reservedKg)}</span>
             </td>
-            <td className="text-right font-mono font-semibold tabular-nums text-[#166534]">
+            <td
+              className={
+                "text-right font-mono font-semibold tabular-nums " +
+                (isExpired
+                  ? "text-rose-700"
+                  : b.availableKg <= 0
+                    ? "text-[#576B60]"
+                    : "text-[#166534]")
+              }
+            >
               {quantity(b.availableKg)}
             </td>
             <td>
@@ -286,41 +303,65 @@ export function WarehouseStockTab({
                 <span
                   className={
                     "inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold " +
-                    (b.held
-                      ? "border-rose-200 bg-rose-50 text-rose-800"
-                      : "border-emerald-200 bg-emerald-50 text-[#166534]")
+                    (isExpired
+                      ? "border-rose-300 bg-rose-100 text-rose-900"
+                      : b.held
+                        ? "border-rose-200 bg-rose-50 text-rose-800"
+                        : "border-emerald-200 bg-emerald-50 text-[#166534]")
                   }
                 >
-                  {b.held ? "Cách ly" : "Bình thường"}
+                  {isExpired
+                    ? b.held
+                      ? "Quá hạn · Cách ly"
+                      : "Hết hạn"
+                    : b.held
+                      ? "Cách ly"
+                      : "Bình thường"}
                 </span>
                 {canOperate && (
                   <div className="flex flex-wrap items-center gap-1">
-                    <Button
-                      className="h-7 whitespace-nowrap px-2 text-xs"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => onInspect(b)}
-                    >
-                      {b.held ? "Giải phóng" : "Cách ly"}
-                    </Button>
-                    {onQuickDocument && !b.held && b.availableKg > 0 && (
+                    {isExpired ? (
+                      onQuickDocument &&
+                      b.quantityKg > 0 && (
+                        <Button
+                          className="h-7 whitespace-nowrap border-rose-200 bg-rose-50 px-2 text-xs text-rose-800 hover:bg-rose-100"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => onQuickDocument("DISPOSAL", b)}
+                        >
+                          Xuất hủy
+                        </Button>
+                      )
+                    ) : (
                       <>
                         <Button
                           className="h-7 whitespace-nowrap px-2 text-xs"
                           size="sm"
                           variant="secondary"
-                          onClick={() => onQuickDocument("TRANSFER", b)}
+                          onClick={() => onInspect(b)}
                         >
-                          Chuyển kệ
+                          {b.held ? "Giải phóng" : "Cách ly"}
                         </Button>
-                        <Button
-                          className="h-7 whitespace-nowrap px-2 text-xs text-[#166534] hover:bg-emerald-50 hover:text-[#166534]"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onQuickDocument("OUTBOUND", b)}
-                        >
-                          Xuất
-                        </Button>
+                        {onQuickDocument && !b.held && b.availableKg > 0 && (
+                          <>
+                            <Button
+                              className="h-7 whitespace-nowrap px-2 text-xs"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => onQuickDocument("TRANSFER", b)}
+                            >
+                              Chuyển kệ
+                            </Button>
+                            <Button
+                              className="h-7 whitespace-nowrap px-2 text-xs text-[#166534] hover:bg-emerald-50 hover:text-[#166534]"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => onQuickDocument("OUTBOUND", b)}
+                            >
+                              Xuất
+                            </Button>
+                          </>
+                        )}
                       </>
                     )}
                     {onQuickDocument && (
@@ -338,7 +379,8 @@ export function WarehouseStockTab({
               </div>
             </td>
           </tr>
-        ))}
+          );
+        })}
       </WarehouseTable>
 
       <div className="flex items-center justify-end gap-2 text-xs text-[#576B60]">
