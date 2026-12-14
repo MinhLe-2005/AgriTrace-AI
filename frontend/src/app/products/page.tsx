@@ -279,15 +279,6 @@ function ProductsContent() {
   const [quickBuyQty, setQuickBuyQty] = useState(1);
   const [modalQty, setModalQty] = useState(1);
   const [showPromoInfoModal, setShowPromoInfoModal] = useState(false);
-  const [copiedVoucher, setCopiedVoucher] = useState<string | null>(null);
-
-  const handleCopyVoucher = (code: string) => {
-    if (typeof window !== "undefined" && navigator?.clipboard) {
-      navigator.clipboard.writeText(code);
-    }
-    setCopiedVoucher(code);
-    setTimeout(() => setCopiedVoucher(null), 2500);
-  };
 
   useEffect(() => {
     if (catParam) setFilterCategory(catParam);
@@ -875,7 +866,7 @@ function ProductsContent() {
               🌾 Ưu Đãi Mùa Vụ Thu Đông:
             </span>
             <span className="text-stone-600 truncate">
-              Trợ giá trực tiếp đến 18% tại vườn · Nhập mã <strong className="font-mono text-[#166534]">AGRI30</strong> giảm thêm 30%
+              Trợ giá trực tiếp tại vườn · Chọn thêm ưu đãi khi thanh toán
             </span>
             {user && (
               <span className="hidden md:inline-flex items-center gap-1 font-mono text-[11px] text-[#A3630A] bg-amber-100/90 px-2 py-0.5 rounded-md font-bold">
@@ -1578,26 +1569,18 @@ function ProductsContent() {
                     <span className="text-[11px] text-gray-400 font-medium self-end">Đã gồm VAT</span>
                   </div>
 
-                  {/* Seasonal Discount & Voucher Stacking Explanation */}
-                  <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200/90 text-xs space-y-1.5">
-                    <div className="flex items-center gap-1.5 font-bold text-amber-950">
-                      <Flame size={14} className="text-rose-600 fill-rose-600" />
-                      <span>Ưu Đãi Chính Vụ & Mã Giảm Giá Hợp Lệ</span>
+                  {/* Seasonal Discount Explanation */}
+                  {selectedProduct.oldPrice > selectedProduct.price && (
+                    <div className="p-3 rounded-2xl bg-amber-50/80 border border-amber-200/90 text-xs space-y-1">
+                      <div className="flex items-center gap-1.5 font-bold text-amber-950">
+                        <Flame size={14} className="text-rose-600 fill-rose-600" />
+                        <span>Ưu Đãi Chính Vụ Tại Vườn</span>
+                      </div>
+                      <p className="text-[11px] text-gray-700 leading-relaxed">
+                        🌾 Sản phẩm đang vào <strong>chính vụ thu hoạch rộ tại {selectedProduct.origin}</strong> nên được trợ giá trực tiếp <strong>{Math.round(((selectedProduct.oldPrice - selectedProduct.price) / selectedProduct.oldPrice) * 100)}%</strong> (tiết kiệm {(selectedProduct.oldPrice - selectedProduct.price).toLocaleString("vi-VN")} đ/{selectedProduct.unit}).
+                      </p>
                     </div>
-                    <p className="text-[11px] text-gray-700 leading-relaxed">
-                      🌾 Sản phẩm đang vào <strong>chính vụ thu hoạch rộ tại {selectedProduct.origin}</strong> nên được trợ giá trực tiếp <strong>{selectedProduct.oldPrice > selectedProduct.price ? Math.round(((selectedProduct.oldPrice - selectedProduct.price) / selectedProduct.oldPrice) * 100) : 15}%</strong> (tiết kiệm {(selectedProduct.oldPrice > selectedProduct.price ? selectedProduct.oldPrice - selectedProduct.price : 10000).toLocaleString("vi-VN")} đ/{selectedProduct.unit}).
-                    </p>
-                    <div className="text-[11px] text-emerald-800 font-medium bg-emerald-50 p-2 rounded-xl border border-emerald-200/70 flex items-center justify-between">
-                      <span>Áp thêm mã voucher <strong className="font-mono bg-white px-1.5 py-0.5 rounded border border-emerald-300 text-emerald-900">AGRI30</strong> để giảm thêm 30.000 đ khi Mua Ngay</span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyVoucher("AGRI30")}
-                        className="text-emerald-700 font-bold hover:underline shrink-0 ml-2"
-                      >
-                        {copiedVoucher === "AGRI30" ? "Đã sao chép!" : "Sao chép mã"}
-                      </button>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Loyalty Points Reward Pill */}
                   <div className="flex items-center gap-2 p-2.5 rounded-xl bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50 border border-amber-200/90 text-xs font-bold text-amber-950 shadow-2xs">

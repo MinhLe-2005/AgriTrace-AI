@@ -250,6 +250,24 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                         st.execute("INSERT INTO app_bootstrap_flags (flag_key) VALUES ('VOUCHER_SHOPEE_RULES_V3') ON CONFLICT (flag_key) DO NOTHING");
                     }
 
+                    boolean demoVouchersV4Needed;
+                    try (var rs = st.executeQuery("SELECT 1 FROM app_bootstrap_flags WHERE flag_key = 'VOUCHER_DEMO_PACK_V4'")) {
+                        demoVouchersV4Needed = !rs.next();
+                    }
+                    if (demoVouchersV4Needed) {
+                        st.execute("INSERT INTO agri_vouchers (code, title, description, badge, badge_color, discount, min_order, max_discount, first_order_only, applicable_cert, exp, min_tier, active) VALUES "
+                                + "('FREESHIP0D', 'Miễn Phí Giao Xe Lạnh Mọi Đơn', 'Hỗ trợ 25.000đ phí vận chuyển xe lạnh cho đơn từ 0đ', 'FREESHIP', 'bg-emerald-100 text-emerald-800', '25000', '0', NULL, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE), "
+                                + "('SHIPMAT50', 'Hỗ Trợ 20K Phí Xe Lạnh Đơn Từ 50K', 'Giảm 20.000đ phí giao xe lạnh 2°C - 5°C cho đơn từ 50.000đ', 'FREESHIP 20K', 'bg-emerald-100 text-emerald-800', '20000', '50000', NULL, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE), "
+                                + "('FREESHIP80', 'Miễn Phí Vận Chuyển Đơn Từ 80K', 'Giảm tối đa 25.000đ phí giao hàng xe lạnh cho đơn từ 80.000đ', 'FREESHIP 25K', 'bg-emerald-100 text-emerald-800', '25000', '80000', NULL, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE), "
+                                + "('CHAO2026', 'Ưu Đãi Nông Sản Sạch Giảm 15K', 'Giảm trực tiếp 15.000đ cho mọi đơn nông sản từ 0đ', 'GIẢM 15K', 'bg-rose-100 text-rose-800', '15000', '0', NULL, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE), "
+                                + "('RAUTUOI20', 'Giảm 20K Đơn Rau Củ Từ 50K', 'Áp dụng cho mọi sản phẩm rau củ quả tươi sạch từ 50.000đ', 'GIẢM 20K', 'bg-amber-100 text-amber-800', '20000', '50000', NULL, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE), "
+                                + "('VUONXANH15', 'Giảm 15% Tối Đa 35K Đơn Từ 60K', 'Ưu đãi trực tiếp 15% tối đa 35.000đ cho đơn từ 60.000đ', 'GIẢM 15%', 'bg-orange-100 text-orange-800', '15%', '60000', 35000, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE), "
+                                + "('NONGSAN25', 'Giảm 25K Đơn Nông Sản Từ 90K', 'Tiết kiệm ngay 25.000đ khi đặt mua từ 90.000đ', 'GIẢM 25K', 'bg-emerald-100 text-emerald-800', '25000', '90000', NULL, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE), "
+                                + "('TUOISACH20', 'Giảm 20% Tối Đa 45K Đơn Từ 120K', 'Chiết khấu 20% tối đa 45.000đ cho giỏ nông sản sạch từ 120.000đ', 'GIẢM 20%', 'bg-rose-100 text-rose-800', '20%', '120000', 45000, FALSE, NULL, '31/12/2027', 'BRONZE', TRUE) "
+                                + "ON CONFLICT (code) DO NOTHING");
+                        st.execute("INSERT INTO app_bootstrap_flags (flag_key) VALUES ('VOUCHER_DEMO_PACK_V4') ON CONFLICT (flag_key) DO NOTHING");
+                    }
+
                     st.execute("UPDATE agri_vouchers v SET owner_email = u.email FROM users u WHERE v.owner_email IS NULL AND v.description ILIKE ('%dành cho ' || u.full_name || '%') AND (SELECT COUNT(*) FROM users u2 WHERE LOWER(u2.full_name) = LOWER(u.full_name)) = 1");
                     st.execute("INSERT INTO user_vouchers (user_email, voucher_code, saved_at) SELECT LOWER(owner_email), UPPER(code), NOW() FROM agri_vouchers WHERE owner_email IS NOT NULL AND active = TRUE ON CONFLICT (user_email, voucher_code) DO NOTHING");
                     st.execute("DELETE FROM loyalty_transactions t1 USING loyalty_transactions t2 WHERE t1.user_id = t2.user_id AND t1.transaction_type = 'BONUS' AND t2.transaction_type = 'BONUS' AND t1.description = t2.description AND t1.description ILIKE '%Đánh giá đơn #%' AND (t1.created_at > t2.created_at OR (t1.created_at = t2.created_at AND t1.id > t2.id))");

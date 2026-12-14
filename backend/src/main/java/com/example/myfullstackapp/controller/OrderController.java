@@ -153,9 +153,12 @@ public class OrderController {
             Authentication authentication
     ) {
         boolean loggedIn = isLoggedIn(authentication);
-        String email = (req.getUserEmail() != null && !req.getUserEmail().isBlank())
-                ? req.getUserEmail().trim()
-                : (loggedIn ? authentication.getName() : "customer@gmail.com");
+        boolean isAdmin = canManageDistribution(authentication);
+        String email = (loggedIn && !isAdmin)
+                ? authentication.getName()
+                : ((req.getUserEmail() != null && !req.getUserEmail().isBlank())
+                        ? req.getUserEmail().trim()
+                        : (loggedIn ? authentication.getName() : "customer@gmail.com"));
         if (email == null || email.isBlank()) {
             email = "customer@gmail.com";
         }
