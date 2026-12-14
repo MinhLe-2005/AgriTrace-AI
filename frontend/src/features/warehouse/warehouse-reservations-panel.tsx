@@ -38,15 +38,15 @@ function normalizeSearch(text?: string | null) {
     .trim();
 }
 
-function canReprepareReservation(r: Reservation) {
+function canReprepareReservation(r: Reservation, hasConsumedInOrder: boolean) {
   const awaitingPayment = r.orderStatus === "PENDING_PAYMENT";
   const remainingKg = r.lines.reduce(
     (sum, line) => sum + line.quantityKg - (line.dispatchedKg ?? 0),
     0
   );
-  const openOrder = ["PENDING", "CONFIRMED", "PAID", "PROCESSING", "SHIPPING"].includes(
-    (r.orderStatus ?? "").toUpperCase()
-  );
+  const st = (r.orderStatus ?? "").toUpperCase();
+  if (st === "SHIPPING" && hasConsumedInOrder) return false;
+  const openOrder = ["PENDING", "CONFIRMED", "PAID", "PROCESSING"].includes(st);
   return (
     ["RELEASED", "EXPIRED"].includes(r.status) &&
     openOrder &&
@@ -68,12 +68,13 @@ interface GroupedOrderReservation {
   primaryActive?: Reservation;
   primaryReprepare?: Reservation;
   bucket: "WORK" | "HISTORY";
-  stateKind: "ACTIVE" | "REPREPARE" | "COMPLETED" | "CLOSED";
+  stateKind: "ACTIVE" | "WAITING_PREP" | "REPREPARE" | "COMPLETED" | "CLOSED";
   dispatchedKg: number;
   reservedRemainingKg: number;
   needReprepareKg: number;
   totalKg: number;
   nextExpiresAt: string;
+  itemCount?: number;
   products: {
     key: string;
     name: string;
@@ -189,17 +190,22 @@ export function WarehouseReservationsPanel({
       const activeReservations = sortedList.filter(
         (r) => r.status === "ACTIVE" || r.status === "PARTIALLY_CONSUMED"
       );
-      const reprepareReservations = sortedList.filter((r) => canReprepareReservation(r));
+      const hasConsumed = sortedList.some((r) => r.status === "CONSUMED");
+      const reprepareReservations = sortedList.filter((r) =>
+        canReprepareReservation(r, hasConsumed)
+      );
       const hasWork = activeReservations.length > 0 || reprepareReservations.length > 0;
       const allConsumed = sortedList.every((r) => r.status === "CONSUMED");
       const orderDelivered = (latest.orderStatus ?? "").toUpperCase() === "DELIVERED";
+      const orderShippingDone =
+        (latest.orderStatus ?? "").toUpperCase() === "SHIPPING" && hasConsumed;
 
       const stateKind: GroupedOrderReservation["stateKind"] =
         activeReservations.length > 0
           ? "ACTIVE"
           : reprepareReservations.length > 0
             ? "REPREPARE"
-            : allConsumed || orderDelivered
+            : allConsumed || orderDelivered || orderShippingDone
               ? "COMPLETED"
               : "CLOSED";
 
@@ -213,7 +219,12 @@ export function WarehouseReservationsPanel({
 
       for (const r of sortedList) {
         const isActive = r.status === "ACTIVE" || r.status === "PARTIALLY_CONSUMED";
-        const isReprepare = canReprepareReservation(r);
+        const isReprepare = canReprepareReservation(r, hasConsumed);
+        const isStaleReleased =
+          (r.status === "RELEASED" || r.status === "EXPIRED") &&
+          !isReprepare &&
+          hasConsumed;
+        if (isStaleReleased) continue;
         for (const line of r.lines) {
           const disp = line.dispatchedKg ?? 0;
           const rem = Math.max(0, line.quantityKg - disp);
@@ -272,20 +283,70 @@ export function WarehouseReservationsPanel({
       });
     }
 
+    // Also include open unreserved pendingOrders that have stock at this warehouse
+    const seenKeys = new Set(result.map((g) => g.key));
+    for (const po of pendingOrders) {
+      const key = po.orderCode ? `CODE:${po.orderCode}` : `ID:${po.id}`;
+      if (seenKeys.has(key)) continue;
+      if (po.preparationStatus !== "NOT_PREPARED") continue;
+      if (po.stockAvailabilityHere === "NONE") continue;
+      if ((po.status || "").toUpperCase() === "SHIPPING") continue;
+      const prodNames = (po.productSummary || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      result.push({
+        key,
+        orderId: po.id,
+        orderCode: po.orderCode,
+        orderLabel: po.orderCode ? `#${po.orderCode}` : `#${po.id}`,
+        orderStatus: po.status,
+        awaitingPayment: (po.status || "").toUpperCase() === "PENDING_PAYMENT",
+        reservations: [],
+        activeReservations: [],
+        reprepareReservations: [],
+        bucket: "WORK",
+        stateKind: "WAITING_PREP",
+        dispatchedKg: 0,
+        reservedRemainingKg: 0,
+        needReprepareKg: 0,
+        totalKg: 0,
+        nextExpiresAt: po.createdAt || new Date().toISOString(),
+        itemCount: po.itemCount,
+        products: prodNames.map((name, idx) => ({
+          key: `${key}-${idx}`,
+          name,
+          quantityKg: 0,
+          dispatchedKg: 0,
+          lots: po.lotCode ? [po.lotCode] : [],
+        })),
+      });
+    }
+
     return result.sort((a, b) => {
       const rank = (k: GroupedOrderReservation["stateKind"]) =>
-        k === "ACTIVE" ? 0 : k === "REPREPARE" ? 1 : k === "COMPLETED" ? 2 : 3;
+        k === "ACTIVE"
+          ? 0
+          : k === "WAITING_PREP"
+            ? 1
+            : k === "REPREPARE"
+              ? 2
+              : k === "COMPLETED"
+                ? 3
+                : 4;
       const diff = rank(a.stateKind) - rank(b.stateKind);
       if (diff !== 0) return diff;
       return new Date(b.nextExpiresAt).getTime() - new Date(a.nextExpiresAt).getTime();
     });
-  }, [reservations, locationById]);
+  }, [reservations, pendingOrders, locationById]);
 
   const kpis = useMemo(() => {
     const workGroups = groups.filter((g) => g.bucket === "WORK");
     const historyGroups = groups.filter((g) => g.bucket === "HISTORY");
     const activeOrders = workGroups.filter((g) => g.stateKind === "ACTIVE").length;
-    const reprepareOrders = workGroups.filter((g) => g.stateKind === "REPREPARE").length;
+    const reprepareOrders = workGroups.filter(
+      (g) => g.stateKind === "REPREPARE" || g.stateKind === "WAITING_PREP"
+    ).length;
     const activeKg = roundKg(
       workGroups.reduce((sum, g) => sum + g.reservedRemainingKg, 0)
     );
@@ -302,8 +363,12 @@ export function WarehouseReservationsPanel({
     const q = normalizeSearch(query);
     return groups.filter((g) => {
       if (g.bucket !== viewBucket) return false;
-      if (viewBucket === "WORK" && workFilter !== "ALL" && g.stateKind !== workFilter) {
-        return false;
+      if (viewBucket === "WORK" && workFilter !== "ALL") {
+        if (workFilter === "REPREPARE") {
+          if (g.stateKind !== "REPREPARE" && g.stateKind !== "WAITING_PREP") return false;
+        } else if (g.stateKind !== workFilter) {
+          return false;
+        }
       }
       if (!q) return true;
       const haystack = normalizeSearch(
@@ -362,7 +427,7 @@ export function WarehouseReservationsPanel({
               : "border-[#E4DFD5] bg-white hover:border-amber-400"
           }`}
         >
-          <p className="text-[11px] font-semibold text-[#576B60]">Cần chuẩn bị lại</p>
+          <p className="text-[11px] font-semibold text-[#576B60]">Chờ chuẩn bị hàng</p>
           <p className="mt-1 font-mono text-xl font-bold text-amber-700">
             {kpis.reprepareOrders}{" "}
             <span className="font-sans text-xs font-medium text-[#576B60]">đơn</span>
@@ -563,9 +628,11 @@ export function WarehouseReservationsPanel({
                                 <span className="line-clamp-1" title={p.name}>
                                   {p.name}
                                 </span>
-                                <span className="shrink-0 font-mono text-[11px] font-bold text-[#166534]">
-                                  {quantity(p.quantityKg)} kg
-                                </span>
+                                {p.quantityKg > 0 && (
+                                  <span className="shrink-0 font-mono text-[11px] font-bold text-[#166534]">
+                                    {quantity(p.quantityKg)} kg
+                                  </span>
+                                )}
                               </p>
                               {p.lots.length > 0 && (
                                 <div className="flex flex-wrap gap-1 pl-4">
@@ -591,31 +658,42 @@ export function WarehouseReservationsPanel({
 
                       {/* Col 3: Dispatch Progress */}
                       <td className="px-4 py-3 align-top">
-                        <div className="w-36 space-y-1">
-                          <div className="flex items-baseline justify-between font-mono text-[11px]">
-                            <span className="font-bold text-[#166534]">
-                              {quantity(g.dispatchedKg)} kg
+                        {g.stateKind === "WAITING_PREP" ? (
+                          <div className="space-y-1 text-[11px]">
+                            <span className="font-semibold text-[#16261E]">
+                              {g.itemCount ?? g.products.length} món chờ soạn
                             </span>
-                            <span className="text-[#576B60]">/ {quantity(g.totalKg)} kg</span>
+                            <p className="text-[10px] text-[#166534]">
+                              Kho này có tồn sẵn sàng
+                            </p>
                           </div>
-                          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[#EFECE4]">
-                            <div
-                              className="bg-[#166534] transition-all"
-                              style={{ width: `${progressPct}%` }}
-                            />
-                            <div
-                              className="bg-amber-400 transition-all"
-                              style={{ width: `${reservedPct}%` }}
-                            />
+                        ) : (
+                          <div className="w-36 space-y-1">
+                            <div className="flex items-baseline justify-between font-mono text-[11px]">
+                              <span className="font-bold text-[#166534]">
+                                {quantity(g.dispatchedKg)} kg
+                              </span>
+                              <span className="text-[#576B60]">/ {quantity(g.totalKg)} kg</span>
+                            </div>
+                            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[#EFECE4]">
+                              <div
+                                className="bg-[#166534] transition-all"
+                                style={{ width: `${progressPct}%` }}
+                              />
+                              <div
+                                className="bg-amber-400 transition-all"
+                                style={{ width: `${reservedPct}%` }}
+                              />
+                            </div>
+                            <p className="text-[10px] text-[#576B60]">
+                              {g.reservedRemainingKg > 0
+                                ? `Đang giữ ${quantity(g.reservedRemainingKg)} kg chờ xuất`
+                                : g.needReprepareKg > 0
+                                  ? `Còn ${quantity(g.needReprepareKg)} kg chưa xuất`
+                                  : "Đã xuất đủ"}
+                            </p>
                           </div>
-                          <p className="text-[10px] text-[#576B60]">
-                            {g.reservedRemainingKg > 0
-                              ? `Đang giữ ${quantity(g.reservedRemainingKg)} kg chờ xuất`
-                              : g.needReprepareKg > 0
-                                ? `Còn ${quantity(g.needReprepareKg)} kg chưa xuất`
-                                : "Đã xuất đủ"}
-                          </p>
-                        </div>
+                        )}
                       </td>
 
                       {/* Col 4: Unified Status & Expiry */}
@@ -625,6 +703,11 @@ export function WarehouseReservationsPanel({
                             <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-[#166534]">
                               <Truck size={11} />
                               Đang giữ · chờ xuất
+                            </span>
+                          ) : g.stateKind === "WAITING_PREP" ? (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[10px] font-bold text-sky-900">
+                              <Package size={10} />
+                              Chờ chuẩn bị hàng
                             </span>
                           ) : g.stateKind === "REPREPARE" ? (
                             <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
@@ -732,7 +815,7 @@ export function WarehouseReservationsPanel({
                                 )}
                               </div>
                             </>
-                          ) : g.stateKind === "REPREPARE" ? (() => {
+                          ) : g.stateKind === "REPREPARE" || g.stateKind === "WAITING_PREP" ? (() => {
                             const pendingInfo =
                               (g.orderCode ? pendingByKey.get(`CODE:${g.orderCode}`) : undefined) ??
                               pendingByKey.get(`ID:${g.orderId}`);

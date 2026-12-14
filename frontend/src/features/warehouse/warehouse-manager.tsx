@@ -2131,7 +2131,7 @@ export function WarehouseManager() {
               }
             />
           )}
-          {paginated && (
+          {paginated && !(tab === "Chứng từ & FEFO" && docView === "fefo") && (
             <div className="flex items-center justify-end gap-2.5 text-xs text-[#576B60]">
               <Button
                 size="sm"
