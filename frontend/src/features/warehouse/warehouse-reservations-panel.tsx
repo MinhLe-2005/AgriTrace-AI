@@ -23,7 +23,11 @@ import {
   quantity,
   roundKg,
 } from "./warehouse-utils";
-import type { Reservation, StorageLocation } from "@/types/warehouse";
+import type {
+  PendingWarehouseOrder,
+  Reservation,
+  StorageLocation,
+} from "@/types/warehouse";
 
 function normalizeSearch(text?: string | null) {
   return (text ?? "")
@@ -85,10 +89,13 @@ interface Props {
   busy: boolean;
   reservations: Reservation[];
   reservationsError: unknown;
+  pendingOrders?: PendingWarehouseOrder[];
+  accessibleWarehouses?: { id: string; name: string }[];
   locations: StorageLocation[];
   expiredPaidCount: number;
-  onOpenReserveModal: () => void;
-  onReprepareOrder: (orderId: number, orderLabel: string) => void;
+  onOpenReserveModal: (initialOrderCode?: string) => void;
+  onSwitchWarehouse?: (warehouseId: string) => void;
+  onQuickInbound?: () => void;
   onQuickHandover: (r: Reservation) => void;
   onCreateOutbound: (r: Reservation) => void;
   onReconcile: (r: Reservation) => void;
@@ -102,10 +109,13 @@ export function WarehouseReservationsPanel({
   busy,
   reservations,
   reservationsError,
+  pendingOrders = [],
+  accessibleWarehouses = [],
   locations,
   expiredPaidCount,
   onOpenReserveModal,
-  onReprepareOrder,
+  onSwitchWarehouse,
+  onQuickInbound,
   onQuickHandover,
   onCreateOutbound,
   onReconcile,
@@ -124,6 +134,30 @@ export function WarehouseReservationsPanel({
     () => new Map(locations.map((loc) => [loc.id, loc])),
     [locations]
   );
+
+  const pendingByKey = useMemo(() => {
+    const map = new Map<string, PendingWarehouseOrder>();
+    for (const po of pendingOrders) {
+      if (po.orderCode) map.set(`CODE:${po.orderCode}`, po);
+      map.set(`ID:${po.id}`, po);
+    }
+    return map;
+  }, [pendingOrders]);
+
+  const findAccessibleWarehouseByNames = (namesCsv?: string | null) => {
+    if (!namesCsv || !accessibleWarehouses.length) return null;
+    const parts = namesCsv
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    for (const part of parts) {
+      const match = accessibleWarehouses.find(
+        (w) => w.id !== warehouseId && w.name.trim().toLowerCase() === part
+      );
+      if (match) return match;
+    }
+    return null;
+  };
 
   useEffect(() => {
     setPage(1);
@@ -403,14 +437,14 @@ export function WarehouseReservationsPanel({
             </button>
           </div>
 
-          <Button size="sm" className="h-8 text-xs" onClick={onOpenReserveModal}>
+          <Button size="sm" className="h-8 text-xs" onClick={() => onOpenReserveModal()}>
             + Chuẩn bị hàng cho đơn
           </Button>
 
           {expiredPaidCount > 0 && (
             <button
               type="button"
-              onClick={onOpenReserveModal}
+              onClick={() => onOpenReserveModal()}
               className="rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
             >
               {expiredPaidCount} đơn đã thanh toán cần giữ lại
@@ -698,16 +732,60 @@ export function WarehouseReservationsPanel({
                                 )}
                               </div>
                             </>
-                          ) : g.stateKind === "REPREPARE" ? (
-                            <Button
-                              size="sm"
-                              className="h-8 whitespace-nowrap bg-amber-600 px-3 text-xs text-white hover:bg-amber-700"
-                              disabled={busy || !warehouseActive}
-                              onClick={() => onReprepareOrder(g.orderId, g.orderLabel)}
-                            >
-                              Chuẩn bị hàng
-                            </Button>
-                          ) : (
+                          ) : g.stateKind === "REPREPARE" ? (() => {
+                            const pendingInfo =
+                              (g.orderCode ? pendingByKey.get(`CODE:${g.orderCode}`) : undefined) ??
+                              pendingByKey.get(`ID:${g.orderId}`);
+                            const noStockHere = pendingInfo?.stockAvailabilityHere === "NONE";
+                            const targetWh = findAccessibleWarehouseByNames(
+                              pendingInfo?.suggestedWarehouses
+                            );
+                            if (noStockHere) {
+                              return (
+                                <div className="flex flex-col items-end gap-1">
+                                  <span className="whitespace-nowrap rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                                    Kho này hết tồn / quá hạn
+                                  </span>
+                                  <div className="flex flex-wrap justify-end gap-1">
+                                    {targetWh && onSwitchWarehouse && (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-7 whitespace-nowrap border-sky-200 bg-sky-50 px-2.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                                        onClick={() => onSwitchWarehouse(targetWh.id)}
+                                      >
+                                        Mở {targetWh.name} →
+                                      </Button>
+                                    )}
+                                    {onQuickInbound && (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-7 whitespace-nowrap px-2.5 text-[11px]"
+                                        disabled={busy || !warehouseActive}
+                                        onClick={onQuickInbound}
+                                      >
+                                        Nhập lô mới
+                                      </Button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            }
+                            return (
+                              <Button
+                                size="sm"
+                                className="h-8 whitespace-nowrap bg-amber-600 px-3 text-xs text-white hover:bg-amber-700"
+                                disabled={busy || !warehouseActive}
+                                title="Mở bảng xem trước lô & kệ lấy hàng trước khi giữ hàng"
+                                onClick={() =>
+                                  onOpenReserveModal(g.orderCode || String(g.orderId))
+                                }
+                              >
+                                Xem lô &amp; Chuẩn bị
+                              </Button>
+                            );
+                          })() : (
                             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-[#576B60]">
                               <CheckCircle2 size={13} className="text-[#166534]" />
                               Hoàn tất

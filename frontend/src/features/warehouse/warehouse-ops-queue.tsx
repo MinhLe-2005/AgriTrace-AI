@@ -1515,34 +1515,55 @@ export function WarehouseOpsQueue({
                                 );
                               })()
                             ) : canOperate && onPrepareOrder && !isShipping ? (
-                              <Button
-                                size="sm"
-                                disabled={
-                                  !warehouseActive ||
-                                  order.stockAvailabilityHere === "NONE" ||
-                                  busyOrderCode === order.orderCode
-                                }
-                                title={
-                                  order.stockAvailabilityHere === "NONE"
-                                    ? order.suggestedWarehouses
-                                      ? `Kho này chưa có tồn. Kho có hàng: ${order.suggestedWarehouses}`
-                                      : "Kho này chưa có tồn cho sản phẩm trong đơn"
-                                    : "Bắt đầu chuẩn bị hàng ngay cho đơn này"
-                                }
-                                className="h-7 whitespace-nowrap px-2.5 text-[11px]"
-                                onClick={async () => {
-                                  setBusyOrderCode(order.orderCode);
-                                  try {
-                                    await onPrepareOrder(order.id, order.orderCode);
-                                  } finally {
-                                    setBusyOrderCode(null);
+                              order.stockAvailabilityHere === "NONE" ? (() => {
+                                const targetWh = findAccessibleWarehouseByNames(
+                                  order.suggestedWarehouses
+                                );
+                                return targetWh && onSwitchWarehouse ? (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    className="h-7 whitespace-nowrap border-sky-200 bg-sky-50 px-2.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                                    title={`Kho này hết tồn. Chuyển sang ${targetWh.name} để chuẩn bị hàng`}
+                                    onClick={() => onSwitchWarehouse(targetWh.id)}
+                                  >
+                                    Mở kho có tồn →
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={!warehouseActive}
+                                    className="h-7 whitespace-nowrap px-2.5 text-[11px]"
+                                    title="Kho này chưa có tồn khả dụng — nhập lô mới để chuẩn bị đơn"
+                                    onClick={() => onCreateDocument("INBOUND")}
+                                  >
+                                    Nhập lô mới
+                                  </Button>
+                                );
+                              })() : (
+                                <Button
+                                  size="sm"
+                                  disabled={
+                                    !warehouseActive ||
+                                    busyOrderCode === order.orderCode
                                   }
-                                }}
-                              >
-                                {busyOrderCode === order.orderCode
-                                  ? "Đang xử lý…"
-                                  : "Chuẩn bị hàng"}
-                              </Button>
+                                  title="Bắt đầu chuẩn bị hàng ngay cho đơn này"
+                                  className="h-7 whitespace-nowrap px-2.5 text-[11px]"
+                                  onClick={async () => {
+                                    setBusyOrderCode(order.orderCode);
+                                    try {
+                                      await onPrepareOrder(order.id, order.orderCode);
+                                    } finally {
+                                      setBusyOrderCode(null);
+                                    }
+                                  }}
+                                >
+                                  {busyOrderCode === order.orderCode
+                                    ? "Đang xử lý…"
+                                    : "Chuẩn bị hàng"}
+                                </Button>
+                              )
                             ) : (
                               <span className="whitespace-nowrap text-[11px] text-[#576B60]">—</span>
                             )}

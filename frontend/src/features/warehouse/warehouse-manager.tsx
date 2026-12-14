@@ -1883,18 +1883,19 @@ export function WarehouseManager() {
                 busy={busy}
                 reservations={reservations.data ?? []}
                 reservationsError={reservations.error}
+                pendingOrders={pendingOrders.data ?? []}
+                accessibleWarehouses={(warehouses.data ?? []).map((w) => ({
+                  id: w.id,
+                  name: w.name,
+                }))}
                 locations={locations.data ?? []}
                 expiredPaidCount={expiredPaidOrders.data?.length ?? 0}
-                onOpenReserveModal={() => {
-                  setReservingOrderCode("");
+                onOpenReserveModal={(initialCode) => {
+                  setReservingOrderCode(initialCode ?? "");
                   setReserving(true);
                 }}
-                onReprepareOrder={(orderId, orderLabel) =>
-                  run(
-                    () => service.prepareOrder(id, orderId),
-                    `Đơn ${orderLabel} đã được giữ hàng lại — sẵn sàng Xuất & Bàn giao.`
-                  )
-                }
+                onSwitchWarehouse={(targetWhId) => setId(targetWhId)}
+                onQuickInbound={() => openNewDocument("INBOUND")}
                 onQuickHandover={(r) => {
                   const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
                   const defaultRef = "BB-" + (r.orderCode || r.orderId);
