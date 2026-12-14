@@ -207,18 +207,24 @@ public class DistributorShipmentChatService {
                 .shipmentItemId(item.getId()).lotCode(item.getLotCode())
                 .messageType(DistributorShipmentMessageType.valueOf(type)).senderId(new UUID(0L, 0L))
                 .senderEmail("system@agritrace.local").senderName("Hệ thống AgriTrace")
-                .senderRole(DistributorMessageSenderRole.ADMIN).content(body).build());
+                .senderRole(DistributorMessageSenderRole.SYSTEM).content(body).build());
         List<String> recipients = new ArrayList<>(recipientEmails(shipment, false, true));
         recipients.add(normalize(shipment.getDistributorEmail()));
         recipients = recipients.stream().filter(v -> !v.isBlank()).distinct().toList();
         messageReadRepository.saveAll(recipients.stream().map(recipient -> DistributorShipmentMessageRead.unread(saved, recipient)).toList());
-        notificationService.notifyAdmins(DistributorNotificationType.INCIDENT_REPORTED, "Sự cố giao nhận", body, shipment.getShipmentCode());
         events.publishEvent(new DistributorShipmentMessageCreated(toResponse(saved, "", Set.of()), recipients));
     }
 
     @Transactional
     public void createTemperatureAlert(Shipment shipment, com.example.myfullstackapp.entity.ShipmentItem item,
                                        double actualTemperature, String requirement, String note) {
+        if (messageRepository.existsByShipmentCodeIgnoreCaseAndShipmentItemIdAndMessageTypeAndSentAtAfter(
+                shipment.getShipmentCode(),
+                item.getId(),
+                DistributorShipmentMessageType.TEMPERATURE_ALERT,
+                Instant.now().minus(java.time.Duration.ofMinutes(30)))) {
+            return;
+        }
         String body = "[CẢNH BÁO CHUỖI LẠNH]\nLô: " + item.getLotCode() + "\nNhiệt độ ghi nhận: "
                 + actualTemperature + "°C\nNgưỡng: " + requirement
                 + (note == null || note.isBlank() ? "\nCần Admin/QA đánh giá; chưa kết luận hư hỏng." : "\nGhi chú: " + note.trim());
@@ -227,7 +233,7 @@ public class DistributorShipmentChatService {
                 .orderItemId(item.getOrderItem().getId()).shipmentItemId(item.getId()).lotCode(item.getLotCode())
                 .messageType(DistributorShipmentMessageType.TEMPERATURE_ALERT).senderId(new UUID(0L, 0L))
                 .senderEmail("system@agritrace.local").senderName("Hệ thống AgriTrace")
-                .senderRole(DistributorMessageSenderRole.ADMIN).content(body).build());
+                .senderRole(DistributorMessageSenderRole.SYSTEM).content(body).build());
         List<String> recipients = new ArrayList<>(recipientEmails(shipment, false, true));
         recipients.add(normalize(shipment.getDistributorEmail()));
         recipients = recipients.stream().filter(v -> !v.isBlank()).distinct().toList();
