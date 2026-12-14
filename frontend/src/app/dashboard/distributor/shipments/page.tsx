@@ -2,11 +2,13 @@
 
 import {
   CalendarClock,
+  Lock,
   MapPin,
   Plus,
   Search,
   Thermometer,
   Truck,
+  Warehouse as WarehouseIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -124,6 +126,13 @@ export default function DistributorShipmentsPage() {
       : approvedLots.find(
           (lot) => lot.code.toLowerCase() === form.lotCode.trim().toLowerCase()
         );
+  const lockedOriginWarehouse = useMemo(
+    () =>
+      prefilledOrder && form.originWarehouseId
+        ? destinations.find((item) => item.id === form.originWarehouseId)
+        : undefined,
+    [destinations, form.originWarehouseId, prefilledOrder]
+  );
 
   const refreshWarehouseDirectory = useCallback(async () => {
     setIsLoadingWarehouses(true);
@@ -612,48 +621,88 @@ export default function DistributorShipmentsPage() {
                 />
               </Field>
             </div>
-            <Field label="Kho xuất phát (nếu lấy từ kho)">
-              <select
-                value={form.originWarehouseId ?? ""}
-                disabled={isLoadingWarehouses}
-                onChange={(event) => {
-                  const warehouse = destinations.find((item) => item.id === event.target.value);
-                  setForm((current) => ({
-                    ...current,
-                    originWarehouseId: warehouse?.id,
-                    origin: warehouse ? warehouse.name : current.origin,
-                    plannedQuantityKg: warehouse ? undefined : current.plannedQuantityKg,
-                    destinationWarehouseId:
-                      warehouse && current.destinationWarehouseId === warehouse.id
-                        ? undefined
-                        : current.destinationWarehouseId,
-                  }));
-                }}
-                className="field"
-              >
-                <option value="">
-                  {isLoadingWarehouses
-                    ? "Đang đồng bộ danh mục kho..."
-                    : "Chọn kho xuất (hoặc nhập điểm lấy hàng tại nông trại bên dưới)"}
-                </option>
-                {destinations.map((warehouse) => (
-                  <option key={warehouse.id} value={warehouse.id}>
-                    {warehouse.code ? `[${warehouse.code}] ` : ""}
-                    {warehouse.name} · {warehouse.location}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {!form.originWarehouseId && (
-              <Field label="Điểm xuất phát *">
-                <input
-                  required
-                  value={form.origin}
-                  onChange={(event) => updateForm("origin", event.target.value)}
-                  placeholder="Tên nông trại / địa điểm xuất phát"
-                  className="field"
-                />
-              </Field>
+            {prefilledOrder && form.originWarehouseId ? (
+              <div className="space-y-1">
+                <span className="block text-[11px] font-bold text-gray-600">
+                  Kho lấy hàng (đã đóng gói)
+                </span>
+                <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5 text-xs">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <WarehouseIcon
+                      size={16}
+                      className="mt-0.5 shrink-0 text-emerald-700"
+                    />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-gray-900">
+                          {lockedOriginWarehouse?.name || form.origin}
+                        </span>
+                        {lockedOriginWarehouse?.code && (
+                          <span className="rounded-md border border-emerald-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
+                            {lockedOriginWarehouse.code}
+                          </span>
+                        )}
+                      </div>
+                      {lockedOriginWarehouse?.location && (
+                        <p className="flex items-center gap-1 text-[11px] text-gray-600">
+                          <MapPin size={11} className="shrink-0 text-emerald-700" />
+                          <span>{lockedOriginWarehouse.location}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                    <Lock size={10} />
+                    Cố định
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <>
+                <Field label="Kho xuất phát (nếu lấy từ kho)">
+                  <select
+                    value={form.originWarehouseId ?? ""}
+                    disabled={isLoadingWarehouses}
+                    onChange={(event) => {
+                      const warehouse = destinations.find((item) => item.id === event.target.value);
+                      setForm((current) => ({
+                        ...current,
+                        originWarehouseId: warehouse?.id,
+                        origin: warehouse ? warehouse.name : current.origin,
+                        plannedQuantityKg: warehouse ? undefined : current.plannedQuantityKg,
+                        destinationWarehouseId:
+                          warehouse && current.destinationWarehouseId === warehouse.id
+                            ? undefined
+                            : current.destinationWarehouseId,
+                      }));
+                    }}
+                    className="field"
+                  >
+                    <option value="">
+                      {isLoadingWarehouses
+                        ? "Đang đồng bộ danh mục kho..."
+                        : "Chọn kho xuất (hoặc nhập điểm lấy hàng tại nông trại bên dưới)"}
+                    </option>
+                    {destinations.map((warehouse) => (
+                      <option key={warehouse.id} value={warehouse.id}>
+                        {warehouse.code ? `[${warehouse.code}] ` : ""}
+                        {warehouse.name} · {warehouse.location}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {!form.originWarehouseId && (
+                  <Field label="Điểm xuất phát *">
+                    <input
+                      required
+                      value={form.origin}
+                      onChange={(event) => updateForm("origin", event.target.value)}
+                      placeholder="Tên nông trại / địa điểm xuất phát"
+                      className="field"
+                    />
+                  </Field>
+                )}
+              </>
             )}
             {!prefilledOrder && (
               <Field label="Kho đích">

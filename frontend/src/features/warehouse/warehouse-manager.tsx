@@ -277,6 +277,9 @@ export function WarehouseManager() {
     retry: false,
   });
   const isSystemAdmin = myAccess.data?.scopeMode === "ADMIN";
+  const isAdmin =
+    isSystemAdmin ||
+    !!user?.roles.some((r) => ["ADMIN", "ROLE_ADMIN"].includes(r));
   const isNetworkAdmin =
     isSystemAdmin || myAccess.data?.scopeMode === "NETWORK_FALLBACK";
   const currentGrant = myAccess.data?.grants.find((g) => g.warehouseId === id);
@@ -1254,7 +1257,13 @@ export function WarehouseManager() {
             )}
           </div>
 
-          <div className="flex w-full flex-wrap items-center gap-1 border-t border-[#EFECE4] pt-2 lg:hidden">
+          <div
+            className={
+              isAdmin
+                ? "flex w-full flex-wrap items-center gap-1 border-t border-[#EFECE4] pt-2"
+                : "flex w-full flex-wrap items-center gap-1 border-t border-[#EFECE4] pt-2 lg:hidden"
+            }
+          >
             {tabs.map((t) => (
               <button
                 key={t}

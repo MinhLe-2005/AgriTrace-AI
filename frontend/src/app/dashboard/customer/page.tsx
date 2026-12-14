@@ -1525,9 +1525,12 @@ function CustomerDashboardContent() {
             onClick={() => setActiveTab("messages")}
             className="text-center group transition-transform hover:-translate-y-0.5 relative"
           >
-            <div className="text-lg sm:text-xl font-extrabold text-[#16261E] group-hover:text-[#166534]">
+            <div className="min-h-[28px] flex items-center justify-center text-lg sm:text-xl font-extrabold text-[#16261E] group-hover:text-[#166534]">
               {unreadMessagesCount > 0 ? (
-                <span className="text-red-600 font-black animate-pulse">{unreadMessagesCount} mới</span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-[#166534] tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#166534]" />
+                  {unreadMessagesCount} mới
+                </span>
               ) : (
                 <span className="inline-flex items-center justify-center gap-1"><MessageSquare size={16} /> Chat</span>
               )}
@@ -1597,7 +1600,7 @@ function CustomerDashboardContent() {
           <MessageSquare size={16} className={activeTab === "messages" ? "text-[#166534]" : ""} />
           <span>Hộp Thư & Trò Chuyện</span>
           {unreadMessagesCount > 0 && (
-            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-red-600 text-white font-bold animate-pulse">
+            <span className="ml-1 inline-flex items-center justify-center min-w-[18px] px-1.5 py-0.5 rounded-full text-[10px] leading-none font-bold bg-[#166534] text-white tabular-nums">
               {unreadMessagesCount}
             </span>
           )}
@@ -1649,7 +1652,7 @@ function CustomerDashboardContent() {
           <Bell size={16} className={activeTab === "notifications" ? "text-[#166534]" : ""} />
           <span>Thông báo</span>
           {unreadCount > 0 && (
-            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-red-100 text-red-700 font-bold">
+            <span className="ml-1 inline-flex items-center justify-center min-w-[18px] px-1.5 py-0.5 rounded-full text-[10px] leading-none font-bold bg-[#166534] text-white tabular-nums">
               {unreadCount}
             </span>
           )}
@@ -2603,22 +2606,22 @@ function CustomerDashboardContent() {
       {/* TAB 3: THÔNG BÁO                                          */}
       {/* ========================================================= */}
       {activeTab === "notifications" && (
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-5 sm:p-6 shadow-xs space-y-5 animate-fade-in-up">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
+        <div className="rounded-2xl border border-[#E4DFD5] bg-white p-5 sm:p-6 shadow-2xs space-y-4 animate-fade-in-up">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#EFECE4]">
             <div>
-              <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-                <Bell size={18} className="text-emerald-700" />
-                Hộp Thư Thông Báo Của Bạn
+              <h2 className="text-base font-bold text-[#16261E] flex items-center gap-2">
+                <Bell size={18} className="text-[#166534]" />
+                Hộp Thư Thông Báo
               </h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Cập nhật hành trình đơn hàng, mã giảm giá mới và nhật ký an toàn thực phẩm.
+              <p className="text-xs text-[#576B60] mt-0.5">
+                Cập nhật hành trình đơn hàng, ưu đãi và nhật ký truy xuất an toàn.
               </p>
             </div>
 
             {unreadCount > 0 && (
               <button
                 onClick={() => markAllAsRead()}
-                className="px-3.5 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 text-xs font-semibold transition-colors flex items-center gap-1.5 self-start sm:self-auto"
+                className="h-8 px-3 rounded-xl bg-emerald-50 text-[#166534] hover:bg-emerald-100/80 border border-emerald-200 text-xs font-semibold transition-colors inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
               >
                 <CheckCheck size={14} />
                 <span>Đánh dấu đã đọc tất cả ({unreadCount})</span>
@@ -2627,7 +2630,7 @@ function CustomerDashboardContent() {
           </div>
 
           {/* Notification Filter */}
-          <div className="flex items-center gap-2 text-xs flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             {(
               [
                 { key: "ALL", label: "Tất cả" },
@@ -2641,10 +2644,10 @@ function CustomerDashboardContent() {
                 key={tab.key}
                 onClick={() => setNotifFilter(tab.key)}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg font-semibold transition-colors",
+                  "rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer",
                   notifFilter === tab.key
-                    ? "bg-emerald-700 text-white"
-                    : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                    ? "border-[#166534] bg-[#166534] text-white"
+                    : "border-[#E4DFD5] bg-[#FBF9F5] text-[#45564D] hover:bg-[#F4F1EA]"
                 )}
               >
                 {tab.label}
@@ -2653,10 +2656,13 @@ function CustomerDashboardContent() {
           </div>
 
           {/* Notifications List */}
-          <div className="divide-y divide-gray-100">
+          <div className="space-y-2.5">
             {filteredNotifs.length === 0 ? (
-              <div className="py-12 text-center text-gray-400 text-xs">
-                Không có thông báo nào trong mục này.
+              <div className="py-12 rounded-xl border border-dashed border-[#E4DFD5] bg-[#FBF9F5]/60 text-center space-y-1.5">
+                <Bell size={20} className="mx-auto text-[#576B60]/60" />
+                <p className="text-xs font-medium text-[#576B60]">
+                  Không có thông báo nào trong mục này.
+                </p>
               </div>
             ) : (
               filteredNotifs.map((n) => (
@@ -2666,48 +2672,57 @@ function CustomerDashboardContent() {
                     if (!n.read) markAsRead(n.id);
                   }}
                   className={cn(
-                    "py-4 px-3 sm:px-4 rounded-xl transition-colors flex items-start justify-between gap-4 group cursor-pointer",
-                    !n.read ? "bg-emerald-50/40 hover:bg-emerald-50/70" : "hover:bg-gray-50"
+                    "rounded-xl border border-[#EFECE4] p-3.5 transition flex items-start justify-between gap-3.5 group cursor-pointer",
+                    !n.read
+                      ? "border-l-[3px] border-l-[#166534] bg-[#FBF9F5]/80 hover:bg-[#F4F1EA]/60"
+                      : "bg-white hover:bg-[#FBF9F5]/50"
                   )}
                 >
-                  <div className="flex items-start gap-3.5 flex-1 min-w-0">
+                  <div className="flex items-start gap-3 flex-1 min-w-0">
                     <div
                       className={cn(
-                        "w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5",
+                        "w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5",
                         n.type === "order"
-                          ? "bg-blue-100 text-blue-700"
+                          ? "bg-sky-50/80 text-sky-700 border-sky-200/80"
                           : n.type === "voucher"
-                          ? "bg-amber-100 text-amber-700"
+                          ? "bg-amber-50/80 text-amber-800 border-amber-200/80"
                           : n.type === "promo"
-                          ? "bg-rose-100 text-rose-700"
+                          ? "bg-rose-50/80 text-rose-700 border-rose-200/80"
                           : n.type === "season"
-                          ? "bg-orange-100 text-orange-700"
-                          : "bg-emerald-100 text-emerald-700"
+                          ? "bg-emerald-50/80 text-[#166534] border-emerald-200/80"
+                          : "bg-[#F4F1EA] text-[#166534] border-[#E4DFD5]"
                       )}
                     >
                       {n.type === "order" ? (
-                        <Truck size={17} />
+                        <Truck size={16} />
                       ) : n.type === "voucher" ? (
-                        <Gift size={17} />
+                        <Gift size={16} />
                       ) : n.type === "promo" ? (
-                        <Sparkles size={17} />
+                        <Sparkles size={16} />
                       ) : n.type === "season" ? (
-                        <Sprout size={17} />
+                        <Sprout size={16} />
                       ) : (
-                        <ShieldCheck size={17} />
+                        <ShieldCheck size={16} />
                       )}
                     </div>
 
                     <div className="space-y-1 flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-bold text-gray-900">{n.title}</h4>
+                        <h4
+                          className={cn(
+                            "text-sm text-[#16261E] leading-snug",
+                            !n.read ? "font-bold" : "font-semibold"
+                          )}
+                        >
+                          {n.title}
+                        </h4>
                         {!n.read && (
-                          <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#166534] shrink-0" />
                         )}
                       </div>
-                      <p className="text-xs text-gray-600 leading-relaxed">{n.message}</p>
-                      <div className="flex items-center gap-3 pt-1 text-[11px] text-gray-400">
-                        <span>{n.createdAt}</span>
+                      <p className="text-xs text-[#576B60] leading-relaxed">{n.message}</p>
+                      <div className="flex items-center gap-3 pt-1 text-[11px] text-[#576B60]/80">
+                        <span className="tabular-nums">{n.createdAt}</span>
                         {n.link && (
                           <Link
                             href={n.link}
@@ -2715,7 +2730,7 @@ function CustomerDashboardContent() {
                               e.stopPropagation();
                               markAsRead(n.id);
                             }}
-                            className="text-emerald-700 font-semibold hover:underline flex items-center gap-1"
+                            className="text-[#166534] font-semibold hover:underline inline-flex items-center gap-1"
                           >
                             <span>Xem chi tiết</span>
                             <ExternalLink size={11} />
@@ -2725,7 +2740,7 @@ function CustomerDashboardContent() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0 sm:opacity-70 sm:group-hover:opacity-100 transition-opacity">
                     {!n.read && (
                       <button
                         onClick={(e) => {
@@ -2733,7 +2748,7 @@ function CustomerDashboardContent() {
                           markAsRead(n.id);
                         }}
                         title="Đánh dấu đã đọc"
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-emerald-700 hover:bg-white transition-colors"
+                        className="p-1.5 rounded-lg border border-transparent text-[#576B60] hover:text-[#166534] hover:bg-emerald-50 hover:border-emerald-200 transition-colors cursor-pointer"
                       >
                         <Check size={14} />
                       </button>
@@ -2744,7 +2759,7 @@ function CustomerDashboardContent() {
                         deleteNotification(n.id);
                       }}
                       title="Xóa thông báo"
-                      className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-white transition-colors"
+                      className="p-1.5 rounded-lg border border-transparent text-[#576B60] hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
                     >
                       <Trash2 size={14} />
                     </button>

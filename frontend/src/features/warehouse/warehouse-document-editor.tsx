@@ -570,6 +570,15 @@ export function WarehouseDocumentEditor({
           </p>
         )}
 
+        {(type === "DISPOSAL" || type === "ADJUSTMENT") && (
+          <p className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+            <AlertCircle size={15} className="mt-0.5 shrink-0 text-amber-700" />
+            <span>
+              <strong>Nguyên tắc 2 người duyệt:</strong> nên <strong>Lưu nháp</strong> để Quản lý kho hoặc nhân sự khác xác nhận.
+            </span>
+          </p>
+        )}
+
         {type === "OUTBOUND" && (
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-950">
             <span>Hệ thống tự ưu tiên lô gần hạn sử dụng nhất khi xuất kho.</span>

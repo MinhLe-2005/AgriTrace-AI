@@ -254,6 +254,12 @@ function isUrgentSlot(slot?: string | null) {
   return s.includes("hỏa tốc") || s.includes("hoa toc") || s.includes("trong ngày") || s.includes("24h");
 }
 
+function formatWarehouseDisplay(name?: string | null) {
+  const trimmed = (name || "").trim();
+  if (!trimmed) return "Kho này";
+  return /^kho\b/i.test(trimmed) ? trimmed : `Kho ${trimmed}`;
+}
+
 function escapeHtml(text: string) {
   return text
     .replace(/&/g, "&amp;")
@@ -1506,7 +1512,7 @@ export function WarehouseOpsQueue({
               <div className="space-y-2 p-6 text-center text-xs text-[#576B60]">
                 <p>
                   {!showOtherWarehouses && otherWarehouseOrderCount > 0
-                    ? `Kho ${warehouseName || "này"} hiện không có đơn cần chuẩn bị khớp bộ lọc.`
+                    ? `${formatWarehouseDisplay(warehouseName)} hiện không có đơn cần chuẩn bị khớp bộ lọc.`
                     : "Không có đơn hàng nào khớp bộ lọc."}
                 </p>
                 {!showOtherWarehouses && otherWarehouseOrderCount > 0 && (

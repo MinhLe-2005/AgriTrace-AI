@@ -12,7 +12,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { Select } from "@/components/ui/select";
 import { toast } from "@/stores/toast-store";
 import { quantity } from "./warehouse-utils";
 
@@ -79,7 +78,7 @@ function printHandoverReceipt(data: {
   }
   const shipText = data.shipment
     ? `${data.shipment.shipmentCode} · ${data.shipment.driverName || "Tài xế"} · ${data.shipment.vehicleNumber || "—"}`
-    : data.shipmentCode || "Chưa gán chuyến (tự giao / chờ điều xe)";
+    : data.shipmentCode || "Chờ bên Vận chuyển điều phối xe";
 
   popup.document.write(`<!doctype html>
 <html lang="vi">
@@ -164,17 +163,11 @@ export function WarehouseHandoverModal({
     });
   }, [shipmentOptions, target.orderCode, target.defaultShipmentCode]);
 
-  const [shipmentCode, setShipmentCode] = useState(
-    target.defaultShipmentCode ?? matchingShipments[0]?.shipmentCode ?? ""
-  );
+  const assignedShipment = matchingShipments[0];
+  const shipmentCode = assignedShipment?.shipmentCode ?? "";
   const [handoverTempC, setHandoverTempC] = useState("4.0");
   const [note, setNote] = useState("");
   const [completed, setCompleted] = useState(false);
-
-  const selectedShipment = useMemo(
-    () => matchingShipments.find((s) => s.shipmentCode === shipmentCode),
-    [matchingShipments, shipmentCode]
-  );
 
   const canSubmit = !busy && !!reference.trim();
 
@@ -182,14 +175,14 @@ export function WarehouseHandoverModal({
     if (!canSubmit) return;
     const finalNote = [
       note.trim(),
-      handoverTempC.trim() ? `Nhiệt độ bàn giao: ${handoverTempC.trim()}°C` : "",
+      handoverTempC.trim() ? `Nhiệt độ kiểm tra: ${handoverTempC.trim()}°C` : "",
     ]
       .filter(Boolean)
       .join(" · ");
     const ok = await onConfirm({
       reference: reference.trim() || defaultRef,
       shipmentCode: shipmentCode.trim() || undefined,
-      note: finalNote || `Xuất & bàn giao đơn #${target.orderCode}`,
+      note: finalNote || `Đóng gói & xuất kho đơn #${target.orderCode}`,
     });
     if (ok) {
       setCompleted(true);
@@ -200,8 +193,8 @@ export function WarehouseHandoverModal({
     <Modal
       title={
         completed
-          ? `Đã bàn giao đơn #${target.orderCode}`
-          : `Xuất & Bàn giao · #${target.orderCode}`
+          ? `Đã đóng gói & xuất kho · #${target.orderCode}`
+          : `Đóng gói & Xuất kho · #${target.orderCode}`
       }
       onClose={() => {
         if (!busy) onClose();
@@ -209,11 +202,11 @@ export function WarehouseHandoverModal({
     >
       {completed ? (
         <div className="space-y-4 text-xs">
-          <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-[#166534]">
+          <div className="flex items-start gap-2.5 rounded-2xl border border-[#166534]/20 bg-[#F4F1EA] p-3.5 text-[#166534]">
             <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
             <div className="space-y-1">
               <p className="text-sm font-bold">
-                Đã xuất kho và xác nhận bàn giao thành công!
+                Đã xác nhận đóng gói &amp; xuất kho
               </p>
               <p className="text-[#16261E]">
                 Biên bản <strong className="font-mono">{reference}</strong>
@@ -223,7 +216,7 @@ export function WarehouseHandoverModal({
                     · Chuyến <strong className="font-mono">{shipmentCode}</strong>
                   </>
                 ) : (
-                  " · Chờ Vận chuyển gán xe"
+                  " · Sẵn sàng chờ Vận chuyển tới lấy"
                 )}
               </p>
             </div>
@@ -241,7 +234,7 @@ export function WarehouseHandoverModal({
                   warehouseName,
                   productSummary: target.productSummary || "Theo phiếu xuất kho",
                   totalKg: target.totalKg,
-                  shipment: selectedShipment,
+                  shipment: assignedShipment,
                   shipmentCode: shipmentCode.trim() || undefined,
                   tempC: handoverTempC.trim(),
                   note: note.trim(),
@@ -249,7 +242,7 @@ export function WarehouseHandoverModal({
               }
             >
               <Printer size={14} />
-              In biên bản bàn giao
+              In biên bản
             </Button>
             <Button size="sm" onClick={onClose}>
               Hoàn tất
@@ -265,7 +258,7 @@ export function WarehouseHandoverModal({
                 #{target.orderCode}
               </span>
               {target.totalKg != null && target.totalKg > 0 && (
-                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#166534]">
+                <span className="rounded-full bg-[#166534]/10 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#166534]">
                   {quantity(target.totalKg)} kg
                 </span>
               )}
@@ -281,13 +274,13 @@ export function WarehouseHandoverModal({
               <div className="flex items-start gap-2">
                 <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-700" />
                 <div>
-                  <p className="font-bold">Cảnh báo xuất một phần đơn hàng</p>
+                  <p className="font-bold">Xuất một phần đơn hàng</p>
                   <p className="mt-0.5 text-[11px] text-amber-900">
-                    Kho này chỉ đáp ứng một phần các món của đơn.
+                    Kho hiện chỉ đủ một phần đơn
                     {target.suggestedWarehouses
-                      ? ` Kho có phần còn lại: ${target.suggestedWarehouses}.`
-                      : ""}{" "}
-                    Bạn có thể xuất tách đợt hoặc tạo phiếu chuyển kho gom hàng về 1 đầu xuất.
+                      ? ` · Phần còn lại tại: ${target.suggestedWarehouses}`
+                      : ""}
+                    .
                   </p>
                 </div>
               </div>
@@ -309,59 +302,60 @@ export function WarehouseHandoverModal({
             </div>
           )}
 
-          {/* Cold-chain shipment selector (only shipments actually linked to this order) */}
-          <div className="space-y-1.5">
-            <label className="block font-semibold text-[#16261E]">
-              Chuyến xe lạnh nhận hàng
-            </label>
-            {matchingShipments.length > 0 ? (
-              <>
-                <Select
-                  value={shipmentCode}
-                  onChange={(e) => setShipmentCode(e.target.value)}
-                  className="h-9 text-xs"
-                >
-                  <option value="">— Chưa gán chuyến cụ thể (bàn giao trực tiếp) —</option>
-                  {matchingShipments.map((s) => (
-                    <option key={s.shipmentCode} value={s.shipmentCode}>
-                      {s.shipmentCode}
-                      {s.vehicleNumber ? ` · ${s.vehicleNumber}` : ""}
-                      {s.driverName ? ` · ${s.driverName}` : ""}
-                      {s.temperatureC != null ? ` (${s.temperatureC}°C)` : ""}
-                    </option>
-                  ))}
-                </Select>
-                {selectedShipment && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-950">
-                    <Truck size={13} className="text-sky-700" />
-                    <span className="font-semibold">
-                      {selectedShipment.driverName || "Tài xế"}
-                    </span>
-                    {selectedShipment.vehicleNumber && (
-                      <span className="font-mono">{selectedShipment.vehicleNumber}</span>
-                    )}
-                    {selectedShipment.temperatureC != null && (
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-white px-2 py-0.5 font-mono font-bold text-sky-800">
-                        <Thermometer size={10} />
-                        {selectedShipment.temperatureC}°C
-                      </span>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 text-[11px] text-sky-950">
-                Đơn <strong className="font-mono">#{target.orderCode}</strong> hiện{" "}
-                <strong>chưa được bên Vận chuyển gán chuyến xe lạnh</strong>. Bạn vẫn có thể bấm{" "}
-                <strong>Xác nhận Xuất &amp; Bàn giao</strong> ngay (kho ghi nhận xuất hàng sẵn sàng cho bên Vận chuyển tới lấy).
+          {/* Dispatch info (read-only: assigned by Distributor) */}
+          {assignedShipment ? (
+            <div className="space-y-2 rounded-2xl border border-[#E4DFD5] bg-[#F4F1EA]/75 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#576B60]">
+                  <Truck size={13} className="text-[#166534]" />
+                  Chuyến xe do Vận chuyển điều phối
+                </span>
+                <span className="rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#16261E]">
+                  {assignedShipment.shipmentCode}
+                </span>
               </div>
-            )}
-          </div>
+              {(assignedShipment.vehicleNumber ||
+                assignedShipment.driverName ||
+                assignedShipment.temperatureC != null) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#16261E]">
+                  {assignedShipment.vehicleNumber && (
+                    <span>
+                      <span className="text-[#576B60]">Biển số:</span>{" "}
+                      <strong className="font-mono font-semibold">
+                        {assignedShipment.vehicleNumber}
+                      </strong>
+                    </span>
+                  )}
+                  {assignedShipment.driverName && (
+                    <span>
+                      <span className="text-[#576B60]">Tài xế:</span>{" "}
+                      <strong className="font-semibold">
+                        {assignedShipment.driverName}
+                      </strong>
+                    </span>
+                  )}
+                  {assignedShipment.temperatureC != null && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E4DFD5] bg-[#FBF9F5] px-2 py-0.5 font-mono font-semibold text-[#166534]">
+                      <Thermometer size={11} />
+                      {assignedShipment.temperatureC}°C
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 rounded-xl border border-[#E4DFD5] bg-[#F4F1EA] px-3 py-2 text-[11px] text-[#576B60]">
+              <Truck size={13} className="shrink-0 text-[#576B60]" />
+              <span>
+                Chưa có xe điều phối — Kho xác nhận đóng gói &amp; xuất sẵn sàng để bên Vận chuyển tới lấy.
+              </span>
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
               <span className="font-semibold text-[#16261E]">
-                Mã biên bản bàn giao <span className="text-rose-600">*</span>
+                Mã biên bản xuất kho <span className="text-rose-600">*</span>
               </span>
               <Input
                 value={reference}
@@ -372,7 +366,7 @@ export function WarehouseHandoverModal({
             </label>
             <label className="block space-y-1">
               <span className="font-semibold text-[#16261E]">
-                Nhiệt độ bàn giao (°C)
+                Nhiệt độ kiểm tra (°C)
               </span>
               <Input
                 type="number"
@@ -387,17 +381,17 @@ export function WarehouseHandoverModal({
 
           <label className="block space-y-1">
             <span className="font-semibold text-[#16261E]">
-              Ghi chú bàn giao (tùy chọn)
+              Ghi chú đóng gói (tùy chọn)
             </span>
             <Input
               value={note}
               onChange={(e) => setNote(e.target.value)}
               className="h-9 text-xs"
-              placeholder="VD: Đã đóng 4 thùng xốp + đá gel, niêm phong nguyên vẹn…"
+              placeholder="VD: 4 thùng xốp + đá gel, niêm phong nguyên vẹn…"
             />
           </label>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#EFECE4] pt-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#E4DFD5] pt-3">
             <Button size="sm" variant="secondary" disabled={busy} onClick={onClose}>
               Hủy
             </Button>
@@ -406,7 +400,7 @@ export function WarehouseHandoverModal({
               disabled={!canSubmit}
               onClick={() => void handleSubmit()}
             >
-              {busy ? "Đang bàn giao…" : "Xác nhận Xuất & Bàn giao"}
+              {busy ? "Đang xác nhận…" : "Xác nhận đóng gói & xuất kho"}
             </Button>
           </div>
         </div>

@@ -722,25 +722,25 @@ export function MainNavbar() {
                     markAllAsRead();
                   }
                 }}
-                className="relative p-2 rounded-xl text-gray-600 hover:text-emerald-700 hover:bg-gray-100 transition-colors cursor-pointer"
+                className="relative p-2 rounded-xl text-[#45564D] hover:text-[#166534] hover:bg-[#F4F1EA] transition-colors cursor-pointer"
                 title="Thông báo"
               >
                 <Bell size={18} strokeWidth={1.75} />
                 {unreadNotifs.length > 0 && (
-                  <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center animate-pulse">
-                    {unreadNotifs.length}
+                  <span className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#166534] text-white text-[10px] font-bold ring-2 ring-white tabular-nums flex items-center justify-center leading-none">
+                    {unreadNotifs.length > 99 ? "99+" : unreadNotifs.length}
                   </span>
                 )}
               </button>
 
               {/* Notification Dropdown Popover */}
               {notifOpen && (
-                <div className="absolute right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-gray-200/90 py-2 z-50 text-xs animate-in fade-in zoom-in-95 duration-150">
-                  <div className="px-4 py-2.5 border-b border-gray-100 flex items-center justify-between">
+                <div className="absolute right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 mt-2 w-80 sm:w-96 rounded-2xl border border-[#E4DFD5] bg-white shadow-xl overflow-hidden z-50 text-xs animate-in fade-in zoom-in-95 duration-150">
+                  <div className="px-4 py-3 bg-[#FBF9F5] border-b border-[#EFECE4] flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-gray-900 text-sm">Thông Báo</span>
+                      <span className="font-bold text-[#16261E] text-sm">Thông Báo</span>
                       {unreadNotifs.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-700">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-[#166534] border border-emerald-200 tabular-nums">
                           {unreadNotifs.length} mới
                         </span>
                       )}
@@ -748,7 +748,7 @@ export function MainNavbar() {
                     {unreadNotifs.length > 0 && (
                       <button
                         onClick={() => markAllAsRead()}
-                        className="text-[11px] font-medium text-emerald-700 hover:underline flex items-center gap-1 cursor-pointer"
+                        className="text-[11px] font-semibold text-[#166534] hover:underline flex items-center gap-1 cursor-pointer"
                       >
                         <CheckCheck size={13} />
                         Đã đọc tất cả
@@ -756,9 +756,9 @@ export function MainNavbar() {
                     )}
                   </div>
 
-                  <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
+                  <div className="max-h-80 overflow-y-auto divide-y divide-[#EFECE4]">
                     {notifications.length === 0 ? (
-                      <div className="p-6 text-center text-gray-400 text-xs">Không có thông báo nào</div>
+                      <div className="p-6 text-center text-[#576B60] text-xs">Không có thông báo nào</div>
                     ) : (
                       notifications.slice(0, 6).map((n) => (
                         <Link
@@ -768,22 +768,24 @@ export function MainNavbar() {
                             markAsRead(n.id);
                             setNotifOpen(false);
                           }}
-                          className={`p-3.5 block transition-colors hover:bg-gray-50/80 ${
-                            !n.read ? "bg-emerald-50/40" : ""
+                          className={`px-3.5 py-3 block transition-colors ${
+                            !n.read
+                              ? "border-l-[3px] border-l-[#166534] bg-[#FBF9F5]/80 hover:bg-[#F4F1EA]/70"
+                              : "bg-white hover:bg-[#FBF9F5]/60"
                           }`}
                         >
                           <div className="flex items-start gap-2.5">
                             <div
-                              className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                              className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
                                 n.type === "order"
-                                  ? "bg-blue-100 text-blue-700"
+                                  ? "bg-sky-50/80 text-sky-700 border-sky-200/80"
                                   : n.type === "voucher"
-                                  ? "bg-amber-100 text-amber-700"
+                                  ? "bg-amber-50/80 text-amber-800 border-amber-200/80"
                                   : n.type === "promo"
-                                  ? "bg-rose-100 text-rose-700"
+                                  ? "bg-rose-50/80 text-rose-700 border-rose-200/80"
                                   : n.type === "season"
-                                  ? "bg-orange-100 text-orange-700"
-                                  : "bg-emerald-100 text-emerald-700"
+                                  ? "bg-emerald-50/80 text-[#166534] border-emerald-200/80"
+                                  : "bg-[#F4F1EA] text-[#166534] border-[#E4DFD5]"
                               }`}
                             >
                               {n.type === "order" ? (
@@ -800,28 +802,30 @@ export function MainNavbar() {
                             </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center justify-between gap-1.5">
-                                <p className="font-semibold text-gray-900 text-xs truncate">{n.title}</p>
-                                <div className="flex items-center gap-1 shrink-0">
+                                <p className={`text-[#16261E] text-xs truncate ${!n.read ? "font-bold" : "font-semibold"}`}>
+                                  {n.title}
+                                </p>
+                                <div className="flex items-center gap-1.5 shrink-0">
                                   {n.badge && (
                                     <span
-                                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                      className={`px-1.5 py-0.5 rounded-md border text-[9px] font-bold ${
                                         n.type === "order"
-                                          ? "bg-blue-100 text-blue-700"
+                                          ? "bg-sky-50 text-sky-700 border-sky-200/80"
                                           : n.type === "voucher"
-                                          ? "bg-amber-100 text-amber-800"
-                                          : "bg-emerald-100 text-emerald-700"
+                                          ? "bg-amber-50 text-amber-800 border-amber-200/80"
+                                          : "bg-emerald-50 text-[#166534] border-emerald-200/80"
                                       }`}
                                     >
                                       {n.badge}
                                     </span>
                                   )}
-                                  {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />}
+                                  {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-[#166534]" />}
                                 </div>
                               </div>
-                              <p className="text-gray-500 text-[11px] line-clamp-2 mt-0.5 leading-snug">
+                              <p className="text-[#576B60] text-[11px] line-clamp-2 mt-0.5 leading-snug">
                                 {n.message}
                               </p>
-                              <span className="text-[10px] text-gray-400 mt-1 block">{n.createdAt}</span>
+                              <span className="text-[10px] text-[#576B60]/80 mt-1 block tabular-nums">{n.createdAt}</span>
                             </div>
                           </div>
                         </Link>
@@ -829,29 +833,29 @@ export function MainNavbar() {
                     )}
                   </div>
 
-                  <div className="p-2.5 border-t border-gray-100 bg-gray-50/70 flex items-center justify-between text-xs px-3">
+                  <div className="px-3.5 py-2.5 border-t border-[#EFECE4] bg-[#FBF9F5] flex items-center justify-between text-xs">
                     <div className="flex items-center gap-3">
                       <Link
                         href="/dashboard/customer?tab=orders"
                         onClick={() => setNotifOpen(false)}
-                        className="font-bold text-emerald-800 hover:text-emerald-950 hover:underline flex items-center gap-1"
+                        className="font-semibold text-[#166534] hover:text-[#16261E] hover:underline flex items-center gap-1"
                       >
-                        <Truck size={13} className="text-emerald-700" />
+                        <Truck size={13} className="text-[#166534]" />
                         <span>Đơn hàng của tôi</span>
                       </Link>
                       <Link
                         href="/vouchers"
                         onClick={() => setNotifOpen(false)}
-                        className="font-semibold text-amber-800 hover:text-amber-950 hover:underline flex items-center gap-1"
+                        className="font-semibold text-[#45564D] hover:text-[#16261E] hover:underline flex items-center gap-1"
                       >
-                        <Gift size={13} className="text-amber-600" />
+                        <Gift size={13} className="text-amber-700" />
                         <span>Kho Voucher</span>
                       </Link>
                     </div>
                     <Link
                       href="/dashboard/customer?tab=notifications"
                       onClick={() => setNotifOpen(false)}
-                      className="text-gray-500 hover:text-gray-800 text-[11px]"
+                      className="font-semibold text-[#576B60] hover:text-[#166534] text-[11px] transition-colors"
                     >
                       Tất cả →
                     </Link>
