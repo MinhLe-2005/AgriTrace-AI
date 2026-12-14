@@ -353,11 +353,29 @@ public class StockReservationService {
                 if (firstConversionIssue == null) firstConversionIssue = ex.getMessage();
                 continue;
             }
-            BigDecimal already = allocated.getOrDefault(product, BigDecimal.ZERO);
-            BigDecimal remaining = demand.subtract(already);
+            Set<String> keys = new LinkedHashSet<>(orders.stockKeys(orderId, product));
+            // Also bridge legacy order items (stored by product name) to SKU:<id> stock balances
+            for (BalanceView b : stockViews) {
+                if (b.productId() == null || b.productId().isBlank()) continue;
+                String bName = b.productName() == null ? "" : b.productName().trim();
+                boolean nameMatch =
+                        !bName.isEmpty()
+                                && keys.stream().anyMatch(k -> k != null && k.trim().equalsIgnoreCase(bName));
+                if (nameMatch) {
+                    keys.add(b.productId());
+                }
+            }
+            // Account for stock already allocated under any resolved key (both name and SKU)
+            BigDecimal alreadyAllKeys = BigDecimal.ZERO;
+            Set<String> countedKeys = new HashSet<>();
+            for (String k : keys) {
+                if (k != null && countedKeys.add(k)) {
+                    alreadyAllKeys = alreadyAllKeys.add(allocated.getOrDefault(k, BigDecimal.ZERO));
+                }
+            }
+            BigDecimal remaining = demand.subtract(alreadyAllKeys);
             if (remaining.compareTo(new BigDecimal("0.001")) < 0) continue;
 
-            Set<String> keys = orders.stockKeys(orderId, product);
             BigDecimal availableHere =
                     stockViews.stream()
                             .filter(
