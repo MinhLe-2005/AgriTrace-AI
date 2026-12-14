@@ -63,6 +63,11 @@ import { WarehouseMovementsTab } from "./warehouse-movements-tab";
 import { WarehouseVoucherPrintModal } from "./warehouse-voucher-print";
 import { WarehouseOpsQueue } from "./warehouse-ops-queue";
 import { WarehouseReservationsPanel } from "./warehouse-reservations-panel";
+import {
+  WarehouseHandoverModal,
+  type HandoverShipmentOption,
+  type HandoverTarget,
+} from "./warehouse-handover-modal";
 import type {
   DocumentType,
   WarehouseDocument,
@@ -436,6 +441,38 @@ export function WarehouseManager() {
     enabled: enabled && tab === "Sơ đồ & Vị trí" && spaceView === "locations",
     retry: false,
   });
+  const [handoverTarget, setHandoverTarget] = useState<HandoverTarget | null>(null);
+  const handoverShipmentOptions = useMemo<HandoverShipmentOption[]>(() => {
+    const byCode = new Map<string, HandoverShipmentOption>();
+    for (const s of pickupShipments.data ?? []) {
+      if (!s.handedOver) {
+        byCode.set(s.shipmentCode, {
+          shipmentCode: s.shipmentCode,
+          driverName: s.driverName,
+          vehicleNumber: s.vehicleNumber,
+          destination: s.destination,
+          temperatureC: s.temperatureC,
+          status: s.status,
+        });
+      }
+    }
+    for (const s of activeShipments.data ?? []) {
+      if (
+        (s.status === "PREPARING" || s.status === "IN_TRANSIT") &&
+        !byCode.has(s.shipmentCode)
+      ) {
+        byCode.set(s.shipmentCode, {
+          shipmentCode: s.shipmentCode,
+          driverName: s.driverName,
+          vehicleNumber: s.vehicleNumber,
+          destination: s.destination,
+          temperatureC: s.temperatureC,
+          status: s.status,
+        });
+      }
+    }
+    return [...byCode.values()];
+  }, [pickupShipments.data, activeShipments.data]);
   const shipmentOptions = useMemo(
     () =>
       (activeShipments.data ?? [])
@@ -1376,18 +1413,21 @@ export function WarehouseManager() {
                     `Đơn #${orderCode} đã chuyển sang trạng thái Đang đóng hàng.`
                   )
                 }
-                onShipOrder={(documentId, orderCode, shipmentCode) =>
-                  run(
-                    () =>
-                      service.handover(
-                        id,
-                        documentId,
-                        `BB-${orderCode}`,
-                        shipmentCode || undefined
-                      ),
-                    `Đơn #${orderCode} đã bàn giao — chuyển sang trạng thái Đang chuyển đi.`
-                  )
-                }
+                onShipOrder={async (documentId, orderCode, shipmentCode) => {
+                  const po = (pendingOrders.data ?? []).find(
+                    (o) => o.orderCode === orderCode
+                  );
+                  setHandoverTarget({
+                    mode: "DOCUMENT",
+                    orderCode,
+                    documentId,
+                    productSummary: po?.productSummary,
+                    defaultShipmentCode: shipmentCode || po?.shipmentCode || undefined,
+                    isPartial: po?.stockAvailabilityHere === "PARTIAL",
+                    suggestedWarehouses: po?.suggestedWarehouses,
+                  });
+                  return true;
+                }}
                 onResolveDefectReport={(
                   lotCode,
                   note,
@@ -1897,38 +1937,34 @@ export function WarehouseManager() {
                 onSwitchWarehouse={(targetWhId) => setId(targetWhId)}
                 onQuickInbound={() => openNewDocument("INBOUND")}
                 onQuickHandover={(r) => {
-                  const orderLabel = r.orderCode ? "#" + r.orderCode : String(r.orderId);
-                  const defaultRef = "BB-" + (r.orderCode || r.orderId);
-                  setAction({
-                    title: "Xuất & Bàn giao " + orderLabel,
-                    fields: [
-                      {
-                        name: "reference",
-                        label: "Mã biên bản bàn giao",
-                        value: defaultRef,
-                      },
-                      {
-                        name: "shipmentCode",
-                        label: "Mã chuyến giao",
-                        placeholder: "Để trống theo chuyến đơn",
-                        optional: true,
-                        ...(shipmentOptions.length > 0
-                          ? {
-                              options: [
-                                { value: "", label: "— Theo chuyến của đơn —" },
-                                ...shipmentOptions,
-                              ],
-                            }
-                          : {}),
-                      },
-                    ],
-                    submit: (data) =>
-                      service.quickOutboundHandover(id, {
-                        reservationId: r.id,
-                        reference: str(data, "reference") || defaultRef,
-                        shipmentCode: str(data, "shipmentCode") || undefined,
-                        note: "Xuất nhanh & bàn giao cho đơn " + orderLabel,
-                      }),
+                  const code = r.orderCode || String(r.orderId);
+                  const po = (pendingOrders.data ?? []).find(
+                    (o) => o.orderCode === r.orderCode || o.id === r.orderId
+                  );
+                  const remainingKg = roundKg(
+                    r.lines.reduce(
+                      (sum, l) => sum + Math.max(0, l.quantityKg - (l.dispatchedKg ?? 0)),
+                      0
+                    )
+                  );
+                  const productSummary =
+                    po?.productSummary ||
+                    Array.from(
+                      new Set(
+                        r.lines
+                          .map((l) => l.productName || l.lotCode)
+                          .filter(Boolean)
+                      )
+                    ).join(", ");
+                  setHandoverTarget({
+                    mode: "RESERVATION",
+                    orderCode: code,
+                    reservationId: r.id,
+                    productSummary,
+                    totalKg: remainingKg,
+                    defaultShipmentCode: po?.shipmentCode || undefined,
+                    isPartial: po?.stockAvailabilityHere === "PARTIAL",
+                    suggestedWarehouses: po?.suggestedWarehouses,
                   });
                 }}
                 onCreateOutbound={(r) => {
@@ -2977,6 +3013,43 @@ export function WarehouseManager() {
             </div>
           </div>
         </Modal>
+      )}
+      {handoverTarget && (
+        <WarehouseHandoverModal
+          target={handoverTarget}
+          warehouseName={warehouse?.name || "Kho lạnh"}
+          shipmentOptions={handoverShipmentOptions}
+          busy={busy}
+          onClose={() => setHandoverTarget(null)}
+          onCreateTransfer={() => openNewDocument("TRANSFER")}
+          onConfirm={async ({ reference, shipmentCode, note }) => {
+            if (handoverTarget.mode === "DOCUMENT" && handoverTarget.documentId) {
+              return run(
+                () =>
+                  service.handover(
+                    id,
+                    handoverTarget.documentId!,
+                    reference,
+                    shipmentCode
+                  ),
+                `Đơn #${handoverTarget.orderCode} đã bàn giao — chuyển sang trạng thái Đang chuyển đi.`
+              );
+            }
+            if (handoverTarget.mode === "RESERVATION" && handoverTarget.reservationId) {
+              return run(
+                () =>
+                  service.quickOutboundHandover(id, {
+                    reservationId: handoverTarget.reservationId!,
+                    reference,
+                    shipmentCode,
+                    note,
+                  }),
+                `Đơn #${handoverTarget.orderCode} đã xuất kho & bàn giao thành công.`
+              );
+            }
+            return false;
+          }}
+        />
       )}
       {history && (
         <Modal title="Lịch sử xử lý cảnh báo" onClose={() => setHistory(null)}>
