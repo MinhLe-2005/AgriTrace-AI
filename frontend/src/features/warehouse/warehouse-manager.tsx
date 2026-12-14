@@ -454,6 +454,7 @@ export function WarehouseManager() {
           destination: s.destination,
           temperatureC: s.temperatureC,
           status: s.status,
+          orderCodes: s.orderCodes,
         });
       }
     }

@@ -23,6 +23,7 @@ export interface HandoverShipmentOption {
   destination?: string | null;
   temperatureC?: number | null;
   status?: string | null;
+  orderCodes?: string | null;
 }
 
 export interface HandoverTarget {
@@ -146,19 +147,36 @@ export function WarehouseHandoverModal({
 }: Props) {
   const defaultRef = `BB-${target.orderCode}`;
   const [reference, setReference] = useState(defaultRef);
-  const [shipmentCode, setShipmentCode] = useState(target.defaultShipmentCode ?? "");
+  const matchingShipments = useMemo(() => {
+    const codeUpper = target.orderCode.trim().toUpperCase();
+    return shipmentOptions.filter((s) => {
+      if (
+        target.defaultShipmentCode &&
+        s.shipmentCode.trim().toUpperCase() === target.defaultShipmentCode.trim().toUpperCase()
+      ) {
+        return true;
+      }
+      if (!s.orderCodes) return false;
+      return s.orderCodes
+        .split(/[,;\s]+/)
+        .map((c) => c.replace(/^#/, "").trim().toUpperCase())
+        .includes(codeUpper);
+    });
+  }, [shipmentOptions, target.orderCode, target.defaultShipmentCode]);
+
+  const [shipmentCode, setShipmentCode] = useState(
+    target.defaultShipmentCode ?? matchingShipments[0]?.shipmentCode ?? ""
+  );
   const [handoverTempC, setHandoverTempC] = useState("4.0");
   const [note, setNote] = useState("");
-  const [allowNoShipment, setAllowNoShipment] = useState(false);
   const [completed, setCompleted] = useState(false);
 
   const selectedShipment = useMemo(
-    () => shipmentOptions.find((s) => s.shipmentCode === shipmentCode),
-    [shipmentOptions, shipmentCode]
+    () => matchingShipments.find((s) => s.shipmentCode === shipmentCode),
+    [matchingShipments, shipmentCode]
   );
 
-  const missingShipment = !shipmentCode.trim();
-  const canSubmit = !busy && !!reference.trim() && (!missingShipment || allowNoShipment);
+  const canSubmit = !busy && !!reference.trim();
 
   async function handleSubmit() {
     if (!canSubmit) return;
@@ -291,61 +309,52 @@ export function WarehouseHandoverModal({
             </div>
           )}
 
-          {/* Cold-chain shipment selector */}
+          {/* Cold-chain shipment selector (only shipments actually linked to this order) */}
           <div className="space-y-1.5">
             <label className="block font-semibold text-[#16261E]">
               Chuyến xe lạnh nhận hàng
             </label>
-            <Select
-              value={shipmentCode}
-              onChange={(e) => {
-                setShipmentCode(e.target.value);
-                if (e.target.value) setAllowNoShipment(false);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">— Chọn chuyến xe lạnh đang tới lấy —</option>
-              {shipmentOptions.map((s) => (
-                <option key={s.shipmentCode} value={s.shipmentCode}>
-                  {s.shipmentCode}
-                  {s.vehicleNumber ? ` · ${s.vehicleNumber}` : ""}
-                  {s.driverName ? ` · ${s.driverName}` : ""}
-                  {s.temperatureC != null ? ` (${s.temperatureC}°C)` : ""}
-                  {s.destination ? ` → ${s.destination}` : ""}
-                </option>
-              ))}
-            </Select>
-
-            {selectedShipment && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-950">
-                <Truck size={13} className="text-sky-700" />
-                <span className="font-semibold">
-                  {selectedShipment.driverName || "Tài xế"}
-                </span>
-                {selectedShipment.vehicleNumber && (
-                  <span className="font-mono">{selectedShipment.vehicleNumber}</span>
+            {matchingShipments.length > 0 ? (
+              <>
+                <Select
+                  value={shipmentCode}
+                  onChange={(e) => setShipmentCode(e.target.value)}
+                  className="h-9 text-xs"
+                >
+                  <option value="">— Chưa gán chuyến cụ thể (bàn giao trực tiếp) —</option>
+                  {matchingShipments.map((s) => (
+                    <option key={s.shipmentCode} value={s.shipmentCode}>
+                      {s.shipmentCode}
+                      {s.vehicleNumber ? ` · ${s.vehicleNumber}` : ""}
+                      {s.driverName ? ` · ${s.driverName}` : ""}
+                      {s.temperatureC != null ? ` (${s.temperatureC}°C)` : ""}
+                    </option>
+                  ))}
+                </Select>
+                {selectedShipment && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-950">
+                    <Truck size={13} className="text-sky-700" />
+                    <span className="font-semibold">
+                      {selectedShipment.driverName || "Tài xế"}
+                    </span>
+                    {selectedShipment.vehicleNumber && (
+                      <span className="font-mono">{selectedShipment.vehicleNumber}</span>
+                    )}
+                    {selectedShipment.temperatureC != null && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-white px-2 py-0.5 font-mono font-bold text-sky-800">
+                        <Thermometer size={10} />
+                        {selectedShipment.temperatureC}°C
+                      </span>
+                    )}
+                  </div>
                 )}
-                {selectedShipment.temperatureC != null && (
-                  <span className="inline-flex items-center gap-0.5 rounded-full bg-white px-2 py-0.5 font-mono font-bold text-sky-800">
-                    <Thermometer size={10} />
-                    {selectedShipment.temperatureC}°C
-                  </span>
-                )}
+              </>
+            ) : (
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-2.5 text-[11px] text-sky-950">
+                Đơn <strong className="font-mono">#{target.orderCode}</strong> hiện{" "}
+                <strong>chưa được bên Vận chuyển gán chuyến xe lạnh</strong>. Bạn vẫn có thể bấm{" "}
+                <strong>Xác nhận Xuất &amp; Bàn giao</strong> ngay (kho ghi nhận xuất hàng sẵn sàng cho bên Vận chuyển tới lấy).
               </div>
-            )}
-
-            {missingShipment && (
-              <label className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-[11px] text-amber-950">
-                <input
-                  type="checkbox"
-                  checked={allowNoShipment}
-                  onChange={(e) => setAllowNoShipment(e.target.checked)}
-                  className="mt-0.5 h-3.5 w-3.5 accent-amber-700"
-                />
-                <span>
-                  Đơn này <strong>chưa gán chuyến xe lạnh</strong>. Tick xác nhận nếu bạn vẫn muốn xuất bàn giao (tự giao / chờ bên Vận chuyển gán xe sau).
-                </span>
-              </label>
             )}
           </div>
 
