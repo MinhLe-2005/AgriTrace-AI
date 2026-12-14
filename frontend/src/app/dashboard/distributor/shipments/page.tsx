@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   DistributorPageHeader,
   ShipmentStatusBadge,
@@ -85,6 +85,7 @@ export default function DistributorShipmentsPage() {
   const [destinations, setDestinations] = useState<
     Pick<Warehouse, "id" | "code" | "name" | "region" | "location">[]
   >([]);
+  const [isLoadingWarehouses, setIsLoadingWarehouses] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const createInFlightRef = useRef(false);
   const selectedHarvestLot =
@@ -93,6 +94,19 @@ export default function DistributorShipmentsPage() {
       : approvedLots.find(
           (lot) => lot.code.toLowerCase() === form.lotCode.trim().toLowerCase()
         );
+
+  const refreshWarehouseDirectory = useCallback(async () => {
+    setIsLoadingWarehouses(true);
+    try {
+      // This endpoint is backed by the same WarehouseService catalogue used by
+      // warehouse operators and returns only active, usable warehouses.
+      setDestinations(await warehouseService.destinations());
+    } catch {
+      toast.error("Không tải được danh mục kho đang hoạt động.");
+    } finally {
+      setIsLoadingWarehouses(false);
+    }
+  }, []);
 
   useEffect(() => {
     const refresh = () => {
@@ -110,11 +124,9 @@ export default function DistributorShipmentsPage() {
         .catch(() => undefined);
     };
     void refresh();
-    warehouseService.destinations().then(setDestinations).catch(() => {
-      toast.error("Không tải được danh mục kho nhận.");
-    });
+    void refreshWarehouseDirectory();
     return subscribeToDistributorChanges(refresh);
-  }, []);
+  }, [refreshWarehouseDirectory]);
 
   useEffect(() => {
     if (!requestedOrderCode) return;
@@ -240,6 +252,7 @@ export default function DistributorShipmentsPage() {
             onClick={() => {
               setPrefilledOrder(null);
               setForm(initialShipmentForm);
+              void refreshWarehouseDirectory();
               setIsCreating(true);
             }}
             className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-amber-950 shadow-sm transition-all hover:bg-amber-400"
@@ -494,6 +507,7 @@ export default function DistributorShipmentsPage() {
             <Field label="Kho xuất phát (nếu lấy từ kho)">
               <select
                 value={form.originWarehouseId ?? ""}
+                disabled={isLoadingWarehouses}
                 onChange={(event) => {
                   const warehouse = destinations.find((item) => item.id === event.target.value);
                   setForm((current) => ({
@@ -509,7 +523,11 @@ export default function DistributorShipmentsPage() {
                 }}
                 className="field"
               >
-                <option value="">Chọn kho xuất (hoặc nhập điểm lấy hàng tại nông trại bên dưới)</option>
+                <option value="">
+                  {isLoadingWarehouses
+                    ? "Đang đồng bộ danh mục kho..."
+                    : "Chọn kho xuất (hoặc nhập điểm lấy hàng tại nông trại bên dưới)"}
+                </option>
                 {destinations.map((warehouse) => (
                   <option key={warehouse.id} value={warehouse.id}>
                     {warehouse.code ? `[${warehouse.code}] ` : ""}
@@ -533,6 +551,7 @@ export default function DistributorShipmentsPage() {
               <Field label="Kho đích">
                 <select
                   value={form.destinationWarehouseId ?? ""}
+                  disabled={isLoadingWarehouses}
                   onChange={(event) => {
                     const warehouse = destinations.find((item) => item.id === event.target.value);
                     setForm((current) => ({
@@ -547,7 +566,9 @@ export default function DistributorShipmentsPage() {
                   }}
                   className="field"
                 >
-                  <option value="">Chọn kho trong danh mục</option>
+                  <option value="">
+                    {isLoadingWarehouses ? "Đang đồng bộ danh mục kho..." : "Chọn kho trong danh mục"}
+                  </option>
                   {destinations
                     .filter((warehouse) => warehouse.id !== form.originWarehouseId)
                     .map((warehouse) => (
