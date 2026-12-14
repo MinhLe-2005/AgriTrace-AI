@@ -11,6 +11,7 @@ import com.example.myfullstackapp.entity.WarehouseDocument;
 import com.example.myfullstackapp.exception.ResourceNotFoundException;
 import com.example.myfullstackapp.repository.HarvestLotRepository;
 import com.example.myfullstackapp.repository.OrderRepository;
+import com.example.myfullstackapp.repository.ProductRepository;
 import com.example.myfullstackapp.repository.ShipmentRepository;
 import com.example.myfullstackapp.repository.StockBalanceRepository;
 import com.example.myfullstackapp.repository.StockReservationRepository;
@@ -107,6 +108,9 @@ public class WarehouseController {
     private OrderRepository orderRepository;
 
     @Autowired(required = false)
+    private ProductRepository productRepository;
+
+    @Autowired(required = false)
     private WarehouseOrderQuery warehouseOrderQuery;
 
     public record WarehouseDestination(
@@ -138,7 +142,11 @@ public class WarehouseController {
             String defectResolvedBy,
             LocalDateTime defectResolvedAt) {}
 
-    public record ResolveDefectRequest(String note) {}
+    public record ResolveDefectRequest(String note, String evidenceUrl) {
+        public ResolveDefectRequest(String note) {
+            this(note, null);
+        }
+    }
 
     public record PickupShipmentView(
             Long id,
@@ -177,7 +185,9 @@ public class WarehouseController {
             String shipmentStatus,
             String shipmentDriverName,
             String shipmentVehicleNumber,
-            Double shipmentTemperatureC) {}
+            Double shipmentTemperatureC,
+            String stockAvailabilityHere,
+            String suggestedWarehouses) {}
 
     @GetMapping("/destinations")
     @PreAuthorize("hasAnyRole('FARMER', 'DISTRIBUTOR', 'WAREHOUSE', 'ADMIN')")
@@ -455,8 +465,69 @@ public class WarehouseController {
             }
         }
 
+        // Build per-warehouse available product key index across all active warehouses
+        Map<UUID, String> activeWarehouseNames = new LinkedHashMap<>();
+        for (var w : warehouseService.getAll()) {
+            if (w.active()) {
+                activeWarehouseNames.put(w.id(), w.name());
+            }
+        }
+        Map<String, String> productNameBySkuKey = new HashMap<>();
+        if (productRepository != null) {
+            for (var p : productRepository.findAll()) {
+                if (p.getId() != null && p.getName() != null && !p.getName().isBlank()) {
+                    String skuKey = "sku:" + p.getId().trim().toLowerCase(Locale.ROOT);
+                    productNameBySkuKey.put(skuKey, p.getName().trim().toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        Map<UUID, Set<String>> stockKeysByWarehouse = new HashMap<>();
+        if (stockBalanceRepository != null) {
+            java.time.LocalDate today = com.example.myfullstackapp.service.InventoryService.today();
+            for (var b :
+                    stockBalanceRepository
+                            .findByQuantityKgGreaterThanOrderByExpiryDateAscReceivedAtAsc(
+                                    BigDecimal.ZERO)) {
+                if (b.isHeld()) continue;
+                if (b.getExpiryDate() != null && b.getExpiryDate().isBefore(today)) continue;
+                if (!activeWarehouseNames.containsKey(b.getWarehouseId())) continue;
+                if (b.getProductId() == null || b.getProductId().isBlank()) continue;
+                String rawKey = b.getProductId().trim().toLowerCase(Locale.ROOT);
+                Set<String> keys =
+                        stockKeysByWarehouse.computeIfAbsent(
+                                b.getWarehouseId(), k -> new java.util.HashSet<>());
+                keys.add(rawKey);
+                if (rawKey.startsWith("sku:")) {
+                    keys.add(rawKey.substring(4));
+                    String mappedName = productNameBySkuKey.get(rawKey);
+                    if (mappedName != null) keys.add(mappedName);
+                } else {
+                    keys.add("sku:" + rawKey);
+                }
+            }
+        }
+        Set<String> keysHere = stockKeysByWarehouse.getOrDefault(id, Set.of());
+
         List<PendingOrderView> result =
                 openOrders.stream()
+                        .filter(
+                                o -> {
+                                    String st =
+                                            o.getStatus() == null
+                                                    ? ""
+                                                    : o.getStatus().trim().toUpperCase(Locale.ROOT);
+                                    if (!"SHIPPING".equals(st)) return true;
+                                    // Keep SHIPPING orders only if they actually have warehouse preparation/reservation
+                                    boolean hasResHere =
+                                            o.getId() != null
+                                                    && activeReservationByOrderId.containsKey(
+                                                            o.getId());
+                                    OrderWarehousePreparation prep =
+                                            o.getOrderCode() == null
+                                                    ? null
+                                                    : prepMap.get(o.getOrderCode());
+                                    return hasResHere || prep != null;
+                                })
                         .map(
                                 o -> {
                                     String code = o.getOrderCode();
@@ -489,6 +560,33 @@ public class WarehouseController {
                                                     .map(OrderItem::getName)
                                                     .filter(n -> n != null && !n.isBlank())
                                                     .collect(Collectors.joining(", "));
+                                    int matchedHere = 0;
+                                    Set<String> suggestedWhNames = new java.util.LinkedHashSet<>();
+                                    for (OrderItem item : items) {
+                                        if (itemMatchesStock(item, keysHere)) {
+                                            matchedHere++;
+                                        } else {
+                                            for (var entry : activeWarehouseNames.entrySet()) {
+                                                if (entry.getKey().equals(id)) continue;
+                                                Set<String> otherKeys =
+                                                        stockKeysByWarehouse.getOrDefault(
+                                                                entry.getKey(), Set.of());
+                                                if (itemMatchesStock(item, otherKeys)) {
+                                                    suggestedWhNames.add(entry.getValue());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    String stockAvailHere =
+                                            items.isEmpty() || matchedHere == 0
+                                                    ? "NONE"
+                                                    : (matchedHere >= items.size()
+                                                            ? "FULL"
+                                                            : "PARTIAL");
+                                    String suggested =
+                                            suggestedWhNames.isEmpty()
+                                                    ? null
+                                                    : String.join(", ", suggestedWhNames);
                                     return new PendingOrderView(
                                             o.getId(),
                                             code,
@@ -510,10 +608,42 @@ public class WarehouseController {
                                             sh != null ? sh.getStatus() : null,
                                             sh != null ? sh.getDriverName() : o.getDriverName(),
                                             sh != null ? sh.getVehicleNumber() : null,
-                                            sh != null ? sh.getTemperatureC() : null);
+                                            sh != null ? sh.getTemperatureC() : null,
+                                            stockAvailHere,
+                                            suggested);
                                 })
+                        .sorted(
+                                Comparator.comparingInt(
+                                                (PendingOrderView v) -> {
+                                                    if (v.hasReservationInThisWarehouse()) return 0;
+                                                    if ("FULL".equals(v.stockAvailabilityHere())) return 1;
+                                                    if ("PARTIAL".equals(v.stockAvailabilityHere())) return 2;
+                                                    return 3;
+                                                })
+                                        .thenComparing(
+                                                PendingOrderView::createdAt,
+                                                Comparator.nullsLast(Comparator.reverseOrder())))
                         .toList();
         return ApiResponse.ok("Pending orders retrieved", result);
+    }
+
+    private boolean itemMatchesStock(OrderItem item, Set<String> availableKeys) {
+        if (item == null || availableKeys == null || availableKeys.isEmpty()) return false;
+        if (item.getProductId() != null && !item.getProductId().isBlank()) {
+            String pid = item.getProductId().trim().toLowerCase(Locale.ROOT);
+            if (availableKeys.contains(pid) || availableKeys.contains("sku:" + pid)) return true;
+        }
+        if (item.getLegacyStockName() != null && !item.getLegacyStockName().isBlank()) {
+            if (availableKeys.contains(item.getLegacyStockName().trim().toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        if (item.getName() != null && !item.getName().isBlank()) {
+            if (availableKeys.contains(item.getName().trim().toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @GetMapping("/{id}/defect-reports")
@@ -614,6 +744,9 @@ public class WarehouseController {
         String actor = auth != null ? auth.getName() : "Thủ kho";
         lot.setDefectAckStatus("RESOLVED");
         lot.setDefectResolutionNote(note);
+        if (req != null && req.evidenceUrl() != null && !req.evidenceUrl().isBlank()) {
+            lot.setDefectEvidenceUrl(req.evidenceUrl().trim());
+        }
         lot.setDefectResolvedBy(actor);
         lot.setDefectResolvedAt(LocalDateTime.now());
         HarvestLot saved = harvestLotRepository.save(lot);

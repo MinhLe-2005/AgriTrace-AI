@@ -5,9 +5,11 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  ExternalLink,
   FileClock,
   MapPin,
   MessageCircle,
@@ -22,7 +24,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { resolveBackendUrl } from "@/lib/api";
+import { Modal } from "@/components/ui/modal";
+import { getApiErrorMessage, resolveBackendUrl } from "@/lib/api";
+import { warehouseService } from "@/services/warehouse.service";
+import { toast } from "@/stores/toast-store";
 import {
   DOC_TYPE_LABELS,
   formatTime,
@@ -56,7 +61,11 @@ interface Props {
   onCreateDocument: (type: DocumentType) => void;
   onReceiveLot?: (lotId: string) => void;
   onReserveOrder?: (orderCode: string) => void;
-  onResolveDefectReport?: (lotCode: string, note: string) => Promise<boolean>;
+  onResolveDefectReport?: (
+    lotCode: string,
+    note: string,
+    evidenceUrl?: string
+  ) => Promise<boolean>;
   onReceiveTransfer: (doc: WarehouseDocument) => void;
   onOpenDocument: (doc: WarehouseDocument) => void;
   onJumpOrders: () => void;
@@ -141,6 +150,42 @@ function inboundShipmentLabel(status?: string | null) {
   return { label: "Sẵn sàng nhập", cls: "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]" };
 }
 
+interface ShipmentPreview {
+  shipmentCode: string;
+  direction: "INBOUND" | "OUTBOUND";
+  statusLabel: string;
+  driverName?: string | null;
+  driverPhone?: string | null;
+  vehicleNumber?: string | null;
+  temperatureC?: number | null;
+  origin?: string | null;
+  destination?: string | null;
+  lotCode?: string | null;
+  orderCodes?: string | null;
+  productSummary?: string | null;
+}
+
+type QueueTab = "orders" | "inbound" | "pickup" | "defects";
+
+function stockAvailabilityBadge(avail?: string | null) {
+  if (avail === "FULL") {
+    return {
+      label: "Kho này đủ hàng",
+      cls: "border-emerald-200 bg-emerald-50 text-[#166534]",
+    };
+  }
+  if (avail === "PARTIAL") {
+    return {
+      label: "Kho này có một phần",
+      cls: "border-amber-200 bg-amber-50 text-amber-800",
+    };
+  }
+  return {
+    label: "Kho này chưa có tồn",
+    cls: "border-[#E4DFD5] bg-[#F4F1EA] text-[#576B60]",
+  };
+}
+
 export function WarehouseOpsQueue({
   warehouseId,
   warehouseName,
@@ -166,18 +211,69 @@ export function WarehouseOpsQueue({
 }: Props) {
   const [resolvingCode, setResolvingCode] = useState<string | null>(null);
   const [resolveNote, setResolveNote] = useState("");
+  const [resolveEvidenceUrl, setResolveEvidenceUrl] = useState("");
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
   const [submittingResolve, setSubmittingResolve] = useState(false);
   const [orderQuery, setOrderQuery] = useState("");
-  const [orderFilter, setOrderFilter] = useState<"ALL" | "UNPREPARED" | "PREPARED" | "SHIPPING">("ALL");
+  const [orderFilter, setOrderFilter] = useState<"ALL" | "IN_STOCK" | "UNPREPARED" | "PREPARED">("ALL");
+  const [selectedQueueTab, setSelectedQueueTab] = useState<QueueTab | null>(null);
+  const [shipmentPreview, setShipmentPreview] = useState<ShipmentPreview | null>(null);
+
+  const availableTabs = useMemo(() => {
+    const list: { key: QueueTab; label: string; count: number; tone: string }[] = [];
+    if (incomingLots.length > 0) {
+      list.push({
+        key: "inbound",
+        label: "Lô nhập đến",
+        count: incomingLots.length,
+        tone: "bg-emerald-100 text-[#166534]",
+      });
+    }
+    if (pendingOrders.length > 0) {
+      list.push({
+        key: "orders",
+        label: "Đơn chờ chuẩn bị",
+        count: pendingOrders.length,
+        tone: "bg-amber-100 text-amber-900",
+      });
+    }
+    if (pickupShipments.length > 0) {
+      list.push({
+        key: "pickup",
+        label: "Chuyến sắp lấy",
+        count: pickupShipments.length,
+        tone: "bg-sky-100 text-sky-900",
+      });
+    }
+    if (defectReports.length > 0) {
+      const disputedCount = defectReports.filter((d) => d.defectAckStatus === "DISPUTED").length;
+      list.push({
+        key: "defects",
+        label: "Đối soát lỗi",
+        count: defectReports.length,
+        tone: disputedCount > 0 ? "bg-rose-600 text-white" : "bg-rose-100 text-rose-800",
+      });
+    }
+    return list;
+  }, [incomingLots.length, pendingOrders.length, pickupShipments.length, defectReports]);
+
+  const activeQueueTab: QueueTab | null = useMemo(() => {
+    if (availableTabs.length === 0) return null;
+    if (selectedQueueTab && availableTabs.some((t) => t.key === selectedQueueTab)) {
+      return selectedQueueTab;
+    }
+    return availableTabs[0].key;
+  }, [availableTabs, selectedQueueTab]);
 
   const filteredPendingOrders = useMemo(() => {
     const q = orderQuery.trim().toLowerCase();
     return pendingOrders.filter((o) => {
       const matchFilter =
         orderFilter === "ALL" ||
+        (orderFilter === "IN_STOCK" &&
+          (o.stockAvailabilityHere === "FULL" || o.stockAvailabilityHere === "PARTIAL")) ||
         (orderFilter === "UNPREPARED" && o.preparationStatus === "NOT_PREPARED") ||
-        (orderFilter === "PREPARED" && o.preparationStatus !== "NOT_PREPARED") ||
-        (orderFilter === "SHIPPING" && (o.status || "").toUpperCase() === "SHIPPING");
+        (orderFilter === "PREPARED" && o.preparationStatus !== "NOT_PREPARED");
       const matchQuery =
         !q ||
         o.orderCode.toLowerCase().includes(q) ||
@@ -257,7 +353,34 @@ export function WarehouseOpsQueue({
         )}
       </div>
 
-      {incomingLots.length > 0 && (
+      {availableTabs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#EFECE4] bg-[#FBF9F5] p-1.5">
+          {availableTabs.map((item) => {
+            const active = activeQueueTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setSelectedQueueTab(item.key)}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "bg-white text-[#16261E] shadow-2xs ring-1 ring-[#E4DFD5]"
+                    : "text-[#576B60] hover:text-[#16261E]"
+                }`}
+              >
+                <span>{item.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${item.tone}`}
+                >
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeQueueTab === "inbound" && incomingLots.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-emerald-200/90 bg-white shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50/50 px-4 py-3">
             <div>
@@ -269,20 +392,20 @@ export function WarehouseOpsQueue({
                 </span>
               </div>
               <p className="mt-0.5 text-[11px] text-[#576B60]">
-                Đồng bộ trực tiếp với chuyến vận chuyển chuỗi lạnh và sản lượng còn cần tiếp nhận.
+                Bấm mã chuyến để xem chi tiết hành trình xe lạnh, tài xế và sản lượng còn cần tiếp nhận.
               </p>
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-xs">
+            <table className="w-full min-w-[780px] text-left text-xs">
               <thead>
                 <tr className="border-b border-[#EFECE4] bg-[#FBF9F5] text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
-                  <th className="px-4 py-2.5">Mã lô / Chuyến xe</th>
-                  <th className="px-4 py-2.5">Nông trại &amp; Tài xế</th>
-                  <th className="px-4 py-2.5">Nông sản &amp; Khối lượng</th>
-                  <th className="px-4 py-2.5">Nhiệt độ</th>
-                  <th className="px-4 py-2.5">Trạng thái</th>
-                  <th className="px-4 py-2.5 text-right">Thao tác</th>
+                  <th className="px-3 py-2.5">Mã lô / Chuyến xe</th>
+                  <th className="px-3 py-2.5">Nông trại &amp; Tài xế</th>
+                  <th className="px-3 py-2.5">Nông sản &amp; Khối lượng</th>
+                  <th className="px-3 py-2.5">Nhiệt độ</th>
+                  <th className="px-3 py-2.5">Trạng thái</th>
+                  <th className="px-3 py-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
@@ -293,28 +416,49 @@ export function WarehouseOpsQueue({
                   const remainingKg = lot.remainingReceivableKg ?? lot.initialQuantity;
                   return (
                     <tr key={lot.id} className="hover:bg-[#FBF9F5]">
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-3 py-3 align-top">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono font-bold text-[#16261E]">
+                          <span className="whitespace-nowrap font-mono font-bold text-[#16261E]">
                             {lot.lotCode}
                           </span>
                           {routedHere && (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-[#166534]">
+                            <span className="whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-[#166534]">
                               Đích danh
                             </span>
                           )}
                         </div>
                         {lot.shipmentCode ? (
-                          <p className="mt-0.5 font-mono text-[11px] font-bold text-amber-800">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShipmentPreview({
+                                shipmentCode: lot.shipmentCode!,
+                                direction: "INBOUND",
+                                statusLabel: shipBadge.label,
+                                driverName: lot.shipmentDriverName,
+                                vehicleNumber: lot.shipmentVehicleNumber,
+                                temperatureC: lot.shipmentTemperatureC,
+                                origin: lot.farmName || "Nông trại liên kết",
+                                destination:
+                                  lot.shipmentDestination ||
+                                  lot.targetWarehouseName ||
+                                  warehouseName,
+                                lotCode: lot.lotCode,
+                                productSummary: `${lot.productName || lot.productId} (còn nhận ${quantity(remainingKg)}/${quantity(lot.initialQuantity)} kg)`,
+                              })
+                            }
+                            className="mt-0.5 inline-flex items-center gap-1 whitespace-nowrap font-mono text-[11px] font-bold text-amber-800 hover:underline"
+                          >
+                            <Truck size={11} />
                             {lot.shipmentCode}
-                          </p>
+                          </button>
                         ) : (
                           <p className="mt-0.5 text-[10px] text-[#576B60]">
                             Chưa gắn mã chuyến
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-3 py-3 align-top">
                         <p className="font-semibold text-[#16261E]">
                           {lot.farmName || "Nông trại liên kết"}
                         </p>
@@ -329,8 +473,8 @@ export function WarehouseOpsQueue({
                           </p>
                         )}
                       </td>
-                      <td className="px-4 py-3 align-top">
-                        <p className="max-w-[220px] truncate font-semibold text-[#16261E]">
+                      <td className="px-3 py-3 align-top">
+                        <p className="max-w-[210px] truncate font-semibold text-[#16261E]">
                           {lot.productName || lot.productId}
                         </p>
                         <p className="mt-0.5 font-mono text-[11px] text-[#576B60]">
@@ -339,9 +483,9 @@ export function WarehouseOpsQueue({
                           · Đã nhận {quantity(receivedKg)}/{quantity(lot.initialQuantity)} kg
                         </p>
                       </td>
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-3 py-3 align-top">
                         {lot.shipmentTemperatureC != null ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800">
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800">
                             <Thermometer size={11} />
                             {lot.shipmentTemperatureC}°C
                           </span>
@@ -349,25 +493,25 @@ export function WarehouseOpsQueue({
                           <span className="text-[11px] text-[#576B60]">—</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-3 py-3 align-top">
                         <span
-                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${shipBadge.cls}`}
+                          className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold ${shipBadge.cls}`}
                         >
                           {shipBadge.label}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right align-top">
+                      <td className="px-3 py-3 text-right align-top">
                         {canOperate && onReceiveLot ? (
                           <Button
                             size="sm"
                             disabled={!warehouseActive}
-                            className="h-7 px-2.5 text-[11px]"
+                            className="h-7 whitespace-nowrap px-2.5 text-[11px]"
                             onClick={() => onReceiveLot(lot.id)}
                           >
                             Nhập kho
                           </Button>
                         ) : (
-                          <span className="text-[11px] text-[#576B60]">Chỉ xem</span>
+                          <span className="whitespace-nowrap text-[11px] text-[#576B60]">Chỉ xem</span>
                         )}
                       </td>
                     </tr>
@@ -379,7 +523,7 @@ export function WarehouseOpsQueue({
         </div>
       )}
 
-      {pickupShipments.length > 0 && (
+      {activeQueueTab === "pickup" && pickupShipments.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-sky-200/90 bg-white shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-100 bg-sky-50/50 px-4 py-3">
             <div className="flex items-center gap-2 text-xs font-bold text-sky-950">
@@ -395,44 +539,65 @@ export function WarehouseOpsQueue({
             </Link>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] text-left text-xs">
+            <table className="w-full min-w-[760px] text-left text-xs">
               <thead>
                 <tr className="border-b border-[#EFECE4] bg-[#FBF9F5] text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
-                  <th className="px-4 py-2.5">Mã chuyến</th>
-                  <th className="px-4 py-2.5">Tài xế &amp; Xe</th>
-                  <th className="px-4 py-2.5">Đơn hàng &amp; Điểm giao</th>
-                  <th className="px-4 py-2.5">Nhiệt độ</th>
-                  <th className="px-4 py-2.5">Trạng thái</th>
-                  <th className="px-4 py-2.5 text-right">Thao tác</th>
+                  <th className="px-3 py-2.5">Mã chuyến</th>
+                  <th className="px-3 py-2.5">Tài xế &amp; Xe</th>
+                  <th className="px-3 py-2.5">Đơn hàng &amp; Điểm giao</th>
+                  <th className="px-3 py-2.5">Nhiệt độ</th>
+                  <th className="px-3 py-2.5">Trạng thái</th>
+                  <th className="px-3 py-2.5 text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
                 {pickupShipments.slice(0, 8).map((s) => (
                   <tr key={s.id} className="hover:bg-[#FBF9F5]">
-                    <td className="px-4 py-3 align-top">
-                      <span className="font-mono font-bold text-[#16261E]">{s.shipmentCode}</span>
+                    <td className="px-3 py-3 align-top">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShipmentPreview({
+                            shipmentCode: s.shipmentCode,
+                            direction: "OUTBOUND",
+                            statusLabel: s.handedOver ? "Đã bàn giao" : "Chờ bàn giao",
+                            driverName: s.driverName,
+                            driverPhone: s.driverPhone,
+                            vehicleNumber: s.vehicleNumber,
+                            temperatureC: s.temperatureC,
+                            origin: s.origin,
+                            destination: s.destination,
+                            orderCodes: s.orderCodes,
+                            productSummary: s.productSummary,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 whitespace-nowrap font-mono font-bold text-amber-800 hover:underline"
+                      >
+                        <Truck size={11} />
+                        {s.shipmentCode}
+                      </button>
                       <p className="mt-0.5 text-[10px] text-[#576B60]">{s.productSummary}</p>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td className="px-3 py-3 align-top">
                       <p className="font-semibold text-[#16261E]">{s.driverName}</p>
                       <p className="mt-0.5 font-mono text-[11px] text-[#576B60]">
                         {s.vehicleNumber}
                         {s.driverPhone ? ` · ${s.driverPhone}` : ""}
                       </p>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td className="px-3 py-3 align-top">
                       {s.orderCodes && (
                         <p className="font-mono text-[11px] font-semibold text-amber-800">
                           {s.orderCodes}
                         </p>
                       )}
-                      <p className="mt-0.5 max-w-[240px] truncate text-[11px] text-[#576B60]">
+                      <p className="mt-0.5 max-w-[230px] truncate text-[11px] text-[#576B60]">
                         Đích: {s.destination}
                       </p>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td className="px-3 py-3 align-top">
                       {s.temperatureC != null ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800">
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-800">
                           <Thermometer size={11} />
                           {s.temperatureC}°C
                         </span>
@@ -440,9 +605,9 @@ export function WarehouseOpsQueue({
                         <span className="text-[11px] text-[#576B60]">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td className="px-3 py-3 align-top">
                       <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           s.handedOver
                             ? "bg-emerald-100 text-[#166534]"
                             : "bg-amber-100 text-amber-900"
@@ -451,18 +616,20 @@ export function WarehouseOpsQueue({
                         {s.handedOver ? "Đã bàn giao" : "Chờ bàn giao"}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right align-top">
+                    <td className="px-3 py-3 text-right align-top">
                       {!s.handedOver ? (
                         <Button
                           size="sm"
                           variant="secondary"
-                          className="h-7 px-2.5 text-[11px]"
+                          className="h-7 whitespace-nowrap px-2.5 text-[11px]"
                           onClick={onJumpOrders}
                         >
                           Xuất &amp; Bàn giao
                         </Button>
                       ) : (
-                        <span className="text-[11px] font-medium text-[#166534]">Hoàn tất</span>
+                        <span className="whitespace-nowrap text-[11px] font-medium text-[#166534]">
+                          Hoàn tất
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -473,7 +640,7 @@ export function WarehouseOpsQueue({
         </div>
       )}
 
-      {pendingOrders.length > 0 && (
+      {activeQueueTab === "orders" && pendingOrders.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-[#E4DFD5] bg-white shadow-2xs">
           <div className="flex flex-col justify-between gap-3 border-b border-[#EFECE4] px-4 py-3 lg:flex-row lg:items-center">
             <div>
@@ -482,7 +649,7 @@ export function WarehouseOpsQueue({
                 <span>Đơn hàng liên kết cần kho chuẩn bị ({pendingOrders.length})</span>
               </div>
               <p className="mt-0.5 text-[11px] text-[#576B60]">
-                Đồng bộ danh sách đơn đang mở với bên Vận chuyển — bấm giữ hàng FEFO trực tiếp không cần gõ tay mã đơn.
+                Ưu tiên hiển thị các đơn kho này có sẵn tồn — bấm giữ hàng FEFO trực tiếp không cần gõ tay mã đơn.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -495,35 +662,35 @@ export function WarehouseOpsQueue({
                   value={orderQuery}
                   onChange={(e) => setOrderQuery(e.target.value)}
                   placeholder="Mã đơn, người nhận, mã chuyến…"
-                  className="h-8 w-52 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] pl-8 pr-2.5 text-xs outline-none focus:border-[#166534] focus:bg-white"
+                  className="h-8 w-48 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] pl-8 pr-2.5 text-xs outline-none focus:border-[#166534] focus:bg-white"
                 />
               </label>
               <select
                 value={orderFilter}
                 onChange={(e) =>
-                  setOrderFilter(e.target.value as "ALL" | "UNPREPARED" | "PREPARED" | "SHIPPING")
+                  setOrderFilter(e.target.value as "ALL" | "IN_STOCK" | "UNPREPARED" | "PREPARED")
                 }
                 className="h-8 rounded-xl border border-[#E4DFD5] bg-white px-2.5 text-xs font-medium text-[#16261E] outline-none focus:border-[#166534]"
               >
-                <option value="ALL">Tất cả trạng thái</option>
+                <option value="ALL">Tất cả đơn ({pendingOrders.length})</option>
+                <option value="IN_STOCK">Kho này có hàng</option>
                 <option value="UNPREPARED">Chờ kho chuẩn bị</option>
                 <option value="PREPARED">Kho đã giữ / xuất</option>
-                <option value="SHIPPING">Đang giao</option>
               </select>
             </div>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] text-left text-xs">
+            <table className="w-full min-w-[820px] text-left text-xs">
               <thead>
                 <tr className="border-b border-[#E4DFD5] bg-[#FBF9F5] text-[10px] font-bold uppercase tracking-wide text-[#576B60]">
-                  <th className="px-4 py-2.5">Mã đơn / Lô</th>
-                  <th className="px-4 py-2.5">Người nhận</th>
-                  <th className="px-4 py-2.5">Hàng hóa</th>
-                  <th className="px-4 py-2.5">Tổng tiền</th>
-                  <th className="px-4 py-2.5">Chuyến xe</th>
-                  <th className="px-4 py-2.5">Trạng thái</th>
-                  <th className="px-4 py-2.5 text-right">Thao tác</th>
+                  <th className="px-3 py-2.5">Mã đơn / Lô</th>
+                  <th className="px-3 py-2.5">Người nhận</th>
+                  <th className="px-3 py-2.5">Hàng hóa &amp; Tồn kho</th>
+                  <th className="px-3 py-2.5">Tổng tiền</th>
+                  <th className="px-3 py-2.5">Chuyến xe</th>
+                  <th className="px-3 py-2.5">Trạng thái</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
@@ -533,26 +700,30 @@ export function WarehouseOpsQueue({
                     order.preparationStatus,
                     order.preparationWarehouses
                   );
+                  const availBadge = stockAvailabilityBadge(order.stockAvailabilityHere);
+                  const isShipping = (order.status || "").toUpperCase() === "SHIPPING";
                   return (
                     <tr key={order.orderCode} className="hover:bg-[#FBF9F5]">
-                      <td className="px-4 py-3 align-top">
-                        <p className="font-mono font-bold text-amber-900">{order.orderCode}</p>
-                        <p className="mt-0.5 text-[11px] text-[#576B60]">
+                      <td className="px-3 py-2.5 align-top">
+                        <p className="whitespace-nowrap font-mono font-bold text-amber-900">
+                          {order.orderCode}
+                        </p>
+                        <p className="mt-0.5 whitespace-nowrap text-[11px] text-[#576B60]">
                           Lô: {order.lotCode || "Chưa gán"}
                         </p>
-                        <p className="mt-0.5 text-[10px] text-[#576B60]">
+                        <p className="mt-0.5 whitespace-nowrap text-[10px] text-[#576B60]">
                           {formatDateTime(order.createdAt)}
                         </p>
                       </td>
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-3 py-2.5 align-top">
                         <p className="font-semibold text-[#16261E]">{order.receiverName}</p>
-                        <p className="mt-0.5 flex max-w-[220px] items-start gap-1 text-[11px] text-[#576B60]">
+                        <p className="mt-0.5 flex max-w-[185px] items-start gap-1 text-[11px] text-[#576B60]">
                           <MapPin size={12} className="mt-0.5 shrink-0" />
                           <span className="line-clamp-2">{order.receiverAddress}</span>
                         </p>
                       </td>
-                      <td className="px-4 py-3 align-top">
-                        <p className="max-w-[210px] truncate font-medium text-[#16261E]">
+                      <td className="px-3 py-2.5 align-top">
+                        <p className="max-w-[195px] truncate font-medium text-[#16261E]">
                           {order.productSummary || "—"}
                         </p>
                         <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#576B60]">
@@ -560,19 +731,50 @@ export function WarehouseOpsQueue({
                           {order.itemCount} sản phẩm
                           {order.deliverySlot ? ` · ${order.deliverySlot}` : ""}
                         </p>
-                        <p className={`mt-1 text-[11px] font-semibold ${prep.cls}`}>
-                          {prep.text}
-                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-flex whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${availBadge.cls}`}
+                          >
+                            {availBadge.label}
+                          </span>
+                          <span className={`text-[10px] font-semibold ${prep.cls}`}>
+                            {prep.text}
+                          </span>
+                        </div>
+                        {order.suggestedWarehouses && order.stockAvailabilityHere !== "FULL" && (
+                          <p className="mt-0.5 max-w-[220px] truncate text-[10px] text-sky-800">
+                            Gợi ý kho có tồn: <strong>{order.suggestedWarehouses}</strong>
+                          </p>
+                        )}
                       </td>
-                      <td className="px-4 py-3 align-top font-mono font-bold text-[#16261E]">
+                      <td className="px-3 py-2.5 align-top whitespace-nowrap font-mono font-bold text-[#16261E]">
                         {formatVnd(order.total)}
                       </td>
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-3 py-2.5 align-top">
                         {order.shipmentCode ? (
                           <div>
-                            <p className="font-mono text-[11px] font-bold text-amber-800">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShipmentPreview({
+                                  shipmentCode: order.shipmentCode!,
+                                  direction: "OUTBOUND",
+                                  statusLabel: order.shipmentStatus || status.label,
+                                  driverName: order.shipmentDriverName,
+                                  vehicleNumber: order.shipmentVehicleNumber,
+                                  temperatureC: order.shipmentTemperatureC,
+                                  origin: order.preparationWarehouses || warehouseName,
+                                  destination: order.receiverAddress,
+                                  orderCodes: order.orderCode,
+                                  lotCode: order.lotCode,
+                                  productSummary: order.productSummary,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-[11px] font-bold text-amber-800 hover:underline"
+                            >
+                              <Truck size={11} />
                               {order.shipmentCode}
-                            </p>
+                            </button>
                             {order.shipmentDriverName && (
                               <p className="mt-0.5 text-[10px] text-[#576B60]">
                                 {order.shipmentDriverName}
@@ -582,44 +784,56 @@ export function WarehouseOpsQueue({
                               </p>
                             )}
                             {order.shipmentTemperatureC != null && (
-                              <span className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-800">
+                              <span className="mt-0.5 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-800">
                                 <Thermometer size={10} />
                                 {order.shipmentTemperatureC}°C
                               </span>
                             )}
                           </div>
                         ) : (
-                          <span className="text-[11px] text-[#576B60]">Chưa gán chuyến</span>
+                          <span className="whitespace-nowrap text-[11px] text-[#576B60]">
+                            Chưa gán chuyến
+                          </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-3 py-2.5 align-top">
                         <span
-                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.cls}`}
+                          className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.cls}`}
                         >
                           {status.label}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right align-top">
+                      <td className="px-3 py-2.5 text-right align-top">
                         {order.hasReservationInThisWarehouse ? (
                           <Button
                             size="sm"
                             variant="secondary"
-                            className="h-7 px-2.5 text-[11px]"
+                            className="h-7 whitespace-nowrap px-2.5 text-[11px]"
                             onClick={onJumpOrders}
                           >
                             Xuất &amp; Bàn giao
                           </Button>
-                        ) : canOperate && onReserveOrder && order.preparationStatus !== "HANDED_OVER" ? (
+                        ) : canOperate &&
+                          onReserveOrder &&
+                          !isShipping &&
+                          order.preparationStatus !== "HANDED_OVER" ? (
                           <Button
                             size="sm"
-                            disabled={!warehouseActive}
-                            className="h-7 px-2.5 text-[11px]"
+                            disabled={!warehouseActive || order.stockAvailabilityHere === "NONE"}
+                            title={
+                              order.stockAvailabilityHere === "NONE"
+                                ? order.suggestedWarehouses
+                                  ? `Kho này chưa có tồn. Kho có hàng: ${order.suggestedWarehouses}`
+                                  : "Kho này chưa có tồn cho sản phẩm trong đơn"
+                                : "Giữ hàng FEFO cho đơn này"
+                            }
+                            className="h-7 whitespace-nowrap px-2.5 text-[11px]"
                             onClick={() => onReserveOrder(order.orderCode)}
                           >
                             Giữ hàng FEFO
                           </Button>
                         ) : (
-                          <span className="text-[11px] text-[#576B60]">—</span>
+                          <span className="whitespace-nowrap text-[11px] text-[#576B60]">—</span>
                         )}
                       </td>
                     </tr>
@@ -637,7 +851,7 @@ export function WarehouseOpsQueue({
         </div>
       )}
 
-      {defectReports.length > 0 && (
+      {activeQueueTab === "defects" && defectReports.length > 0 && (
         <div className="space-y-2.5 rounded-xl border border-rose-200 bg-rose-50/45 p-3.5">
           <div className="flex items-center gap-2 text-xs font-bold text-rose-950">
             <MessageSquareWarning size={15} className="text-rose-600" />
@@ -725,10 +939,11 @@ export function WarehouseOpsQueue({
                     {canOperate && onResolveDefectReport && isDisputed && resolvingCode !== report.lotCode && (
                       <Button
                         size="sm"
-                        className="h-7 shrink-0 px-2.5 text-[11px]"
+                        className="h-7 shrink-0 whitespace-nowrap px-2.5 text-[11px]"
                         onClick={() => {
                           setResolvingCode(report.lotCode);
                           setResolveNote("");
+                          setResolveEvidenceUrl("");
                         }}
                       >
                         <CheckCircle2 size={13} />
@@ -737,46 +952,95 @@ export function WarehouseOpsQueue({
                     )}
                   </div>
                   {resolvingCode === report.lotCode && onResolveDefectReport && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-rose-100 pt-2.5">
-                      <Input
-                        value={resolveNote}
-                        onChange={(e) => setResolveNote(e.target.value)}
-                        placeholder="Nhập kết quả kiểm tra & chốt đối soát..."
-                        className="h-8 min-w-[220px] flex-1 text-xs"
-                      />
-                      <Button
-                        size="sm"
-                        disabled={submittingResolve || !resolveNote.trim()}
-                        className="h-8 text-xs"
-                        onClick={async () => {
-                          setSubmittingResolve(true);
-                          try {
-                            const ok = await onResolveDefectReport(
-                              report.lotCode,
-                              resolveNote.trim()
-                            );
-                            if (ok) {
-                              setResolvingCode(null);
-                              setResolveNote("");
+                    <div className="mt-2.5 space-y-2 border-t border-rose-100 pt-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          value={resolveNote}
+                          onChange={(e) => setResolveNote(e.target.value)}
+                          placeholder="Nhập kết quả kiểm tra & chốt đối soát..."
+                          className="h-8 min-w-[220px] flex-1 text-xs"
+                        />
+                        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-100">
+                          <Camera size={13} />
+                          <span>
+                            {uploadingEvidence
+                              ? "Đang tải ảnh…"
+                              : resolveEvidenceUrl
+                                ? "Đổi ảnh bằng chứng"
+                                : "Đính kèm ảnh"}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            className="hidden"
+                            disabled={uploadingEvidence || submittingResolve}
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = "";
+                              if (!file) return;
+                              setUploadingEvidence(true);
+                              try {
+                                const uploaded = await warehouseService.uploadDefectEvidence(
+                                  warehouseId,
+                                  file
+                                );
+                                setResolveEvidenceUrl(uploaded.url);
+                                toast.success("Đã tải ảnh bằng chứng hàng lỗi.");
+                              } catch (err) {
+                                toast.error(getApiErrorMessage(err));
+                              } finally {
+                                setUploadingEvidence(false);
+                              }
+                            }}
+                          />
+                        </label>
+                        <Button
+                          size="sm"
+                          disabled={submittingResolve || uploadingEvidence || !resolveNote.trim()}
+                          className="h-8 whitespace-nowrap text-xs"
+                          onClick={async () => {
+                            setSubmittingResolve(true);
+                            try {
+                              const ok = await onResolveDefectReport(
+                                report.lotCode,
+                                resolveNote.trim(),
+                                resolveEvidenceUrl || undefined
+                              );
+                              if (ok) {
+                                setResolvingCode(null);
+                                setResolveNote("");
+                                setResolveEvidenceUrl("");
+                              }
+                            } finally {
+                              setSubmittingResolve(false);
                             }
-                          } finally {
-                            setSubmittingResolve(false);
-                          }
-                        }}
-                      >
-                        {submittingResolve ? "Đang gửi..." : "Gửi chốt"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="h-8 text-xs"
-                        onClick={() => {
-                          setResolvingCode(null);
-                          setResolveNote("");
-                        }}
-                      >
-                        Hủy
-                      </Button>
+                          }}
+                        >
+                          {submittingResolve ? "Đang gửi..." : "Gửi chốt"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-8 text-xs"
+                          onClick={() => {
+                            setResolvingCode(null);
+                            setResolveNote("");
+                            setResolveEvidenceUrl("");
+                          }}
+                        >
+                          Hủy
+                        </Button>
+                      </div>
+                      {resolveEvidenceUrl && (
+                        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/50 px-2.5 py-1.5 text-[11px] text-[#166534]">
+                          <img
+                            src={resolveBackendUrl(resolveEvidenceUrl)}
+                            alt="Ảnh bằng chứng mới"
+                            className="h-10 w-14 rounded border border-emerald-200 object-cover"
+                          />
+                          <span>Ảnh bằng chứng sẽ được gửi kèm cho Nông trại khi bấm Gửi chốt.</span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1004,6 +1268,103 @@ export function WarehouseOpsQueue({
           </button>
         </div>
       </div>
+
+      {shipmentPreview && (
+        <Modal
+          title={`Chi tiết chuyến xe · ${shipmentPreview.shipmentCode}`}
+          onClose={() => setShipmentPreview(null)}
+        >
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-mono font-bold text-amber-900">
+                {shipmentPreview.shipmentCode}
+              </span>
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-semibold text-[#166534]">
+                {shipmentPreview.direction === "INBOUND"
+                  ? "Chiều nhập nông trại → kho"
+                  : "Chiều xuất kho → giao khách"}
+              </span>
+              <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-900">
+                {shipmentPreview.statusLabel}
+              </span>
+              {shipmentPreview.temperatureC != null && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 font-mono font-bold text-sky-900">
+                  <Thermometer size={11} />
+                  {shipmentPreview.temperatureC}°C
+                </span>
+              )}
+            </div>
+
+            <div className="grid gap-2.5 rounded-xl border border-[#E4DFD5] bg-[#FBF9F5] p-3 sm:grid-cols-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-[#576B60]">Tài xế &amp; Xe lạnh</p>
+                <p className="mt-0.5 font-semibold text-[#16261E]">
+                  {shipmentPreview.driverName || "Chưa gán tài xế"}
+                </p>
+                <p className="font-mono text-[11px] text-[#576B60]">
+                  {shipmentPreview.vehicleNumber || "—"}
+                  {shipmentPreview.driverPhone ? ` · ${shipmentPreview.driverPhone}` : ""}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase text-[#576B60]">Tuyến vận chuyển</p>
+                <p className="mt-0.5 text-[#16261E]">
+                  <strong>Đi:</strong> {shipmentPreview.origin || "—"}
+                </p>
+                <p className="text-[#16261E]">
+                  <strong>Đến:</strong> {shipmentPreview.destination || "—"}
+                </p>
+              </div>
+              {shipmentPreview.lotCode && (
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-[#576B60]">Mã lô hàng</p>
+                  <p className="mt-0.5 font-mono font-bold text-[#16261E]">
+                    {shipmentPreview.lotCode}
+                  </p>
+                </div>
+              )}
+              {shipmentPreview.orderCodes && (
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-[#576B60]">Mã đơn hàng</p>
+                  <p className="mt-0.5 font-mono font-bold text-amber-900">
+                    {shipmentPreview.orderCodes}
+                  </p>
+                </div>
+              )}
+              {shipmentPreview.productSummary && (
+                <div className="sm:col-span-2">
+                  <p className="text-[10px] font-bold uppercase text-[#576B60]">Hàng hóa</p>
+                  <p className="mt-0.5 font-medium text-[#16261E]">
+                    {shipmentPreview.productSummary}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              {shipmentPreview.lotCode && (
+                <Link
+                  href={`/traceability?code=${encodeURIComponent(shipmentPreview.lotCode)}`}
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#166534] hover:bg-emerald-100"
+                >
+                  <ExternalLink size={12} />
+                  Truy xuất QR lô
+                </Link>
+              )}
+              <Link
+                href="/dashboard/distributor/messages"
+                className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+              >
+                <MessageCircle size={12} />
+                Hộp thư điều phối
+              </Link>
+              <Button size="sm" variant="secondary" onClick={() => setShipmentPreview(null)}>
+                Đóng
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }

@@ -719,7 +719,7 @@ export default function ShipmentDetailPage() {
               <div className="space-y-2.5">
                 {shipmentItems.map((item) => (
                   <div
-                    key={item.shipmentItemId}
+                    key={item.id}
                     className="rounded-xl border border-gray-200 bg-gray-50/70 p-3.5 text-xs space-y-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
