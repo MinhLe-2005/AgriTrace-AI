@@ -163,6 +163,70 @@ export const distributorService = {
     const { data } = await api.post<ApiPayload<number>>("/distributor/notifications/read-all");
     return payload(data);
   },
+
+  async getCodReconciliations(): Promise<CodReconciliationItem[]> {
+    const { data } = await api.get<ApiPayload<CodReconciliationItem[]>>("/distributor/cod-reconciliations");
+    return payload(data);
+  },
+
+  async collectCod(id: number, amount: number, evidence?: string, note?: string): Promise<CodReconciliationItem> {
+    const { data } = await api.post<ApiPayload<CodReconciliationItem>>(
+      `/distributor/cod-reconciliations/${id}/collect`,
+      { amount, evidence, note }
+    );
+    return payload(data);
+  },
+
+  async handOverCod(id: number, amount: number, evidence?: string, note?: string): Promise<CodReconciliationItem> {
+    const { data } = await api.post<ApiPayload<CodReconciliationItem>>(
+      `/distributor/cod-reconciliations/${id}/handover`,
+      { amount, evidence, note }
+    );
+    return payload(data);
+  },
+
+  async getIncidents(): Promise<ColdChainIncidentItem[]> {
+    const { data } = await api.get<ApiPayload<ColdChainIncidentItem[]>>("/distributor/incidents");
+    return payload(data);
+  },
+};
+
+export type CodReconciliationItem = {
+  id: number;
+  orderId: number;
+  shipmentId: number;
+  expectedAmount: number;
+  collectedAmount: number;
+  handedOverAmount: number;
+  discrepancyAmount: number;
+  status: "PENDING_COLLECTION" | "COLLECTED" | "HANDED_OVER" | "VERIFIED" | "DISCREPANCY" | "CANCELLED";
+  evidence?: string | null;
+  verifiedBy?: string | null;
+  verifiedAt?: string | null;
+  note?: string | null;
+  createdAt: string;
+};
+
+export type ColdChainIncidentItem = {
+  id: number;
+  incidentCode: string;
+  shipmentItemId: number;
+  lotCode?: string | null;
+  orderItemId: number;
+  orderId: number;
+  codReconciliationId?: number | null;
+  returnShipmentId?: number | null;
+  incidentType: string;
+  status: string;
+  evidence?: string | null;
+  issueNote?: string | null;
+  decision?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  inventoryAdjustmentNote?: string | null;
+  refundAmount?: number | null;
+  closedAt?: string | null;
+  createdAt: string;
 };
 
 export type DistributorNotification = {
