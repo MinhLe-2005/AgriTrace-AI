@@ -40,11 +40,14 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { LoadingSkeleton } from "@/components/ui/states";
 import { DistributorChatUnreadBadge } from "@/components/distributor/distributor-chat-unread-badge";
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/auth-store";
+import { useCartStore } from "@/stores/cart-store";
+import { useNotificationStore } from "@/stores/notification-store";
 import { toast } from "@/stores/toast-store";
 import { cn } from "@/utils/cn";
 
@@ -223,6 +226,7 @@ function SidebarNavItems({
 export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { user, hasHydrated, clearSession, refreshToken } = useAuthStore();
 
@@ -282,6 +286,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
       /* ignore */
     }
     clearSession();
+    useNotificationStore.getState().syncUser("guest");
+    useCartStore.getState().syncUser("guest");
+    queryClient.clear();
     toast.info("Đã đăng xuất thành công.");
     router.replace("/");
   }

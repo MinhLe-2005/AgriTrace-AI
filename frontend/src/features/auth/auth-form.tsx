@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useRef, useEffect, type ReactNode, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useForm, type Resolver } from "react-hook-form";
 import {
   User,
@@ -36,6 +37,10 @@ import { loginSchema, registerSchema } from "@/lib/validation";
 import { authService } from "@/services/auth.service";
 import { verificationsService } from "@/services/verifications.service";
 import { useAuthStore } from "@/stores/auth-store";
+import { useCartStore } from "@/stores/cart-store";
+import { useAddressBookStore } from "@/stores/address-book-store";
+import { useNotificationStore } from "@/stores/notification-store";
+import { useWishlistStore } from "@/stores/wishlist-store";
 import { toast } from "@/stores/toast-store";
 import type { VerificationType } from "@/types/verification";
 import { cn } from "@/utils/cn";
@@ -117,6 +122,7 @@ export function AuthForm({
   defaultPartnerRole?: "FARMER" | "DISTRIBUTOR";
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const setSession = useAuthStore((state) => state.setSession);
 
   // Form states
@@ -203,6 +209,16 @@ export function AuthForm({
       try {
         const session = await authService.login({ email: values.email, password: values.password });
         setSession(session);
+        const owner = session.user?.id
+          ? `user:${session.user.id}`
+          : session.user?.email
+          ? `email:${session.user.email.toLowerCase()}`
+          : "guest";
+        useCartStore.getState().syncUser(owner);
+        useWishlistStore.getState().syncUser(owner);
+        useAddressBookStore.getState().syncUser(owner);
+        useNotificationStore.getState().syncUser(owner);
+        queryClient.clear();
         toast.success(`Đăng nhập thành công! Chào mừng ${session.user.name}`);
         // Giữ luồng đăng nhập hiện có cho các vai trò khác, đồng thời đưa Distributor
         // trực tiếp vào khu vực điều phối để không phải đi qua trang chủ.
@@ -371,6 +387,16 @@ export function AuthForm({
       });
 
       setSession(session);
+      const regOwner = session.user?.id
+        ? `user:${session.user.id}`
+        : session.user?.email
+        ? `email:${session.user.email.toLowerCase()}`
+        : "guest";
+      useCartStore.getState().syncUser(regOwner);
+      useWishlistStore.getState().syncUser(regOwner);
+      useAddressBookStore.getState().syncUser(regOwner);
+      useNotificationStore.getState().syncUser(regOwner);
+      queryClient.clear();
 
       // 3. Nếu là luồng đăng ký đối tác (FARMER / DISTRIBUTOR) -> Gửi hồ sơ chờ duyệt!
       if (isPartnerFlow && selectedRole !== "CUSTOMER") {
