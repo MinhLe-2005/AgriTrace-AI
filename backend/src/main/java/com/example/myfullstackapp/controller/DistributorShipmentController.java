@@ -159,6 +159,15 @@ public class DistributorShipmentController {
         return ApiResponse.ok("Shipment receipt recorded", distributorShipmentService.receive(shipmentCode, request, actor(authentication), isAdmin(authentication)));
     }
 
+    @PostMapping("/shipments/{shipmentCode}/receive-items")
+    public ApiResponse<ShipmentResponse> receiveShipmentItems(
+            @PathVariable String shipmentCode,
+            @Valid @RequestBody ReceiveShipmentItemsRequest request,
+            Authentication authentication
+    ) {
+        return ApiResponse.ok("Shipment item receipts recorded", distributorShipmentService.receiveItems(shipmentCode, request, actor(authentication), isAdmin(authentication)));
+    }
+
     @GetMapping("/notifications")
     @PreAuthorize("hasAnyRole('DISTRIBUTOR', 'ADMIN', 'WAREHOUSE')")
     public ApiResponse<List<DistributorNotificationResponse>> notifications(

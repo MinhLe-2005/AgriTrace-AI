@@ -12,5 +12,24 @@ public record QrCodeResponse(
         Instant createdAt,
         String farmName,
         String harvestDate,
-        String certStandard
-) { }
+        String certStandard,
+        Long shipmentItemId,
+        boolean active,
+        Instant usedAt
+) {
+    public QrCodeResponse(
+            String code,
+            String batchCode,
+            String shipmentCode,
+            String productId,
+            String generatedBy,
+            Long scanCount,
+            Instant createdAt,
+            String farmName,
+            String harvestDate,
+            String certStandard
+    ) {
+        this(code, batchCode, shipmentCode, productId, generatedBy, scanCount, createdAt,
+                farmName, harvestDate, certStandard, null, true, null);
+    }
+}

@@ -140,6 +140,13 @@ public class FarmerSchemaCompatibilityInitializer implements ApplicationRunner {
                                 + "ALTER TABLE wh_document_lines ADD CONSTRAINT fk_wh_document_lines_shipment_item "
                                 + "FOREIGN KEY (shipment_item_id) REFERENCES agri_shipment_items(id); END IF; END $$");
                         st.execute("CREATE INDEX IF NOT EXISTS idx_wh_document_lines_shipment_item ON wh_document_lines(shipment_item_id)");
+                        st.execute("ALTER TABLE IF EXISTS agri_shipment_items ADD COLUMN IF NOT EXISTS scanned_qr_code VARCHAR(255)");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS shipment_item_id BIGINT");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_at TIMESTAMPTZ");
+                        st.execute("ALTER TABLE IF EXISTS agri_distributor_qr_codes ADD COLUMN IF NOT EXISTS used_by_shipment_item_id BIGINT");
+                        st.execute("CREATE INDEX IF NOT EXISTS idx_distributor_qr_codes_shipment_item ON agri_distributor_qr_codes(shipment_item_id)");
                         // Do not invent a mapping for multi-order/multi-line legacy
                         // rows. planned_quantity_kg is always expressed in kg.
                         st.execute("INSERT INTO agri_shipment_items (shipment_id, order_item_id, product_id, lot_code, planned_quantity, unit, item_status, legacy_backfill, created_at, updated_at) "

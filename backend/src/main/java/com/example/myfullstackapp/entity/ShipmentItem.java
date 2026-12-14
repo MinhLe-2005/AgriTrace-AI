@@ -57,6 +57,9 @@ public class ShipmentItem {
     @Column(name = "qr_code", length = 255)
     private String qrCode;
 
+    @Column(name = "scanned_qr_code", length = 255)
+    private String scannedQrCode;
+
     @Column(name = "planned_quantity", nullable = false, precision = 16, scale = 3)
     private BigDecimal plannedQuantity;
 

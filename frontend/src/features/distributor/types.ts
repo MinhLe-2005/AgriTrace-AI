@@ -62,6 +62,57 @@ export type ShipmentReceipt = {
   receivedAt: string;
 };
 
+export type ShipmentItemStatus =
+  | "ASSIGNED"
+  | "READY_FOR_PICKUP"
+  | "IN_TRANSIT"
+  | "DELIVERED"
+  | "PARTIAL"
+  | "DAMAGED"
+  | "CANCELLED";
+
+export type DistributorShipmentItem = {
+  id: number;
+  orderId?: number | null;
+  orderCode?: string | null;
+  orderItemId: number;
+  productId?: string | null;
+  productName?: string | null;
+  sourceWarehouseId?: string | null;
+  sourceWarehouseName?: string | null;
+  lotCode?: string | null;
+  qrCode?: string | null;
+  scannedQrCode?: string | null;
+  plannedQuantity: number;
+  receivedQuantity: number;
+  damagedQuantity: number;
+  returnedQuantity: number;
+  unit: string;
+  itemStatus: ShipmentItemStatus;
+  issueNote?: string | null;
+  proofPhotoUrl?: string | null;
+  receivedAt?: string | null;
+  temperatureRequirement?: string | null;
+  traceabilityUrl?: string | null;
+};
+
+export type ReceiveShipmentItemsInput = {
+  receiverName: string;
+  receiverPhone?: string;
+  receivedAt?: string;
+  note?: string;
+  proofPhotoUrl?: string;
+  items: {
+    shipmentItemId: number;
+    scannedQrCode?: string;
+    receivedQuantity: number;
+    damagedQuantity?: number;
+    itemStatus?: "DELIVERED" | "PARTIAL" | "DAMAGED";
+    issueNote?: string;
+    proofPhotoUrl?: string;
+  }[];
+};
+
 export type DistributorShipment = {
   id?: string | number;
   shipmentCode: string;

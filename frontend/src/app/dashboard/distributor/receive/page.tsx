@@ -8,7 +8,12 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import { DistributorPageHeader, ShipmentStatusBadge, shipmentTemperature } from "@/components/distributor/distributor-ui";
 import { DeliveryProofPicker } from "@/components/distributor/DeliveryProofPicker";
 import { subscribeToDistributorChanges } from "@/features/distributor/realtime";
-import type { DistributorShipment, ShipmentReceipt } from "@/features/distributor/types";
+import type {
+  DistributorShipment,
+  DistributorShipmentItem,
+  ReceiveShipmentItemsInput,
+  ShipmentReceipt,
+} from "@/features/distributor/types";
 import { getApiErrorMessage } from "@/lib/api";
 import { distributorService } from "@/services/distributor.service";
 import { warehouseService } from "@/services/warehouse.service";
@@ -47,6 +52,23 @@ export default function DistributorReceivePage() {
   const [note, setNote] = useState("");
   const [proofPhotoUrl, setProofPhotoUrl] = useState<string | undefined>(undefined);
   const [isReceiving, setIsReceiving] = useState(false);
+  const [shipmentItems, setShipmentItems] = useState<DistributorShipmentItem[]>([]);
+  const [loadingItems, setLoadingItems] = useState(false);
+  const [itemsLoadError, setItemsLoadError] = useState<string | null>(null);
+  const [itemChecks, setItemChecks] = useState<
+    Record<
+      number,
+      {
+        scannedQrCode: string;
+        receivedQuantity: string;
+        damagedQuantity: string;
+        itemStatus: "DELIVERED" | "PARTIAL" | "DAMAGED";
+        issueNote: string;
+        proofPhotoUrl?: string;
+        checked: boolean;
+      }
+    >
+  >({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [farmerBatches, setFarmerBatches] = useState<ApiHarvestLot[]>([]);
@@ -186,10 +208,130 @@ export default function DistributorReceivePage() {
     setReceiverPhone(recipient.phone ?? user?.phone ?? "");
   }, [selectedShipmentKey, selectedShipmentDestination, user?.name, user?.phone]);
 
+  useEffect(() => {
+    if (!selectedShipmentKey) {
+      setShipmentItems([]);
+      setItemChecks({});
+      setItemsLoadError(null);
+      return;
+    }
+    let active = true;
+    setLoadingItems(true);
+    setItemsLoadError(null);
+    distributorService
+      .getShipmentItems(selectedShipmentKey)
+      .then((items) => {
+        if (!active) return;
+        setShipmentItems(items);
+        setItemsLoadError(null);
+        const initial: typeof itemChecks = {};
+        for (const item of items) {
+          const defaultStatus: "DELIVERED" | "PARTIAL" | "DAMAGED" =
+            item.itemStatus === "DAMAGED"
+              ? "DAMAGED"
+              : item.itemStatus === "PARTIAL"
+                ? "PARTIAL"
+                : "DELIVERED";
+          initial[item.id] = {
+            scannedQrCode: item.scannedQrCode ?? "",
+            receivedQuantity: String(item.receivedQuantity > 0 ? item.receivedQuantity : item.plannedQuantity),
+            damagedQuantity: String(item.damagedQuantity ?? 0),
+            itemStatus: defaultStatus,
+            issueNote: item.issueNote ?? "",
+            proofPhotoUrl: item.proofPhotoUrl ?? undefined,
+            checked: Boolean(item.receivedAt),
+          };
+        }
+        setItemChecks(initial);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setShipmentItems([]);
+          setItemChecks({});
+          setItemsLoadError(getApiErrorMessage(err, "Không thể tải danh sách dòng hàng của chuyến."));
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingItems(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedShipmentKey]);
+
+  const itemValidationErrors = useMemo(() => {
+    const errors: Record<number, string> = {};
+    for (const item of shipmentItems) {
+      if (item.itemStatus === "CANCELLED") continue;
+      const check = itemChecks[item.id];
+      if (!check) {
+        errors[item.id] = "Chưa kiểm tra dòng hàng";
+        continue;
+      }
+      const scanned = check.scannedQrCode.trim();
+      if (item.qrCode && !scanned) {
+        errors[item.id] = "Chưa quét mã QR";
+        continue;
+      }
+      if (item.qrCode && scanned.toUpperCase() !== item.qrCode.trim().toUpperCase()) {
+        errors[item.id] = "Mã QR không khớp lô/dòng hàng";
+        continue;
+      }
+      const rec = Number(check.receivedQuantity);
+      const dmg = Number(check.damagedQuantity || 0);
+      if (Number.isNaN(rec) || rec < 0 || Number.isNaN(dmg) || dmg < 0) {
+        errors[item.id] = "Số lượng không hợp lệ";
+        continue;
+      }
+      if (rec + dmg > item.plannedQuantity) {
+        errors[item.id] = "Tổng nhận + hỏng vượt kế hoạch";
+        continue;
+      }
+      if ((check.itemStatus === "PARTIAL" || check.itemStatus === "DAMAGED") && !check.issueNote.trim()) {
+        errors[item.id] = "Thiếu lý do giao thiếu/hư hỏng";
+        continue;
+      }
+      if (check.itemStatus === "DAMAGED" && !check.proofPhotoUrl && !proofPhotoUrl) {
+        errors[item.id] = "Bắt buộc có ảnh bằng chứng hư hỏng";
+        continue;
+      }
+      if (!check.checked) {
+        errors[item.id] = "Chưa tick xác nhận đã kiểm đếm";
+      }
+    }
+    return errors;
+  }, [shipmentItems, itemChecks, proofPhotoUrl]);
+
+  const hasChecklistBlockingErrors = shipmentItems.length > 0 && Object.keys(itemValidationErrors).length > 0;
+
   function applyQrValue(value: string) {
     const rawVal = value.trim();
     const shipmentCode = shipmentCodeFromQr(rawVal);
     setQrValue(rawVal);
+    const matchedItem = shipmentItems.find(
+      (item) =>
+        (item.qrCode && item.qrCode.trim().toUpperCase() === rawVal.toUpperCase()) ||
+        (item.lotCode && item.lotCode.trim().toUpperCase() === rawVal.toUpperCase())
+    );
+    if (matchedItem) {
+      setItemChecks((prev) => ({
+        ...prev,
+        [matchedItem.id]: {
+          ...(prev[matchedItem.id] ?? {
+            scannedQrCode: rawVal,
+            receivedQuantity: String(matchedItem.plannedQuantity),
+            damagedQuantity: "0",
+            itemStatus: "DELIVERED",
+            issueNote: "",
+            checked: true,
+          }),
+          scannedQrCode: rawVal,
+          checked: true,
+        },
+      }));
+      toast.success(`Đã quét QR cho dòng ${matchedItem.productName || matchedItem.lotCode || matchedItem.id}.`);
+      return;
+    }
     const found = shipments.find((shipment) => shipment.shipmentCode === shipmentCode);
     if (found) {
       setSelectedShipmentCode(found.shipmentCode);
@@ -263,7 +405,57 @@ export default function DistributorReceivePage() {
       return;
     }
 
+    if (loadingItems) {
+      toast.info("Đang tải danh sách dòng hàng, vui lòng chờ...");
+      return;
+    }
+    if (itemsLoadError) {
+      toast.error(itemsLoadError);
+      return;
+    }
+
     setIsReceiving(true);
+    if (shipmentItems.length > 0) {
+      if (hasChecklistBlockingErrors) {
+        const firstErr = Object.values(itemValidationErrors)[0];
+        toast.error(firstErr || "Vui lòng kiểm đếm đầy đủ và đúng QR cho từng dòng hàng.");
+        setIsReceiving(false);
+        return;
+      }
+      const payload: ReceiveShipmentItemsInput = {
+        receiverName: receiverName.trim(),
+        receiverPhone: receiverPhone.trim() || undefined,
+        note: note.trim() || undefined,
+        proofPhotoUrl,
+        receivedAt: new Date().toISOString(),
+        items: shipmentItems
+          .filter((item) => item.itemStatus !== "CANCELLED")
+          .map((item) => {
+            const check = itemChecks[item.id];
+            return {
+              shipmentItemId: item.id,
+              scannedQrCode: check?.scannedQrCode.trim() || undefined,
+              receivedQuantity: Number(check?.receivedQuantity ?? item.plannedQuantity),
+              damagedQuantity: Number(check?.damagedQuantity ?? 0),
+              itemStatus: check?.itemStatus ?? "DELIVERED",
+              issueNote: check?.issueNote.trim() || undefined,
+              proofPhotoUrl: check?.proofPhotoUrl || undefined,
+            };
+          }),
+      };
+      try {
+        const updated = await distributorService.receiveShipmentItems(selectedShipment.shipmentCode, payload);
+        setShipments((current) => current.map((s) => (s.shipmentCode === updated.shipmentCode ? updated : s)));
+        toast.success(`Đã xác nhận tiếp nhận theo từng dòng hàng cho chuyến ${updated.shipmentCode}.`);
+        router.push("/dashboard/distributor/history");
+      } catch (error) {
+        toast.error(`Không thể lưu biên nhận theo dòng: ${getApiErrorMessage(error)}`);
+      } finally {
+        setIsReceiving(false);
+      }
+      return;
+    }
+
     const receipt: ShipmentReceipt = {
       receiverName: receiverName.trim(),
       receiverPhone: receiverPhone.trim() || undefined,
@@ -319,7 +511,231 @@ export default function DistributorReceivePage() {
               label="Ảnh bàn giao thực tế (tùy chọn · tự nén nhỏ)"
               disabled={isReceiving || !selectedShipment}
             />
-            <button disabled={isReceiving || !selectedShipment} className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"><CheckCircle2 size={15} />{isReceiving ? "Đang xác nhận..." : "Xác nhận tiếp nhận hàng"}</button>
+            {selectedShipment && loadingItems && (
+              <p className="text-xs text-gray-500">Đang tải danh sách dòng hàng của chuyến...</p>
+            )}
+            {selectedShipment && itemsLoadError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                {itemsLoadError} Không thể xác nhận tiếp nhận khi chưa tải được danh sách dòng hàng.
+              </div>
+            )}
+            {selectedShipment && shipmentItems.length > 0 && (
+              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-gray-900">
+                    Checklist kiểm đếm từng dòng hàng ({shipmentItems.length} dòng)
+                  </h3>
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    Bắt buộc kiểm đủ từng dòng trước khi chốt chuyến
+                  </span>
+                </div>
+                {shipmentItems.map((item) => {
+                  const check = itemChecks[item.id] ?? {
+                    scannedQrCode: "",
+                    receivedQuantity: String(item.plannedQuantity),
+                    damagedQuantity: "0",
+                    itemStatus: "DELIVERED" as const,
+                    issueNote: "",
+                    checked: false,
+                  };
+                  const err = itemValidationErrors[item.id];
+                  const qrMatch =
+                    !item.qrCode ||
+                    (check.scannedQrCode.trim() &&
+                      check.scannedQrCode.trim().toUpperCase() === item.qrCode.trim().toUpperCase());
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl border bg-white p-3.5 text-xs space-y-2.5 ${
+                        err ? "border-rose-200" : "border-emerald-200"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-gray-900">
+                            {item.productName || item.productId || `Dòng #${item.orderItemId}`}
+                          </p>
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            Đơn: <strong className="font-mono text-gray-800">{item.orderCode || "—"}</strong> · Lô:{" "}
+                            <strong className="font-mono text-gray-800">{item.lotCode || "—"}</strong> · Kế hoạch:{" "}
+                            <strong>
+                              {item.plannedQuantity} {item.unit}
+                            </strong>
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            !check.scannedQrCode.trim() && item.qrCode
+                              ? "bg-amber-100 text-amber-800"
+                              : qrMatch
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                          }`}
+                        >
+                          {!check.scannedQrCode.trim() && item.qrCode
+                            ? "Chưa quét QR"
+                            : qrMatch
+                              ? "Khớp QR"
+                              : "Sai QR"}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="text-[10px] font-bold text-gray-600">
+                            Mã QR quét {item.qrCode ? `(kỳ vọng: ${item.qrCode})` : ""}
+                          </span>
+                          <input
+                            type="text"
+                            value={check.scannedQrCode}
+                            onChange={(e) =>
+                              setItemChecks((prev) => ({
+                                ...prev,
+                                [item.id]: { ...check, scannedQrCode: e.target.value },
+                              }))
+                            }
+                            placeholder="Nhập hoặc quét mã QR của dòng này"
+                            className="field"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-[10px] font-bold text-gray-600">Thực nhận ({item.unit})</span>
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            max={item.plannedQuantity}
+                            value={check.receivedQuantity}
+                            onChange={(e) => {
+                              const nextRec = e.target.value;
+                              const dmgNum = Number(check.damagedQuantity || 0);
+                              const recNum = Number(nextRec || 0);
+                              const autoStatus: "DELIVERED" | "PARTIAL" | "DAMAGED" =
+                                dmgNum > 0 ? "DAMAGED" : recNum < item.plannedQuantity ? "PARTIAL" : "DELIVERED";
+                              setItemChecks((prev) => ({
+                                ...prev,
+                                [item.id]: {
+                                  ...check,
+                                  receivedQuantity: nextRec,
+                                  itemStatus: autoStatus,
+                                },
+                              }));
+                            }}
+                            className="field"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="text-[10px] font-bold text-gray-600">Hư hỏng ({item.unit})</span>
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            max={item.plannedQuantity}
+                            value={check.damagedQuantity}
+                            onChange={(e) => {
+                              const nextDmg = e.target.value;
+                              const dmgNum = Number(nextDmg || 0);
+                              const recNum = Number(check.receivedQuantity || 0);
+                              const autoStatus: "DELIVERED" | "PARTIAL" | "DAMAGED" =
+                                dmgNum > 0 ? "DAMAGED" : recNum < item.plannedQuantity ? "PARTIAL" : "DELIVERED";
+                              setItemChecks((prev) => ({
+                                ...prev,
+                                [item.id]: {
+                                  ...check,
+                                  damagedQuantity: nextDmg,
+                                  itemStatus: autoStatus,
+                                },
+                              }));
+                            }}
+                            className="field"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <label className="block space-y-1">
+                          <span className="text-[10px] font-bold text-gray-600">Trạng thái dòng</span>
+                          <select
+                            value={check.itemStatus}
+                            onChange={(e) =>
+                              setItemChecks((prev) => ({
+                                ...prev,
+                                [item.id]: {
+                                  ...check,
+                                  itemStatus: e.target.value as "DELIVERED" | "PARTIAL" | "DAMAGED",
+                                },
+                              }))
+                            }
+                            className="field"
+                          >
+                            <option value="DELIVERED">Đủ hàng (DELIVERED)</option>
+                            <option value="PARTIAL">Giao thiếu (PARTIAL)</option>
+                            <option value="DAMAGED">Hư hỏng (DAMAGED)</option>
+                          </select>
+                        </label>
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="text-[10px] font-bold text-gray-600">
+                            Lý do {check.itemStatus !== "DELIVERED" ? "*" : "(tùy chọn)"}
+                          </span>
+                          <input
+                            type="text"
+                            value={check.issueNote}
+                            onChange={(e) =>
+                              setItemChecks((prev) => ({
+                                ...prev,
+                                [item.id]: { ...check, issueNote: e.target.value },
+                              }))
+                            }
+                            placeholder="Nhập lý do nếu giao thiếu hoặc hư hỏng"
+                            className="field"
+                          />
+                        </label>
+                      </div>
+
+                      {check.itemStatus === "DAMAGED" && (
+                        <DeliveryProofPicker
+                          value={check.proofPhotoUrl}
+                          onChange={(url) =>
+                            setItemChecks((prev) => ({
+                              ...prev,
+                              [item.id]: { ...check, proofPhotoUrl: url },
+                            }))
+                          }
+                          accent="amber"
+                          label="Ảnh bằng chứng hư hỏng *"
+                          disabled={isReceiving}
+                        />
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-gray-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={check.checked}
+                            onChange={(e) =>
+                              setItemChecks((prev) => ({
+                                ...prev,
+                                [item.id]: { ...check, checked: e.target.checked },
+                              }))
+                            }
+                            className="rounded border-gray-300"
+                          />
+                          Đã kiểm đếm dòng hàng này
+                        </label>
+                        {err && <span className="text-[11px] font-semibold text-rose-600">{err}</span>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <button
+              disabled={isReceiving || !selectedShipment || loadingItems || Boolean(itemsLoadError) || hasChecklistBlockingErrors}
+              className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+            >
+              <CheckCircle2 size={15} />
+              {isReceiving ? "Đang xác nhận..." : "Xác nhận tiếp nhận hàng"}
+            </button>
           </form>
         </section>
       </div>
