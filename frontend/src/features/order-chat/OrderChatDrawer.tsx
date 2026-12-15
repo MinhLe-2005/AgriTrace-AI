@@ -149,6 +149,25 @@ export function OrderChatDrawer({
           })
           .catch(() => {});
       }
+      const interval = setInterval(() => {
+        if (typeof document !== "undefined" && document.visibilityState === "visible") {
+          orderChatService
+            .getMessages(orderCode, { channel: activeChannel, viewerRole: currentUserRole })
+            .then((list) => {
+              setMessages((prev) => {
+                if (
+                  prev.length === list.length &&
+                  (prev.length === 0 || prev[prev.length - 1]?.id === list[list.length - 1]?.id)
+                ) {
+                  return prev;
+                }
+                return list;
+              });
+            })
+            .catch(() => {});
+        }
+      }, 3500);
+      return () => clearInterval(interval);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, orderCode, activeChannel]);

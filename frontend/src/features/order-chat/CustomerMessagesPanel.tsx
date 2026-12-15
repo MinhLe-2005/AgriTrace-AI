@@ -37,6 +37,7 @@ interface FallbackOrder {
 interface CustomerMessagesPanelProps {
   customerEmail?: string;
   initialOrderCode?: string;
+  initialChannel?: ChatChannel;
   fallbackOrders?: FallbackOrder[];
   onViewOrderDetail?: (orderCode: string) => void;
 }
@@ -52,6 +53,7 @@ function cleanMessagePreview(raw?: string): string {
 export function CustomerMessagesPanel({
   customerEmail,
   initialOrderCode,
+  initialChannel,
   fallbackOrders,
   onViewOrderDetail,
 }: CustomerMessagesPanelProps) {
@@ -102,7 +104,7 @@ export function CustomerMessagesPanel({
   const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(
     normalizeCode(initialOrderCode) || (initialList.length > 0 ? initialList[0].orderCode : null)
   );
-  const [activeChannel, setActiveChannel] = useState<ChatChannel>("SHOP");
+  const [activeChannel, setActiveChannel] = useState<ChatChannel>(initialChannel || "SHOP");
   const selectedOrderCodeRef = useRef<string | null>(selectedOrderCode);
   selectedOrderCodeRef.current = selectedOrderCode;
   const activeChannelRef = useRef<ChatChannel>(activeChannel);
@@ -146,9 +148,11 @@ export function CustomerMessagesPanel({
     const cleanInit = normalizeCode(initialOrderCode);
     if (cleanInit) {
       setSelectedOrderCode(cleanInit);
-      setActiveChannel("SHOP");
+      setActiveChannel(initialChannel || "SHOP");
+    } else if (initialChannel) {
+      setActiveChannel(initialChannel);
     }
-  }, [initialOrderCode]);
+  }, [initialOrderCode, initialChannel]);
 
   useEffect(() => {
     loadInbox();
@@ -224,15 +228,19 @@ export function CustomerMessagesPanel({
     }
   }
 
-  function handleSelectConversation(code: string) {
-    const clean = normalizeCode(code);
-    if (clean === selectedOrderCode && activeChannel === "SHOP") return;
+  function handleSelectConversation(conv: ConversationSummary) {
+    const clean = normalizeCode(conv.orderCode);
+    const nextChannel: ChatChannel =
+      conv.channel && (conv.messageCount > 0 || (conv.unreadCount || 0) > 0)
+        ? conv.channel
+        : "SHOP";
+    if (clean === selectedOrderCode && activeChannel === nextChannel) return;
     setSelectedOrderCode(clean);
-    setActiveChannel("SHOP");
+    setActiveChannel(nextChannel);
     isNearBottomRef.current = true;
     setMessages([]);
-    orderChatService.markAsRead(clean, { channel: "SHOP", viewerRole: "CUSTOMER" });
-    loadMessages(clean, "SHOP");
+    orderChatService.markAsRead(clean, { channel: nextChannel, viewerRole: "CUSTOMER" });
+    loadMessages(clean, nextChannel);
     setConversations((prev) =>
       prev.map((c) => (normalizeCode(c.orderCode) === clean ? { ...c, unreadCount: 0 } : c))
     );
@@ -240,6 +248,7 @@ export function CustomerMessagesPanel({
 
   useEffect(() => {
     if (selectedOrderCode) {
+      orderChatService.markAsRead(selectedOrderCode, { channel: activeChannel, viewerRole: "CUSTOMER" });
       loadMessages(selectedOrderCode, activeChannel);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -481,7 +490,7 @@ export function CustomerMessagesPanel({
               return (
                 <div
                   key={conv.orderCode}
-                  onClick={() => handleSelectConversation(conv.orderCode)}
+                  onClick={() => handleSelectConversation(conv)}
                   className={`p-3.5 transition-colors cursor-pointer border-l-3 ${
                     isSelected
                       ? "bg-emerald-50/70 border-emerald-700"
@@ -512,6 +521,16 @@ export function CustomerMessagesPanel({
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-stone-100 text-stone-700">
                           #{conv.orderCode}
                         </span>
+                        {conv.channel === "DELIVERY" && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-800">
+                            Giao nhận
+                          </span>
+                        )}
+                        {conv.channel === "ADMIN" && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-100 text-rose-800">
+                            Admin hỗ trợ
+                          </span>
+                        )}
                         {conv.hasPendingDispute && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-900">
                             Khiếu nại

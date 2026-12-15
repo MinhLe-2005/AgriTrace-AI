@@ -51,6 +51,9 @@ export function FarmerMessagesPanel({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatScrollContainerRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
+  const selectedOrderCodeRef = useRef<string | null>(selectedOrderCode);
+  selectedOrderCodeRef.current = selectedOrderCode;
+  const isFetchingInboxRef = useRef(false);
 
   const handleScroll = () => {
     if (!chatScrollContainerRef.current) return;
@@ -69,9 +72,11 @@ export function FarmerMessagesPanel({
   };
 
   useEffect(() => {
-    loadInbox();
+    let cancelled = false;
+    loadInbox(() => cancelled);
 
     const interval = setInterval(() => {
+      if (cancelled) return;
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
         orderChatService
           .getInbox({
@@ -83,34 +88,25 @@ export function FarmerMessagesPanel({
             status: filterDispute === "DISPUTE" ? "DISPUTE" : undefined,
           })
           .then((list) => {
-            setConversations(list);
+            if (!cancelled) {
+              setConversations(list);
+            }
           })
           .catch(() => {});
-
-        if (selectedOrderCode) {
-          orderChatService
-            .getMessages(selectedOrderCode, { channel: activeChannel, viewerRole: "FARMER" })
-            .then((msgs) => {
-              setMessages((prev) => {
-                if (
-                  prev.length === msgs.length &&
-                  (prev.length === 0 || prev[prev.length - 1]?.id === msgs[msgs.length - 1]?.id)
-                ) {
-                  return prev;
-                }
-                return msgs;
-              });
-            })
-            .catch(() => {});
-        }
       }
-    }, 3500);
+    }, 5000);
 
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [farmerFarmName, farmNamesKey, ownerId, filterDispute, selectedOrderCode, activeChannel]);
+  }, [farmerFarmName, farmNamesKey, ownerId, filterDispute]);
 
-  async function loadInbox() {
+  async function loadInbox(isCancelled?: (() => boolean) | unknown) {
+    const checkCancelled = typeof isCancelled === "function" ? (isCancelled as () => boolean) : undefined;
+    if (isFetchingInboxRef.current) return;
+    isFetchingInboxRef.current = true;
     setIsLoading(true);
     try {
       const list = await orderChatService.getInbox({
@@ -121,9 +117,11 @@ export function FarmerMessagesPanel({
         farmNames: farmNamesKey || undefined,
         status: filterDispute === "DISPUTE" ? "DISPUTE" : undefined,
       });
+      if (checkCancelled?.()) return;
       setConversations(list);
+      const currentSelected = selectedOrderCodeRef.current;
       if (list.length > 0) {
-        if (!selectedOrderCode || !list.some((c) => c.orderCode === selectedOrderCode)) {
+        if (!currentSelected || !list.some((c) => c.orderCode === currentSelected)) {
           setSelectedOrderCode(list[0].orderCode);
         }
       } else {
@@ -132,7 +130,10 @@ export function FarmerMessagesPanel({
     } catch {
       // ignore
     } finally {
-      setIsLoading(false);
+      isFetchingInboxRef.current = false;
+      if (!checkCancelled?.()) {
+        setIsLoading(false);
+      }
     }
   }
 
@@ -144,15 +145,46 @@ export function FarmerMessagesPanel({
       prev.map((c) => (c.orderCode === code ? { ...c, unreadCount: 0 } : c))
     );
     orderChatService.markAsRead(code, { channel: "SHOP", viewerRole: "FARMER" });
-    loadMessages(code, "SHOP");
   }
 
   useEffect(() => {
-    if (selectedOrderCode) {
-      loadMessages(selectedOrderCode, activeChannel);
-    } else {
+    if (!selectedOrderCode) {
       setMessages([]);
+      return;
     }
+
+    let cancelled = false;
+    loadMessages(selectedOrderCode, activeChannel);
+    orderChatService.markAsRead(selectedOrderCode, {
+      channel: activeChannel,
+      viewerRole: "FARMER",
+    }).catch(() => {});
+
+    const interval = setInterval(() => {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        orderChatService
+          .getMessages(selectedOrderCode, { channel: activeChannel, viewerRole: "FARMER" })
+          .then((msgs) => {
+            if (cancelled) return;
+            setMessages((prev) => {
+              if (
+                prev.length === msgs.length &&
+                (prev.length === 0 || prev[prev.length - 1]?.id === msgs[msgs.length - 1]?.id)
+              ) {
+                return prev;
+              }
+              return msgs;
+            });
+          })
+          .catch(() => {});
+      }
+    }, 3500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedOrderCode, activeChannel]);
 

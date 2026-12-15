@@ -2364,13 +2364,30 @@ function CustomerDashboardContent() {
                           const cleanOrderId = (order.id || "").replace(/^#/, "");
                           setSelectedOrder(null);
                           setActiveTab("messages");
-                          router.push(`/dashboard/customer?tab=messages&order=${encodeURIComponent(cleanOrderId)}`);
+                          router.push(`/dashboard/customer?tab=messages&order=${encodeURIComponent(cleanOrderId)}&channel=SHOP`);
                         }}
                         className="px-3.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer hover:border-emerald-400 active:scale-95"
                         title="Mở hộp thư chat trực tiếp với chủ nông trại về đơn hàng này"
                       >
                         <MessageSquare size={13} className="text-emerald-700" />
                         <span>Chat với Shop</span>
+                      </button>
+
+                      {/* FEATURE: Chat với Tài xế / Giao nhận (2 chiều DELIVERY) */}
+                      <button
+                        onClick={() => {
+                          setChatInitialChannel("DELIVERY");
+                          setChatOrder({
+                            ...order,
+                            orderCode: order.id,
+                            total: order.total,
+                          } as unknown as ApiOrder);
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer hover:border-blue-300 active:scale-95"
+                        title="Nhắn tin 2 chiều trực tiếp với Tài xế / Đơn vị giao hàng"
+                      >
+                        <Truck size={13} className="text-blue-700" />
+                        <span>Chat Tài xế</span>
                       </button>
 
                       {/* FEATURE: Khiếu nại / Trả hàng (Shopee-style) */}
@@ -2467,6 +2484,13 @@ function CustomerDashboardContent() {
             customerEmail={user?.email}
             fallbackOrders={orders}
             initialOrderCode={orderParam || undefined}
+            initialChannel={
+              searchParams.get("channel") === "DELIVERY"
+                ? "DELIVERY"
+                : searchParams.get("channel") === "ADMIN"
+                ? "ADMIN"
+                : undefined
+            }
             onViewOrderDetail={(code) => {
               const cleanParam = code.replace(/^#/, "").trim().toLowerCase();
               const match = orders.find((o) => o.id?.replace(/^#/, "").trim().toLowerCase() === cleanParam);

@@ -52,6 +52,9 @@ public class OrderMessageController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.example.myfullstackapp.service.StockReservationService stockReservations;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.myfullstackapp.repository.ProductRepository productRepository;
+
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
@@ -714,11 +717,51 @@ public class OrderMessageController {
             }
         }
 
-        List<Order> orders = orderRepository.findAllByOrderByCreatedAtDesc();
+        List<Order> orders = orderRepository.findAllWithItemsOrderByCreatedAtDesc();
+        if (orders == null || orders.isEmpty()) {
+            orders = orderRepository.findAllByOrderByCreatedAtDesc();
+        }
         List<Order> matchedOrders = new ArrayList<>();
         String distributorActor = ("DISTRIBUTOR".equals(effectiveViewer) && authentication != null && authentication.isAuthenticated())
                 ? authentication.getName()
                 : null;
+        Map<String, List<String>> preloadedShipmentDistributors = Collections.emptyMap();
+        if ("DISTRIBUTOR".equals(effectiveViewer) && distributorActor != null && shipmentRepository != null) {
+            Map<String, List<String>> map = new HashMap<>();
+            for (com.example.myfullstackapp.entity.Shipment s : shipmentRepository.findAllByOrderByCreatedAtDesc()) {
+                if ("CANCELLED".equalsIgnoreCase(s.getStatus()) || s.getOrderCodes() == null
+                        || s.getDistributorEmail() == null || s.getDistributorEmail().isBlank()) {
+                    continue;
+                }
+                String shipDist = s.getDistributorEmail().trim();
+                for (String rawCode : s.getOrderCodes().split(",")) {
+                    String normalized = normalizeOrderCode(rawCode);
+                    if (!normalized.isBlank()) {
+                        map.computeIfAbsent(normalized, k -> new ArrayList<>()).add(shipDist);
+                    }
+                }
+            }
+            preloadedShipmentDistributors = map;
+        }
+
+        Map<String, String> productOwnerById = Collections.emptyMap();
+        Map<String, String> productOwnerByName = Collections.emptyMap();
+        if ("FARMER".equals(effectiveViewer) && effectiveOwnerId != null && !effectiveOwnerId.isBlank() && productRepository != null) {
+            Map<String, String> idMap = new HashMap<>();
+            Map<String, String> nameMap = new HashMap<>();
+            for (com.example.myfullstackapp.entity.Product p : productRepository.findAll()) {
+                if (p.getOwnerId() == null || p.getOwnerId().isBlank()) continue;
+                String pOwner = p.getOwnerId().trim();
+                if (p.getId() != null && !p.getId().isBlank()) {
+                    idMap.put(p.getId().trim(), pOwner);
+                }
+                if (p.getName() != null && !p.getName().isBlank()) {
+                    nameMap.putIfAbsent(p.getName().trim().toLowerCase(Locale.ROOT), pOwner);
+                }
+            }
+            productOwnerById = idMap;
+            productOwnerByName = nameMap;
+        }
 
         for (Order order : orders) {
             if ("CUSTOMER".equals(effectiveViewer)) {
@@ -730,7 +773,8 @@ public class OrderMessageController {
                 }
             } else if ("DISTRIBUTOR".equals(effectiveViewer)) {
                 boolean isAdmin = hasAuthority(authentication, "ROLE_ADMIN");
-                if (!isAdmin && distributorActor != null && !doesOrderBelongToDistributor(order, distributorActor)) {
+                if (!isAdmin && distributorActor != null
+                        && !doesOrderBelongToDistributorFast(order, distributorActor, preloadedShipmentDistributors)) {
                     continue;
                 }
             }
@@ -738,7 +782,7 @@ public class OrderMessageController {
             String resolvedFarm = resolveFarmName(order);
             if ("FARMER".equals(effectiveViewer)) {
                 if (effectiveOwnerId != null && !effectiveOwnerId.isBlank()) {
-                    if (!doesOrderBelongToOwner(order, resolvedFarm, effectiveOwnerId, ownedFarms, allFarms)) {
+                    if (!doesOrderBelongToOwner(order, resolvedFarm, effectiveOwnerId, ownedFarms, allFarms, productOwnerById, productOwnerByName)) {
                         continue;
                     }
                 } else if (!requestedFarmNames.isEmpty()) {
@@ -775,6 +819,29 @@ public class OrderMessageController {
                                 LinkedHashMap::new,
                                 Collectors.toList()
                         ));
+
+        Map<String, String> userFullNameCache = new HashMap<>();
+        List<User> allUsers = userRepository.findAll();
+        if (allUsers != null && !allUsers.isEmpty()) {
+            for (User u : allUsers) {
+                if (u.getEmail() != null && !u.getEmail().isBlank() && u.getFullName() != null && !u.getFullName().isBlank()) {
+                    userFullNameCache.putIfAbsent(u.getEmail().trim().toLowerCase(Locale.ROOT), u.getFullName().trim());
+                }
+            }
+        } else {
+            for (Order o : matchedOrders) {
+                if (o.getUserEmail() != null && !o.getUserEmail().isBlank()) {
+                    String lower = o.getUserEmail().trim().toLowerCase(Locale.ROOT);
+                    userFullNameCache.computeIfAbsent(lower, key ->
+                            userRepository.findByEmailIgnoreCase(key)
+                                    .map(User::getFullName)
+                                    .filter(n -> n != null && !n.isBlank())
+                                    .map(String::trim)
+                                    .orElse("")
+                    );
+                }
+            }
+        }
 
         List<ConversationSummary> summaries = new ArrayList<>(matchedOrders.size());
 
@@ -875,7 +942,8 @@ public class OrderMessageController {
                 hasChatReport = adminFarmerMsgs.stream().anyMatch(m -> "CHAT_REPORTED".equalsIgnoreCase(m.getMessageType()));
                 adminThreadActive = !adminFarmerMsgs.isEmpty();
                 visibleMsgs = shopMsgs;
-                if (visibleMsgs.isEmpty() && order.getRefundStatus() == null && !adminThreadActive) {
+                boolean activeOrder = order.getStatus() != null && Set.of("CONFIRMED", "PAID", "PREPARING", "PROCESSING", "SHIPPING", "DELIVERED", "COMPLETED").contains(order.getStatus().toUpperCase(Locale.ROOT));
+                if (visibleMsgs.isEmpty() && !activeOrder && order.getRefundStatus() == null && !adminThreadActive) {
                     continue;
                 }
             } else if ("DISTRIBUTOR".equals(effectiveViewer)) {
@@ -903,6 +971,13 @@ public class OrderMessageController {
                             .filter(m -> !"ADMIN_FARMER".equalsIgnoreCase(m.getChannel())
                                     && !"ADMIN_DELIVERY".equalsIgnoreCase(m.getChannel()))
                             .collect(Collectors.toList());
+                    if (!visibleMsgs.isEmpty()) {
+                        OrderMessage latestCustVisible = visibleMsgs.get(visibleMsgs.size() - 1);
+                        summaryChannel = normalizeChannel(latestCustVisible.getChannel());
+                        if (isAdminChannel(summaryChannel)) {
+                            summaryChannel = "ADMIN";
+                        }
+                    }
                 }
                 if (visibleMsgs.isEmpty() && !hasPending && order.getRefundStatus() == null && !escalated) {
                     continue;
@@ -945,9 +1020,22 @@ public class OrderMessageController {
                         .count();
             }
 
+            String cachedCustomerName = null;
+            if (order.getUserEmail() != null && !order.getUserEmail().isBlank()) {
+                String cached = userFullNameCache.get(order.getUserEmail().trim().toLowerCase(Locale.ROOT));
+                if (cached != null && !cached.isBlank()) {
+                    cachedCustomerName = cached;
+                }
+            }
+            if (cachedCustomerName == null) {
+                cachedCustomerName = (order.getReceiverName() != null && !order.getReceiverName().isBlank())
+                        ? order.getReceiverName().trim()
+                        : "Khách hàng";
+            }
+
             summaries.add(ConversationSummary.builder()
                     .orderCode(order.getOrderCode())
-                    .customerName(resolveRealCustomerName(order))
+                    .customerName(cachedCustomerName)
                     .customerPhone(order.getReceiverPhone())
                     .customerEmail(order.getUserEmail())
                     .farmName(resolvedFarm)
@@ -1121,6 +1209,27 @@ public class OrderMessageController {
                 .anyMatch(authority::equals);
     }
 
+    private boolean doesOrderBelongToDistributorFast(
+            Order order,
+            String distributorEmail,
+            Map<String, List<String>> preloadedShipmentDistributors
+    ) {
+        if (order == null || distributorEmail == null || distributorEmail.isBlank()) {
+            return false;
+        }
+        String cleanEmail = distributorEmail.trim();
+        if (order.getDistributorEmail() != null && !order.getDistributorEmail().isBlank()) {
+            return order.getDistributorEmail().trim().equalsIgnoreCase(cleanEmail);
+        }
+        if (order.getOrderCode() != null) {
+            List<String> assigned = preloadedShipmentDistributors.get(normalizeOrderCode(order.getOrderCode()));
+            if (assigned != null && !assigned.isEmpty()) {
+                return assigned.stream().anyMatch(e -> e.equalsIgnoreCase(cleanEmail));
+            }
+        }
+        return true;
+    }
+
     private boolean doesOrderBelongToDistributor(Order order, String distributorEmail) {
         if (order == null || distributorEmail == null || distributorEmail.isBlank()) {
             return false;
@@ -1182,6 +1291,51 @@ public class OrderMessageController {
             List<Farm> ownedFarms,
             List<Farm> allFarms
     ) {
+        return doesOrderBelongToOwner(order, resolvedFarm, effectiveOwnerId, ownedFarms, allFarms, null, null);
+    }
+
+    private boolean doesOrderBelongToOwner(
+            Order order,
+            String resolvedFarm,
+            String effectiveOwnerId,
+            List<Farm> ownedFarms,
+            List<Farm> allFarms,
+            Map<String, String> productOwnerById,
+            Map<String, String> productOwnerByName
+    ) {
+        // 0. Khớp trực tiếp theo chủ sở hữu sản phẩm (Product.ownerId) trong đơn hàng
+        if (order.getItems() != null && !order.getItems().isEmpty()) {
+            boolean foundExplicitById = false;
+            for (OrderItem item : order.getItems()) {
+                String itemOwner = null;
+                if (item.getProductId() != null && !item.getProductId().isBlank()) {
+                    String pid = item.getProductId().trim();
+                    if (productOwnerById != null) {
+                        itemOwner = productOwnerById.get(pid);
+                    } else if (productRepository != null) {
+                        itemOwner = productRepository.findById(pid)
+                                .map(com.example.myfullstackapp.entity.Product::getOwnerId)
+                                .orElse(null);
+                    }
+                    if (itemOwner != null && !itemOwner.isBlank()) {
+                        foundExplicitById = true;
+                        if (effectiveOwnerId.equalsIgnoreCase(itemOwner.trim())) {
+                            return true;
+                        }
+                    }
+                }
+                if ((itemOwner == null || itemOwner.isBlank()) && productOwnerByName != null && item.getName() != null && !item.getName().isBlank()) {
+                    String byNameOwner = productOwnerByName.get(item.getName().trim().toLowerCase(Locale.ROOT));
+                    if (byNameOwner != null && !byNameOwner.isBlank() && effectiveOwnerId.equalsIgnoreCase(byNameOwner.trim())) {
+                        return true;
+                    }
+                }
+            }
+            if (foundExplicitById) {
+                return false;
+            }
+        }
+
         String lowerResolved = resolvedFarm.toLowerCase(Locale.ROOT);
         String lotCode = order.getLotCode() != null ? order.getLotCode().toLowerCase(Locale.ROOT) : "";
 

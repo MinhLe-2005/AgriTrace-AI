@@ -18,6 +18,7 @@ interface DeliveryCustomerChatPanelProps {
   orderCode: string;
   receiverName?: string;
   driverName?: string;
+  onMessageSent?: (msg: OrderMessage) => void;
 }
 
 /** Direct real-time chat between Distributor/Driver and Customer on the DELIVERY channel, plus private escalation to Admin. */
@@ -25,6 +26,7 @@ export function DeliveryCustomerChatPanel({
   orderCode,
   receiverName,
   driverName,
+  onMessageSent,
 }: DeliveryCustomerChatPanelProps) {
   const user = useAuthStore((s) => s.user);
   const senderDisplay = resolveDriverDisplayName(user?.name, driverName);
@@ -50,6 +52,25 @@ export function DeliveryCustomerChatPanel({
 
   useEffect(() => {
     loadMessages(activeChannel);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        orderChatService
+          .getMessages(orderCode, { channel: activeChannel, viewerRole: "DISTRIBUTOR" })
+          .then((list) => {
+            setMessages((prev) => {
+              if (
+                prev.length === list.length &&
+                (prev.length === 0 || prev[prev.length - 1]?.id === list[list.length - 1]?.id)
+              ) {
+                return prev;
+              }
+              return list;
+            });
+          })
+          .catch(() => {});
+      }
+    }, 3500);
+    return () => clearInterval(interval);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderCode, activeChannel]);
 
@@ -96,6 +117,7 @@ export function DeliveryCustomerChatPanel({
         message: text,
       });
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+      onMessageSent?.(sent);
       if (!preset) setInput("");
     } catch (err) {
       toast.error(getApiErrorMessage(err, "Không thể gửi tin nhắn."));
